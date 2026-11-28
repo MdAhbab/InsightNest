@@ -8,7 +8,7 @@ import java.util.List;
 
 public record UniversityResponse(Long id, String name, String country, String city, Integer ranking,
                                  String website, String description, Integer foundedYear, Integer studentCount,
-                                 List<String> tags, boolean archived, Instant createdAt) {
+                                 List<String> tags, boolean archived, String imageUrl, Instant createdAt) {
     public static UniversityResponse from(University university) {
         if (university == null) {
             return null;
@@ -19,6 +19,6 @@ public record UniversityResponse(Long id, String name, String country, String ci
         return new UniversityResponse(university.getId(), university.getName(), university.getCountry(),
                 university.getCity(), university.getRanking(), university.getWebsite(),
                 university.getDescription(), university.getFoundedYear(), university.getStudentCount(),
-                tagList, university.isArchived(), university.getCreatedAt());
+                tagList, university.isArchived(), university.getImageUrl(), university.getCreatedAt());
     }
 }

@@ -1,11 +1,16 @@
 package com.insightnest.research.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
 
 public class ResearchProjectRequest {
+    @Size(max = 1000)
+    @Pattern(regexp = "^(https?://\\S+)?$", message = "must be an http(s) URL")
+    private String imageUrl;
+
     @NotBlank
     @Size(max = 200)
     private String title;
@@ -88,5 +93,13 @@ public class ResearchProjectRequest {
 
     public void setDeadline(LocalDate deadline) {
         this.deadline = deadline;
+    }
+
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
     }
 }

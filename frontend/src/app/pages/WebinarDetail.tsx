@@ -1,3 +1,4 @@
+import { HeroPlate } from "../components/HeroPlate";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "../router";
 import { DetailShell, DataList, H2, Para } from "../components/DetailShell";
@@ -146,6 +147,9 @@ export default function WebinarDetail() {
       back={{ href: "#/webinars", label: "Standing programme" }}
       kicker={`WEBINAR · ${refCode}`}
       title={w.title}
+      hero={
+        <HeroPlate imageUrl={w.imageUrl} alt={w.title} caption={`PLATE · ${(w.speakerAffiliation ?? "WEBINAR").toUpperCase()}`} />
+      }
       meta={`${fmtDate(w.scheduledAt)} · ${durationLabel}`}
       lede={<>A conversation with <em>{speakerName}</em>{w.speakerAffiliation ? `, ${w.speakerAffiliation}` : ""}. {isUpcoming ? "Open for reservations." : "Recording available to subscribers."}</>}
       body={

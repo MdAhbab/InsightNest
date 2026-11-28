@@ -4,6 +4,7 @@ import com.insightnest.exception.ApiException;
 import com.insightnest.program.dto.ApplicationStatusRequest;
 import com.insightnest.program.dto.ProgramApplicationRequest;
 import com.insightnest.program.dto.ProgramApplicationResponse;
+import com.insightnest.program.dto.ProgramFacetsResponse;
 import com.insightnest.program.dto.ProgramRequest;
 import com.insightnest.program.dto.ProgramResponse;
 import jakarta.validation.Valid;
@@ -30,8 +31,19 @@ public class ProgramController {
 
     @GetMapping
     public Page<ProgramResponse> list(
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String type,
+            @RequestParam(required = false) String department,
+            @RequestParam(required = false) Long universityId,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return programRepository.findAll(pageable).map(ProgramResponse::from);
+        return programRepository.findAll(ProgramSpecs.filter(q, type, department, universityId), pageable)
+                .map(ProgramResponse::from);
+    }
+
+    @GetMapping("/facets")
+    public ProgramFacetsResponse facets() {
+        return new ProgramFacetsResponse(programRepository.findDistinctTypes(),
+                programRepository.findDistinctDepartments());
     }
 
     @GetMapping("/{id}")

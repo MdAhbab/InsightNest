@@ -98,10 +98,43 @@ async function parseError(res: Response): Promise<ApiError> {
   return new ApiError(status, message, fieldErrors);
 }
 
-/** Core fetch wrapper — attaches Bearer token, handles 401 auto-refresh */
-let isRefreshing = false;
-let refreshFailedCallbacks: (() => void)[] = [];
+/** Fired when the session can't be renewed, so the UI can reset (and demo mode can sign in again). */
+export const SESSION_EXPIRED_EVENT = "insightnest:session-expired";
 
+let refreshInFlight: Promise<boolean> | null = null;
+
+/** Exchanges the refresh token once; concurrent 401s share the same attempt and its outcome. */
+function refreshSession(refreshToken: string): Promise<boolean> {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const res = await fetch(`${BASE}/auth/refresh`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refreshToken }),
+        });
+        if (!res.ok) return false;
+        saveAuth(await res.json() as StoredAuth);
+        return true;
+      } catch {
+        return false;
+      } finally {
+        refreshInFlight = null;
+      }
+    })();
+  }
+  return refreshInFlight;
+}
+
+function expireSession(message: string): never {
+  clearAuth();
+  window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  const next = encodeURIComponent(window.location.hash.replace(/^#/, "") || "/");
+  window.location.hash = `#/login?next=${next}`;
+  throw new ApiError(401, message);
+}
+
+/** Core fetch wrapper — attaches the Bearer token and renews it once on a 401. */
 async function apiFetch(path: string, init: RequestInit = {}, _retry = false): Promise<Response> {
   const auth = loadAuth();
   const headers: Record<string, string> = {
@@ -120,57 +153,12 @@ async function apiFetch(path: string, init: RequestInit = {}, _retry = false): P
 
   const res = await fetch(`${BASE}${path}`, { ...init, headers });
 
-  if (res.status === 401 && !_retry) {
-    const stored = loadAuth();
-    if (stored?.refreshToken) {
-      if (!isRefreshing) {
-        isRefreshing = true;
-        try {
-          const refreshRes = await fetch(`${BASE}/auth/refresh`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ refreshToken: stored.refreshToken }),
-          });
-          if (refreshRes.ok) {
-            const data = await refreshRes.json() as StoredAuth;
-            saveAuth(data);
-            isRefreshing = false;
-            refreshFailedCallbacks = [];
-            // Replay original request with new token
-            return apiFetch(path, init, true);
-          } else {
-            isRefreshing = false;
-            refreshFailedCallbacks.forEach(cb => cb());
-            refreshFailedCallbacks = [];
-            clearAuth();
-            const next = encodeURIComponent(window.location.hash.replace(/^#/, "") || "/");
-            window.location.hash = `#/login?next=${next}`;
-            throw new ApiError(401, "Session expired. Please sign in again.");
-          }
-        } catch (err) {
-          isRefreshing = false;
-          refreshFailedCallbacks.forEach(cb => cb());
-          refreshFailedCallbacks = [];
-          if (err instanceof ApiError) throw err;
-          clearAuth();
-          const next = encodeURIComponent(window.location.hash.replace(/^#/, "") || "/");
-          window.location.hash = `#/login?next=${next}`;
-          throw new ApiError(401, "Session expired. Please sign in again.");
-        }
-      } else {
-        // Another refresh is in flight — queue and wait
-        return new Promise<Response>((resolve, reject) => {
-          refreshFailedCallbacks.push(() => reject(new ApiError(401, "Session expired.")));
-          // On success the refresh above will re-try; but since we can't chain easily,
-          // just redirect on failure callback
-        });
-      }
-    } else {
-      clearAuth();
-      const next = encodeURIComponent(window.location.hash.replace(/^#/, "") || "/");
-      window.location.hash = `#/login?next=${next}`;
-      throw new ApiError(401, "Please sign in to continue.");
-    }
+  // /auth/* answers 401 for bad credentials; let the caller show the server's message.
+  if (res.status === 401 && !_retry && !path.startsWith("/auth/")) {
+    const refreshToken = loadAuth()?.refreshToken;
+    if (!refreshToken) expireSession("Please sign in to continue.");
+    if (await refreshSession(refreshToken)) return apiFetch(path, init, true);
+    expireSession("Session expired. Please sign in again.");
   }
 
   return res;

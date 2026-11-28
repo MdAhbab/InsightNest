@@ -1,9 +1,14 @@
 package com.insightnest.university.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 public class UniversityRequest {
+    @Size(max = 1000)
+    @Pattern(regexp = "^(https?://\\S+)?$", message = "must be an http(s) URL")
+    private String imageUrl;
+
     @NotBlank
     @Size(max = 255)
     private String name;
@@ -96,5 +101,13 @@ public class UniversityRequest {
 
     public void setArchived(boolean archived) {
         this.archived = archived;
+    }
+
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
     }
 }

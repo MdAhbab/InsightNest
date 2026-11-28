@@ -1,3 +1,4 @@
+import { HeroPlate } from "../components/HeroPlate";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "../router";
 import { DetailShell, DataList, H2, Para } from "../components/DetailShell";
@@ -152,6 +153,9 @@ export default function ScholarshipDetail() {
         back={{ href: "#/scholarships", label: "Scholarship ledger" }}
         kicker={`SCHOLARSHIP · SC-${String(s.id).padStart(4, "0")}`}
         title={s.title}
+        hero={
+          <HeroPlate imageUrl={s.imageUrl} alt={s.title} caption={`PLATE · ${(s.funder ?? "SCHOLARSHIP").toUpperCase()}`} />
+        }
         meta={`DEADLINE · ${fmtDate(s.deadline)}`}
         lede={<>An award of {fmtMoney(s.amount, s.currency)} per year, offered by {s.funder ?? "—"} to {(s.level ?? "eligible").toLowerCase()} candidates {(s.region ?? "").toLowerCase() === "worldwide" ? "anywhere in the world" : s.region ? `from ${s.region.toLowerCase()}` : "globally"}.</>}
         body={

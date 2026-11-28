@@ -131,8 +131,10 @@ public class HeuristicBrain implements AgentBrain {
                         + " " + nullStr(p.getBio()) + " " + nullStr(p.getHobbies())).orElse("");
         Set<String> profileTokens = tokenize(profileText);
 
+        LocalDate today = LocalDate.now();
         List<ResearchProject> openProjects = researchProjectRepository.findAll().stream()
                 .filter(p -> p.getStatus() == ResearchProjectStatus.OPEN)
+                .filter(p -> p.getDeadline() == null || !p.getDeadline().isBefore(today))
                 .toList();
 
         return openProjects.stream()
@@ -142,7 +144,7 @@ public class HeuristicBrain implements AgentBrain {
                                     + " " + nullStr(project.getTags()) + " " + nullStr(project.getRequiredSkills())
                                     + " " + nullStr(project.getField()));
                     int overlap = overlap(profileTokens, projectTokens);
-                    int score = profileTokens.isEmpty() ? 50 : Math.min(100, overlap * 12 + 30);
+                    int score = profileTokens.isEmpty() ? 50 : matchScore(overlap);
                     String rationale = overlap > 0
                             ? "Your profile shares " + overlap + " keyword(s) with this project's focus area."
                             : "No direct keyword overlap — consider for its open position.";
@@ -278,6 +280,14 @@ public class HeuristicBrain implements AgentBrain {
 
     private static String truncate(String s, int max) {
         return s.length() <= max ? s : s.substring(0, max) + "…";
+    }
+
+    /**
+     * Maps a shared-keyword count to 30–99 on a saturating curve (1 → 46, 4 → 74, 8 → 91), so rich
+     * profiles still rank projects apart instead of all capping at 100.
+     */
+    private static int matchScore(int overlap) {
+        return (int) Math.round(30 + 69 * (1 - Math.exp(-overlap / 4.0)));
     }
 
     private record ScoredItem<T>(T item, int score) {}

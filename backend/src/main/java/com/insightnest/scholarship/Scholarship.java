@@ -10,6 +10,10 @@ import java.time.LocalDate;
 @Entity
 @Table(name = "scholarships")
 public class Scholarship extends BaseEntity {
+    /** Absolute http(s) URL of the card/hero image. */
+    @Column(length = 1000)
+    private String imageUrl;
+
     @Column(nullable = false)
     private String title;
 
@@ -110,5 +114,13 @@ public class Scholarship extends BaseEntity {
 
     public void setArchived(boolean archived) {
         this.archived = archived;
+    }
+
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
     }
 }

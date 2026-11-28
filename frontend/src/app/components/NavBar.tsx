@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Wordmark } from "./Wordmark";
 import { ThemeToggle } from "./ThemeToggle";
 import { useSession, roleHome } from "../providers/SessionProvider";
+import { DEMO_ROLES } from "../providers/demoMode";
 import { messagesUnreadCount, notificationsList } from "../api/endpoints";
 
 const links = [
@@ -15,7 +16,7 @@ const links = [
 ];
 
 export function NavBar() {
-  const { session, logout } = useSession();
+  const { session, logout, demoMode, setRole } = useSession();
   const [scrolled, setScrolled] = useState(false);
   const [up, setUp] = useState(true);
   const [open, setOpen] = useState(false);
@@ -166,14 +167,33 @@ export function NavBar() {
                         {session.role === "Learner" && <li><a href="#/digest" className="block px-3 py-2 hover:bg-[var(--paper-deep)]">Sentinel digest</a></li>}
                         {session.role === "Learner" && <li><a href="#/counsellor" className="block px-3 py-2 hover:bg-[var(--paper-deep)]">Nest Counsellor</a></li>}
                       </ul>
-                      {/* No role-switcher (demo removed) */}
-                      <button
-                        onClick={async () => { await logout(); setMenu(false); window.location.hash = "#/"; }}
-                        className="w-full text-left px-4 py-3 mono border-t border-[var(--rule)] hover:text-[var(--oxblood)]"
-                        style={{ fontSize: 11 }}
-                      >
-                        SIGN OUT →
-                      </button>
+                      {demoMode ? (
+                        <div className="p-2 border-t border-[var(--rule)]">
+                          <div className="px-3 pt-1 pb-2 mono" style={{ color: "var(--gold)", fontSize: 10 }}>DEMO MODE · VIEW AS</div>
+                          <ul className="grid grid-cols-2 gap-1">
+                            {DEMO_ROLES.map((role) => (
+                              <li key={role}>
+                                <button
+                                  onClick={() => { setMenu(false); setRole(role); }}
+                                  aria-pressed={session.role === role}
+                                  className="w-full text-left px-3 py-2 mono hover:bg-[var(--paper-deep)]"
+                                  style={{ fontSize: 11, color: session.role === role ? "var(--gold)" : undefined }}
+                                >
+                                  {role.toUpperCase()}
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={async () => { await logout(); setMenu(false); window.location.hash = "#/"; }}
+                          className="w-full text-left px-4 py-3 mono border-t border-[var(--rule)] hover:text-[var(--oxblood)]"
+                          style={{ fontSize: 11 }}
+                        >
+                          SIGN OUT →
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -258,7 +278,15 @@ export function NavBar() {
             {session.signedIn ? (
               <>
                 <a href="#/messages" className="btn-ink"><span>Open inbox</span></a>
-                <button onClick={async () => { await logout(); window.location.hash = "#/"; setOpen(false); }} className="btn-ink btn-ghost"><span>Sign out</span></button>
+                {demoMode ? (
+                  DEMO_ROLES.filter((role) => role !== session.role).map((role) => (
+                    <button key={role} onClick={() => { setOpen(false); setRole(role); }} className="btn-ink btn-ghost">
+                      <span>View as {role}</span>
+                    </button>
+                  ))
+                ) : (
+                  <button onClick={async () => { await logout(); window.location.hash = "#/"; setOpen(false); }} className="btn-ink btn-ghost"><span>Sign out</span></button>
+                )}
               </>
             ) : (
               <>

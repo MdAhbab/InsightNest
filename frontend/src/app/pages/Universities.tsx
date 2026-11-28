@@ -1,3 +1,4 @@
+import { useSavedItems } from "../hooks/useSavedItems";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PageIntro } from "../components/PageIntro";
 import { LedgerRow, RowBadge } from "../components/LedgerRow";
@@ -17,6 +18,7 @@ function Skeleton() {
 }
 
 export default function Universities() {
+  const { isSaved, toggle } = useSavedItems();
   const [active, setActive] = useState(0);
   const [q, setQ] = useState("");
   const [items, setItems] = useState<UniversityDto[]>([]);
@@ -144,26 +146,11 @@ export default function Universities() {
                       subtitle={<>{u.city} · {u.country}</>}
                       meta={<>FOUNDED · {u.foundedYear ?? "—"} · {u.ranking != null ? `#${u.ranking}` : "—"}</>}
                       href={`#/universities/${u.id}`}
+                      saved={isSaved("UNIVERSITY", u.id)}
+                      onToggleSave={() => toggle("UNIVERSITY", u.id)}
                       badges={(u.tags ?? []).slice(0, 1).map((t) => (
                         <RowBadge key={t}>{t}</RowBadge>
                       ))}
-                      expandable={true}
-                      detail={
-                        <div className="grid grid-cols-12 gap-6">
-                          <div className="col-span-12 md:col-span-7">
-                            <div className="serif" style={{ fontSize: "1.5rem", fontWeight: 300 }}>About {u.name}</div>
-                            <p className="mt-3" style={{ color: "var(--ink-soft)" }}>
-                              {u.description ?? `${u.name}${u.foundedYear ? `, founded ${u.foundedYear}` : ""} in ${u.city}, hosts approximately ${u.studentCount != null ? u.studentCount.toLocaleString() : "—"} students across its faculties. It maintains active research collaborations and admits postgraduates annually.`}
-                            </p>
-                          </div>
-                          <div className="col-span-12 md:col-span-4 md:col-start-9 flex flex-col gap-3 mono" style={{ color: "var(--ink-soft)", fontSize: 11 }}>
-                            <div>FOUNDED — <span style={{ color: "var(--ink)" }}>{u.foundedYear ?? "—"}</span></div>
-                            <div>STUDENTS — <span style={{ color: "var(--ink)" }} className="tabular">{u.studentCount != null ? u.studentCount.toLocaleString() : "—"}</span></div>
-                            <div>RANK — <span style={{ color: "var(--gold)" }} className="tabular">{u.ranking != null ? `#${u.ranking}` : "—"}</span></div>
-                            <div className="pt-4"><a href={`#/programs?universityId=${u.id}`} className="btn-ink"><span>View programmes</span></a></div>
-                          </div>
-                        </div>
-                      }
                     />
                   </li>
                 ))}

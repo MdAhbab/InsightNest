@@ -31,8 +31,12 @@ public class ResearchController {
 
     @GetMapping("/projects")
     public Page<ResearchProjectResponse> listProjects(
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) ResearchProjectStatus status,
+            @RequestParam(required = false) String field,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return projectRepository.findAll(pageable).map(ResearchProjectResponse::from);
+        return projectRepository.findAll(ResearchSpecs.filter(q, status, field), pageable)
+                .map(ResearchProjectResponse::from);
     }
 
     @GetMapping("/projects/{id}")

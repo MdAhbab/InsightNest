@@ -1,3 +1,4 @@
+import { HeroPlate } from "../components/HeroPlate";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "../router";
 import { DetailShell, DataList, H2, Para } from "../components/DetailShell";
@@ -152,6 +153,9 @@ export default function ProgramDetail() {
         kicker={`PROGRAMME · ${p.department ?? "—"}`}
         index={p.type ?? "—"}
         title={p.name}
+        hero={
+          <HeroPlate imageUrl={p.imageUrl ?? p.university?.imageUrl} alt={p.name} caption={`PLATE · ${(p.university?.name ?? "PROGRAMME").toUpperCase()}`} />
+        }
         meta={`DEADLINE · ${fmtDate(p.applicationDeadline)}`}
         lede={<>A {(p.duration ?? "—").toLowerCase()} programme in {(p.department ?? "—").toLowerCase()} at {p.university?.name ?? "—"}, with thesis component and electives drawn from adjacent departments.</>}
         body={

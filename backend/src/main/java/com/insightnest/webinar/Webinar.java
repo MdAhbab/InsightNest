@@ -14,6 +14,10 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "webinars")
 public class Webinar extends BaseEntity {
+    /** Absolute http(s) URL of the card/hero image. */
+    @Column(length = 1000)
+    private String imageUrl;
+
     @Column(nullable = false)
     private String title;
 
@@ -92,5 +96,13 @@ public class Webinar extends BaseEntity {
 
     public void setHost(User host) {
         this.host = host;
+    }
+
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
     }
 }

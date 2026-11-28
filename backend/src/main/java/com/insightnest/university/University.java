@@ -8,6 +8,10 @@ import jakarta.persistence.Table;
 @Entity
 @Table(name = "universities")
 public class University extends BaseEntity {
+    /** Absolute http(s) URL of the card/hero image. */
+    @Column(length = 1000)
+    private String imageUrl;
+
     @Column(nullable = false)
     private String name;
 
@@ -103,5 +107,13 @@ public class University extends BaseEntity {
 
     public void setArchived(boolean archived) {
         this.archived = archived;
+    }
+
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
     }
 }

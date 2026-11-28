@@ -14,6 +14,10 @@ import java.time.LocalDate;
 @Entity
 @Table(name = "research_projects")
 public class ResearchProject extends BaseEntity {
+    /** Absolute http(s) URL of the card/hero image. */
+    @Column(length = 1000)
+    private String imageUrl;
+
     @Column(nullable = false)
     private String title;
 
@@ -121,5 +125,13 @@ public class ResearchProject extends BaseEntity {
 
     public void setCreatedBy(User createdBy) {
         this.createdBy = createdBy;
+    }
+
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
     }
 }

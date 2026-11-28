@@ -6,7 +6,7 @@
   --paper-deep: #ECE5D6;
   --ink: #16181D;
   --ink-soft: #4A4E58;
-  --ink-faint: #8A8479;
+  --ink-faint: #6E685E; /* 4.8:1 on --paper (WCAG AA for small text) */
   --oxford: #1F2D50;
   --oxford-soft: #2E3F66;
   --gold: #A8852C;
@@ -48,8 +48,8 @@
   --paper-raised: #14171D;
   --paper-deep: #090B0F;
   --ink: #EDE8DC;
-  --ink-soft: #9A948E;
-  --ink-faint: #5E5A53;
+  --ink-soft: #B0AAA1;
+  --ink-faint: #8A847A; /* 5.2:1 on --paper (WCAG AA for small text) */
   --oxford: #8FA8D9;
   --oxford-soft: #6E83B0;
   --gold: #C9A24B;
@@ -283,7 +283,8 @@
 }
 
 .intro-rule { display: block; height: 1px; background: var(--gold); transform-origin: left; transform: scaleX(0); animation: goldRuleIn 0.7s cubic-bezier(0.65,0,0.35,1) 0.05s forwards; }
-.intro-line-wrap { overflow: hidden; display: block; }
+/* The padding/negative margin pair keeps descenders (g, y, p) inside the reveal mask without shifting layout. */
+.intro-line-wrap { overflow: hidden; display: block; padding-bottom: 0.14em; margin-bottom: -0.14em; }
 .intro-line { display: block; transform: translateY(105%); animation: lineMaskUp 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
 .intro-rise { opacity: 0; animation: riseIn 0.8s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
 

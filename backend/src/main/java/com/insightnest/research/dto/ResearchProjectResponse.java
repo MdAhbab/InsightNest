@@ -10,7 +10,7 @@ import java.time.LocalDate;
 public record ResearchProjectResponse(Long id, String title, String description, String requiredSkills,
                                       String tags, ResearchProjectStatus status, UserSummary createdBy,
                                       String pi, String lab, String institution, Integer openings,
-                                      String field, LocalDate deadline, Instant createdAt) {
+                                      String field, LocalDate deadline, String imageUrl, Instant createdAt) {
     public static ResearchProjectResponse from(ResearchProject project) {
         if (project == null) {
             return null;
@@ -20,6 +20,6 @@ public record ResearchProjectResponse(Long id, String title, String description,
                 project.getRequiredSkills(), project.getTags(), project.getStatus(),
                 UserSummary.from(project.getCreatedBy()), pi,
                 project.getLab(), project.getInstitution(), project.getOpenings(),
-                project.getField(), project.getDeadline(), project.getCreatedAt());
+                project.getField(), project.getDeadline(), project.getImageUrl(), project.getCreatedAt());
     }
 }

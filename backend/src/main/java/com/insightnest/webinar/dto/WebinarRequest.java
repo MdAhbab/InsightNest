@@ -2,11 +2,16 @@ package com.insightnest.webinar.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDateTime;
 
 public class WebinarRequest {
+    @Size(max = 1000)
+    @Pattern(regexp = "^(https?://\\S+)?$", message = "must be an http(s) URL")
+    private String imageUrl;
+
     @NotBlank
     @Size(max = 200)
     private String title;
@@ -63,5 +68,13 @@ public class WebinarRequest {
 
     public void setMeetingLink(String meetingLink) {
         this.meetingLink = meetingLink;
+    }
+
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
     }
 }
