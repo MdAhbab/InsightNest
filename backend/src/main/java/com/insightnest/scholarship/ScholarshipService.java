@@ -126,6 +126,7 @@ public class ScholarshipService {
         scholarship.setEligibility(request.getEligibility());
         scholarship.setDeadline(request.getDeadline());
         scholarship.setFunder(request.getFunder());
+        scholarship.setImageUrl(request.getImageUrl());
         scholarship.setAmount(request.getAmount());
         scholarship.setCurrency(request.getCurrency());
         scholarship.setRegion(request.getRegion());

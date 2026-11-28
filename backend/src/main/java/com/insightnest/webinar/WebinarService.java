@@ -37,6 +37,7 @@ public class WebinarService {
         webinar.setDescription(request.getDescription());
         webinar.setScheduledAt(request.getScheduledAt());
         webinar.setMeetingLink(request.getMeetingLink());
+        webinar.setImageUrl(request.getImageUrl());
         webinar.setDurationMinutes(request.getDurationMinutes());
         webinar.setSpeakerAffiliation(request.getSpeakerAffiliation());
         webinar.setHost(user);

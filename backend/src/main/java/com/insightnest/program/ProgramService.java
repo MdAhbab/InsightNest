@@ -140,6 +140,7 @@ public class ProgramService {
         program.setDescription(request.getDescription());
         program.setApplicationDeadline(request.getApplicationDeadline());
         program.setTuition(request.getTuition());
+        program.setImageUrl(request.getImageUrl());
         program.setUniversity(university);
         program.setArchived(request.isArchived());
     }

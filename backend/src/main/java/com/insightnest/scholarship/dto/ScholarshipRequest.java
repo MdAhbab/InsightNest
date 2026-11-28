@@ -1,12 +1,17 @@
 package com.insightnest.scholarship.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
 public class ScholarshipRequest {
+    @Size(max = 1000)
+    @Pattern(regexp = "^(https?://\\S+)?$", message = "must be an http(s) URL")
+    private String imageUrl;
+
     @NotBlank
     @Size(max = 200)
     private String title;
@@ -99,5 +104,13 @@ public class ScholarshipRequest {
 
     public void setArchived(boolean archived) {
         this.archived = archived;
+    }
+
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
     }
 }

@@ -2,11 +2,16 @@ package com.insightnest.program.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
 
 public class ProgramRequest {
+    @Size(max = 1000)
+    @Pattern(regexp = "^(https?://\\S+)?$", message = "must be an http(s) URL")
+    private String imageUrl;
+
     @NotBlank
     @Size(max = 200)
     private String name;
@@ -90,5 +95,13 @@ public class ProgramRequest {
 
     public void setArchived(boolean archived) {
         this.archived = archived;
+    }
+
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
     }
 }

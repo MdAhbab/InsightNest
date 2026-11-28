@@ -46,6 +46,7 @@ public class ResearchService {
         project.setRequiredSkills(request.getRequiredSkills());
         project.setTags(request.getTags());
         project.setLab(request.getLab());
+        project.setImageUrl(request.getImageUrl());
         project.setInstitution(request.getInstitution());
         project.setOpenings(request.getOpenings());
         project.setField(request.getField());

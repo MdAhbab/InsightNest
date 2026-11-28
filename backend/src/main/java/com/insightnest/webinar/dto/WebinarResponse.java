@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
 public record WebinarResponse(Long id, String title, String description, LocalDateTime scheduledAt,
                               String meetingLink, WebinarStatus status, String displayStatus,
                               Integer durationMinutes, String speakerAffiliation,
-                              UserSummary host, Instant createdAt) {
+                              UserSummary host, String imageUrl, Instant createdAt) {
     public static WebinarResponse from(Webinar webinar) {
         if (webinar == null) {
             return null;
@@ -20,6 +20,6 @@ public record WebinarResponse(Long id, String title, String description, LocalDa
         return new WebinarResponse(webinar.getId(), webinar.getTitle(), webinar.getDescription(),
                 webinar.getScheduledAt(), webinar.getMeetingLink(), webinar.getStatus(), displayStatus,
                 webinar.getDurationMinutes(), webinar.getSpeakerAffiliation(),
-                UserSummary.from(webinar.getHost()), webinar.getCreatedAt());
+                UserSummary.from(webinar.getHost()), webinar.getImageUrl(), webinar.getCreatedAt());
     }
 }

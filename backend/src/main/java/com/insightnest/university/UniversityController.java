@@ -72,6 +72,7 @@ public class UniversityController {
         university.setCity(request.getCity());
         university.setRanking(request.getRanking());
         university.setWebsite(request.getWebsite());
+        university.setImageUrl(request.getImageUrl());
         university.setDescription(request.getDescription());
         university.setFoundedYear(request.getFoundedYear());
         university.setStudentCount(request.getStudentCount());
