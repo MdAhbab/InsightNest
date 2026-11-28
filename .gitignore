@@ -19,14 +19,14 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# ---- Local tooling and launcher ----
-/.tools/
-/.tmp/
+# ---- Local-only workspace: docs, seed SQL, launcher, portable tools ----
+/extras/
 __pycache__/
 *.py[cod]
 
-# ---- Uploaded files ----
+# ---- Uploaded files (STORAGE_PATH is relative to the backend working dir) ----
 /storage/
+/backend/storage/
 
 # ---- IDE / OS ----
 .DS_Store
@@ -34,9 +34,3 @@ Thumbs.db
 .vscode/
 .idea/
 *.iml
-
-# ---- Database ----
-# Seed data, SQL dumps, and schema files stay tracked on purpose.
-# Do NOT add seed/ or *.sql to this file.
-!seed/
-!seed/**
