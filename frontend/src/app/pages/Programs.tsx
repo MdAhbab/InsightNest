@@ -3,18 +3,18 @@ import { PageIntro } from "../components/PageIntro";
 import { LedgerRow, RowBadge } from "../components/LedgerRow";
 import { ApiError } from "../api/client";
 import { fmtDate } from "../api/format";
-import { useSession } from "../providers/SessionProvider";
+import { useRouter } from "../router";
+import { useDebouncedValue } from "../hooks/useDebouncedValue";
+import { useSavedItems } from "../hooks/useSavedItems";
 import {
+  programsFacets,
+  universitiesGet,
   programsList,
-  savedItemsList,
-  savedItemsCreate,
-  savedItemsDelete,
   ProgramDto,
-  SavedItemDto,
 } from "../api/endpoints";
 
-const DISCIPLINES = ["All", "Life Sciences", "Computer Science", "Earth Sciences", "Humanities", "Social Sciences", "Engineering", "Mathematics"];
-const LEVELS = ["All", "MSc", "PhD", "MA", "MEng", "BSc"];
+const ALL = "All";
+const SORT_BY_DEADLINE = "applicationDeadline,asc";
 
 function Skeleton() {
   return (
@@ -27,10 +27,16 @@ function Skeleton() {
 }
 
 export default function Programs() {
-  const { session } = useSession();
-  const [disc, setDisc] = useState("All");
-  const [level, setLevel] = useState("All");
+  const { query } = useRouter();
+  const { isSaved, toggle } = useSavedItems();
+  const universityId = Number(query.get("universityId")) || undefined;
+  const [universityName, setUniversityName] = useState("");
+  const [disc, setDisc] = useState(ALL);
+  const [level, setLevel] = useState(ALL);
   const [q, setQ] = useState("");
+  const search = useDebouncedValue(q.trim());
+  const [disciplines, setDisciplines] = useState<string[]>([ALL]);
+  const [levels, setLevels] = useState<string[]>([ALL]);
   const [page, setPage] = useState(0);
 
   const [items, setItems] = useState<ProgramDto[]>([]);
@@ -39,18 +45,31 @@ export default function Programs() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const [savedItems, setSavedItems] = useState<SavedItemDto[]>([]);
+  useEffect(() => {
+    setUniversityName("");
+    if (universityId == null) return;
+    universitiesGet(universityId).then((u) => setUniversityName(u.name)).catch(() => {});
+  }, [universityId]);
 
-  const load = useCallback(async (p: number, discipline: string, lv: string, search: string) => {
+  // Filter options come from the live catalogue so every option returns results.
+  useEffect(() => {
+    programsFacets()
+      .then((f) => { setDisciplines([ALL, ...f.departments]); setLevels([ALL, ...f.types]); })
+      .catch(() => {});
+  }, []);
+
+  const load = useCallback(async (p: number, discipline: string, lv: string, text: string) => {
     setLoading(true);
     setError("");
     try {
       const data = await programsList({
         page: p,
         size: 20,
-        q: search || undefined,
-        department: discipline !== "All" ? discipline : undefined,
-        type: lv !== "All" ? lv : undefined,
+        q: text || undefined,
+        department: discipline !== ALL ? discipline : undefined,
+        type: lv !== ALL ? lv : undefined,
+        universityId,
+        sort: SORT_BY_DEADLINE,
       });
       setItems(data.content);
       setTotalPages(data.page.totalPages);
@@ -60,49 +79,22 @@ export default function Programs() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [universityId]);
 
-  // Load saved items when signed in
-  useEffect(() => {
-    if (session.signedIn) {
-      savedItemsList().then(setSavedItems).catch(() => {});
-    }
-  }, [session.signedIn]);
 
   // Reload when filters change (reset to page 0)
   useEffect(() => {
     setPage(0);
-    load(0, disc, level, q);
-  }, [disc, level, q, load]);
+    load(0, disc, level, search);
+  }, [disc, level, search, load]);
 
   // Reload when page changes
   const goToPage = useCallback((p: number) => {
     setPage(p);
-    load(p, disc, level, q);
+    load(p, disc, level, search);
     window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [disc, level, q, load]);
+  }, [disc, level, search, load]);
 
-  const isSaved = (id: number) => savedItems.some(s => s.itemType === "PROGRAM" && s.itemId === id);
-  const getSavedId = (id: number) => savedItems.find(s => s.itemType === "PROGRAM" && s.itemId === id)?.id;
-
-  const handleSave = async (programId: number) => {
-    if (!session.signedIn) {
-      window.location.hash = `#/login?next=/programs`;
-      return;
-    }
-    const existingId = getSavedId(programId);
-    try {
-      if (existingId != null) {
-        await savedItemsDelete(existingId);
-        setSavedItems(prev => prev.filter(s => s.id !== existingId));
-      } else {
-        const saved = await savedItemsCreate({ itemType: "PROGRAM", itemId: programId });
-        setSavedItems(prev => [...prev, saved]);
-      }
-    } catch {
-      // Silent on save error
-    }
-  };
 
   const pageNumbers = useMemo(() => {
     const pages: number[] = [];
@@ -121,11 +113,21 @@ export default function Programs() {
       />
 
       <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32">
+        {universityId != null && (
+          <div className="mb-8 flex items-center gap-3 mono" style={{ fontSize: 11 }}>
+            <span style={{ color: "var(--ink-faint)" }}>FILTER · UNIVERSITY</span>
+            <a href="#/programs" className="inline-flex items-center gap-2 px-3 py-2 border border-[var(--gold)]" aria-label="Clear university filter">
+              <span>{universityName || `#${universityId}`}</span>
+              <span aria-hidden style={{ color: "var(--gold)" }}>×</span>
+            </a>
+          </div>
+        )}
+
         {/* Horizontal discipline track */}
         <div className="relative mb-12">
           <div className="mono mb-3" style={{ color: "var(--ink-faint)" }}>FILTER · DISCIPLINE</div>
           <div className="flex gap-px no-scrollbar overflow-x-auto" style={{ background: "var(--rule)" }}>
-            {DISCIPLINES.map((d) => (
+            {disciplines.map((d) => (
               <button
                 key={d}
                 onClick={() => setDisc(d)}
@@ -143,12 +145,13 @@ export default function Programs() {
         {/* Sticky toolbar */}
         <div className="sticky top-24 z-10 grid grid-cols-12 gap-4 py-4" style={{ background: "var(--paper)", borderBottom: "1px solid var(--rule-strong)" }}>
           <div className="col-span-12 md:col-span-6 field-underline" style={{ paddingTop: 0 }}>
-            <input placeholder="Search programme or institution" value={q} onChange={(e) => setQ(e.target.value)} style={{ fontSize: "1.0625rem" }} />
+            <label htmlFor="program-search" className="sr-only">Search programmes</label>
+            <input id="program-search" type="search" placeholder="Search programme, department or description" value={q} onChange={(e) => setQ(e.target.value)} style={{ fontSize: "1.0625rem" }} />
           </div>
           <div className="col-span-6 md:col-span-3 flex items-center gap-2 mono" style={{ fontSize: 11 }}>
             <span style={{ color: "var(--ink-faint)" }}>LEVEL</span>
             <select value={level} onChange={(e) => setLevel(e.target.value)} className="ml-auto bg-transparent border-b border-[var(--rule-strong)] pb-1 py-1">
-              {LEVELS.map((l) => <option key={l}>{l}</option>)}
+              {levels.map((l) => <option key={l}>{l}</option>)}
             </select>
           </div>
           <div className="col-span-6 md:col-span-3 flex items-center gap-2 mono justify-end" style={{ fontSize: 11, color: "var(--ink-faint)" }}>
@@ -180,37 +183,9 @@ export default function Programs() {
                 subtitle={<>{p.university?.name ?? "—"} · {p.university?.country ?? "—"}</>}
                 meta={<>DEADLINE · {fmtDate(p.applicationDeadline)}</>}
                 href={`#/programs/${p.id}`}
+                saved={isSaved("PROGRAM", p.id)}
+                onToggleSave={() => toggle("PROGRAM", p.id)}
                 badges={[<RowBadge key="l">{p.type ?? "—"}</RowBadge>]}
-                expandable={true}
-                detail={
-                  <div className="grid grid-cols-12 gap-6">
-                    <div className="col-span-12 md:col-span-7">
-                      <div className="mono mb-2" style={{ color: "var(--gold)" }}>{p.department ?? "—"}</div>
-                      <div className="serif" style={{ fontSize: "1.5rem", fontWeight: 300 }}>{p.name}</div>
-                      <p className="mt-3" style={{ color: "var(--ink-soft)" }}>
-                        {p.description ?? `Programme at ${p.university?.name ?? "—"} in the ${p.department ?? "—"} faculty, structured around a thesis component and electives drawn from adjacent departments.`}
-                      </p>
-                    </div>
-                    <div className="col-span-12 md:col-span-4 md:col-start-9 mono space-y-2" style={{ color: "var(--ink-soft)", fontSize: 11 }}>
-                      <div>LEVEL — <span style={{ color: "var(--ink)" }}>{p.type ?? "—"}</span></div>
-                      <div>DURATION — <span style={{ color: "var(--ink)" }}>{p.duration ?? "—"}</span></div>
-                      <div>TUITION — <span style={{ color: "var(--ink)" }}>{p.tuition ?? "—"}</span></div>
-                      <div>DEADLINE — <span style={{ color: "var(--gold)" }}>{fmtDate(p.applicationDeadline)}</span></div>
-                      <div className="pt-4 flex gap-2">
-                        <button
-                          onClick={(e) => { e.stopPropagation(); handleSave(p.id); }}
-                          className="btn-ink btn-ghost"
-                          style={{ fontSize: 11 }}
-                        >
-                          <span>{isSaved(p.id) ? "Saved ✓" : "Save"}</span>
-                        </button>
-                        <a href={session.signedIn ? `#/programs/${p.id}` : `#/login?next=/programs/${p.id}`} className="btn-ink">
-                          <span>Apply</span>
-                        </a>
-                      </div>
-                    </div>
-                  </div>
-                }
               />
             </li>
           ))}

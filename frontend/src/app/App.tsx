@@ -131,12 +131,12 @@ const ROLE_REQUIRED: { prefix: string; roles: string[] }[] = [
 ];
 
 function RouteGuard({ path, children }: { path: string; children: React.ReactNode }) {
-  const { session } = useSession();
+  const { session, authPending } = useSession();
 
   const needsAuth = PROTECTED.some(p => path === p || path.startsWith(p + "/"));
 
   if (needsAuth && !session.signedIn) {
-    return <SignInWall path={path} />;
+    return authPending ? <DemoSignInPending /> : <SignInWall path={path} />;
   }
 
   if (session.signedIn) {
@@ -153,6 +153,14 @@ function RouteGuard({ path, children }: { path: string; children: React.ReactNod
   }
 
   return <>{children}</>;
+}
+
+function DemoSignInPending() {
+  return (
+    <main className="max-w-[1440px] mx-auto px-6 md:px-10 pt-40 pb-32" aria-busy="true">
+      <div className="mono" style={{ color: "var(--gold)" }}>DEMO MODE · SIGNING IN…</div>
+    </main>
+  );
 }
 
 function SignInWall({ path }: { path: string }) {

@@ -1,7 +1,7 @@
+import { HeroPlate } from "../components/HeroPlate";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "../router";
 import { DetailShell, DataList, H2, Para } from "../components/DetailShell";
-import { CornerMark } from "../components/Seal";
 import { ApiError } from "../api/client";
 import { fmtDate } from "../api/format";
 import {
@@ -13,9 +13,6 @@ import {
   ResearchProjectDto,
 } from "../api/endpoints";
 
-const PHOTOS: Record<string, string> = {
-  default: "https://images.unsplash.com/photo-1568667256549-094345857637?auto=format&fit=crop&w=2000&q=80",
-};
 
 function Skeleton() {
   return (
@@ -120,11 +117,11 @@ export default function UniversityDetail() {
       meta={u.foundedYear ? `FOUNDED · ${u.foundedYear}` : undefined}
       lede={<>{u.name}{u.foundedYear ? `, founded in ${u.foundedYear}` : ""} in {u.city}, hosts approximately {u.studentCount != null ? u.studentCount.toLocaleString() : "—"} students across its faculties and admits postgraduates annually.</>}
       hero={
-        <div className="relative aspect-[21/9] overflow-hidden" style={{ background: "var(--paper-deep)" }}>
-          <div className="absolute inset-0 duotone" style={{ backgroundImage: `url(${PHOTOS.default})`, backgroundSize: "cover", backgroundPosition: "center" }} />
-          <div className="absolute top-4 left-4"><CornerMark /></div>
-          <div className="absolute bottom-4 right-4 mono" style={{ color: "var(--paper)" }}>PLATE · {u.name.split(" ").slice(-1)[0].toUpperCase()} · INSTITUTION</div>
-        </div>
+        <HeroPlate
+          imageUrl={u.imageUrl}
+          alt={`${u.name} campus`}
+          caption={`PLATE · ${u.name.split(" ").slice(-1)[0].toUpperCase()} · INSTITUTION`}
+        />
       }
       body={
         <>

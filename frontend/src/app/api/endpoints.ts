@@ -157,6 +157,8 @@ export function facultyProfilePut(data: FacultyProfileDto): Promise<FacultyProfi
 // ─── Universities ─────────────────────────────────────────────────────────────
 
 export interface UniversityDto {
+  /** Absolute http(s) URL of the card/hero image, when one is set. */
+  imageUrl?: string | null;
   id: number;
   name: string;
   country: string;
@@ -200,6 +202,8 @@ export function universitiesUpdate(id: number, data: Partial<UniversityDto>): Pr
 // ─── Programs ─────────────────────────────────────────────────────────────────
 
 export interface ProgramDto {
+  /** Absolute http(s) URL of the card/hero image, when one is set. */
+  imageUrl?: string | null;
   id: number;
   name: string;
   type?: string;       // "level" in FE mock
@@ -209,7 +213,7 @@ export interface ProgramDto {
   applicationDeadline?: string | null;
   archived?: boolean;
   createdAt?: string;
-  university?: { id: number; name: string; country?: string; city?: string } | null;
+  university?: { id: number; name: string; country?: string; city?: string; imageUrl?: string | null } | null;
   // extended (§3.1)
   tuition?: string | null;
 }
@@ -221,6 +225,8 @@ export function programsList(params?: {
   type?: string;
   department?: string;
   universityId?: number;
+  /** Spring sort expression, e.g. "applicationDeadline,asc". */
+  sort?: string;
 }): Promise<PageResponse<ProgramDto>> {
   const sp = new URLSearchParams();
   if (params?.page != null) sp.set("page", String(params.page));
@@ -229,8 +235,19 @@ export function programsList(params?: {
   if (params?.type) sp.set("type", params.type);
   if (params?.department) sp.set("department", params.department);
   if (params?.universityId != null) sp.set("universityId", String(params.universityId));
+  if (params?.sort) sp.set("sort", params.sort);
   const qs = sp.toString();
   return apiGet<PageResponse<ProgramDto>>(`/programs${qs ? `?${qs}` : ""}`);
+}
+
+/** Distinct level and discipline values present in the catalogue (drives the filter options). */
+export interface ProgramFacetsDto {
+  types: string[];
+  departments: string[];
+}
+
+export function programsFacets(): Promise<ProgramFacetsDto> {
+  return apiGet<ProgramFacetsDto>("/programs/facets");
 }
 
 export function programsGet(id: number): Promise<ProgramDto> {
@@ -300,6 +317,8 @@ export function programApplicationWithdraw(id: number): Promise<ProgramApplicati
 // ─── Scholarships ─────────────────────────────────────────────────────────────
 
 export interface ScholarshipDto {
+  /** Absolute http(s) URL of the card/hero image, when one is set. */
+  imageUrl?: string | null;
   id: number;
   title: string;
   description?: string;
@@ -394,6 +413,8 @@ export function scholarshipApplicationWithdraw(id: number): Promise<ScholarshipA
 // ─── Research Projects ────────────────────────────────────────────────────────
 
 export interface ResearchProjectDto {
+  /** Absolute http(s) URL of the card/hero image, when one is set. */
+  imageUrl?: string | null;
   id: number;
   title: string;
   description?: string;
@@ -593,6 +614,8 @@ export function forumCommentsCreate(
 // ─── Webinars ─────────────────────────────────────────────────────────────────
 
 export interface WebinarDto {
+  /** Absolute http(s) URL of the card/hero image, when one is set. */
+  imageUrl?: string | null;
   id: number;
   title: string;
   description?: string;

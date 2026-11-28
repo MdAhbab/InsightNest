@@ -1,3 +1,4 @@
+import { HeroPlate } from "../components/HeroPlate";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "../router";
 import { DetailShell, DataList, H2, Para } from "../components/DetailShell";
@@ -163,6 +164,9 @@ export default function ResearchDetail() {
         back={{ href: "#/research", label: "Research orbit" }}
         kicker={`PROJECT · ${refCode}`}
         title={r.title}
+        hero={
+          <HeroPlate imageUrl={r.imageUrl} alt={r.title} caption={`PLATE · ${(r.field ?? "RESEARCH").toUpperCase()}`} />
+        }
         meta={`${r.status ?? "OPEN"} · ${r.openings != null ? `${r.openings} POSITIONS` : "POSITIONS OPEN"}`}
         lede={<>An open collaboration position with {r.lab ?? "the laboratory"} at {r.institution ?? "the institution"}, supervised by {piName}, in the field of {(r.field ?? "research").toLowerCase()}.</>}
         body={

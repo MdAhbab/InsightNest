@@ -3,6 +3,7 @@ import { ConstellationScene } from "../scenes/ConstellationScene";
 import { SplitFlap } from "../components/SplitFlap";
 import { useScrollProgress } from "../hooks/useScrollProgress";
 import { fmtDate } from "../api/format";
+import { roleHome, useSession } from "../providers/SessionProvider";
 import {
   universitiesList,
   programsList,
@@ -37,6 +38,7 @@ export default function Home() {
 }
 
 function Hero() {
+  const { session } = useSession();
   return (
     <section className="relative" style={{ minHeight: "92vh" }}>
       {/* Constellation in background */}
@@ -58,7 +60,9 @@ function Hero() {
         </p>
         <div className="intro-rise mt-10 flex flex-wrap items-center gap-4" style={{ animationDelay: "0.7s" }}>
           <a href="#/universities" className="btn-ink"><span>Explore the atlas</span><span aria-hidden style={{ color: "var(--gold)" }}>→</span></a>
-          <a href="#/register" className="btn-ink btn-ghost"><span>Join as Learner</span></a>
+          {session.signedIn
+            ? <a href={roleHome(session.role)} className="btn-ink btn-ghost"><span>Open your dashboard</span></a>
+            : <a href="#/register" className="btn-ink btn-ghost"><span>Join as Learner</span></a>}
         </div>
 
         <div className="absolute right-6 md:right-10 bottom-10 hidden md:flex items-center gap-3 mono" style={{ color: "var(--ink-faint)" }}>

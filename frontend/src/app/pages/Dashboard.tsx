@@ -205,19 +205,13 @@ export default function Dashboard() {
     }
   }, []);
 
-  // Load on mount
+  // Load on mount. The digest is included because the "Urgent items" tile needs it on every tab.
   useEffect(() => {
     loadApps();
     loadSaved();
     loadNotifs();
-  }, [loadApps, loadSaved, loadNotifs]);
-
-  // Load digest when tab is opened
-  useEffect(() => {
-    if (tab === "digest" && !digest && !digestLoading) {
-      loadDigest();
-    }
-  }, [tab, digest, digestLoading, loadDigest]);
+    loadDigest();
+  }, [loadApps, loadSaved, loadNotifs, loadDigest]);
 
   // ─── Counts for stat tiles ───────────────────────────────────────────────────
 
@@ -329,7 +323,7 @@ export default function Dashboard() {
                   { label: "Open Counsellor", to: "#/counsellor", desc: "Ask the agent for the next move." },
                   { label: "Sentinel digest", to: "#/digest", desc: "Read this week's bulletin." },
                 ].map((c) => (
-                  <a key={c.label} href={c.to} className="p-6 hover:bg-[var(--paper-deep)] transition-colors" style={{ background: "var(--paper-raised)" }}>
+                  <a key={c.label} href={c.to} className="block p-6 bg-[var(--paper-raised)] hover:bg-[var(--paper-deep)] transition-colors">
                     <div className="mono" style={{ color: "var(--gold)", fontSize: 10 }}>QUICK ACTION</div>
                     <div className="serif mt-2" style={{ fontSize: "1.25rem", fontWeight: 300 }}>{c.label}</div>
                     <div className="mono mt-2" style={{ color: "var(--ink-soft)" }}>{c.desc}</div>

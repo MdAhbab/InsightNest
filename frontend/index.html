@@ -6,6 +6,18 @@
     <title>InsightNest — Insight for your higher studies.</title>
     <meta name="description" content="InsightNest connects students and researchers with universities, programmes, scholarships, and research opportunities worldwide." />
     <style>html, body { height: 100%; margin: 0; } #root { height: 100%; }</style>
+    <script>
+      // Apply the saved or system theme before first paint so dark-mode users never see a light flash.
+      (function () {
+        var theme;
+        try { theme = localStorage.getItem("insightnest.theme"); } catch (e) {}
+        if (theme !== "light" && theme !== "dark") {
+          theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.setAttribute("data-theme", theme);
+        document.documentElement.style.colorScheme = theme;
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import {
@@ -14,8 +15,10 @@ import {
 import {
   clearAuth,
   getStoredAuth,
+  SESSION_EXPIRED_EVENT,
   StoredAuth,
 } from "../api/client";
+import { DEMO_MODE, demoCredentials } from "./demoMode";
 
 const AUTH_KEY = "insightnest.auth.v2";
 
@@ -100,6 +103,10 @@ function sessionFromAuth(stored: StoredAuth): Session {
 
 type SessionCtx = {
   session: Session;
+  /** True while demo mode is signing in automatically; guards show a placeholder meanwhile. */
+  authPending: boolean;
+  /** True when the local demo mode (no sign-in screen) is active. */
+  demoMode: boolean;
   /** Sign in with email + password. Throws ApiError on failure. */
   login: (email: string, password: string) => Promise<void>;
   /** Register + auto sign in. Throws ApiError on failure. */
@@ -111,10 +118,7 @@ type SessionCtx = {
   ) => Promise<void>;
   /** Sign out — calls POST /auth/logout, clears storage */
   logout: () => Promise<void>;
-  /**
-   * @deprecated Demo role-switcher removed. No-op kept so other files that
-   * still reference setRole compile without changes.
-   */
+  /** Demo mode only: sign in as the seeded account for `role` and open its portal. No-op otherwise. */
   setRole: (role: Role) => void;
   /** Legacy alias kept for pages that call signIn(role). @deprecated */
   signIn: (role: Role) => void;
@@ -124,6 +128,8 @@ type SessionCtx = {
 
 const Ctx = createContext<SessionCtx>({
   session: DEFAULT_SESSION,
+  authPending: false,
+  demoMode: false,
   login: async () => {},
   register: async () => {},
   logout: async () => {},
@@ -142,6 +148,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (stored) return sessionFromAuth(stored);
     return DEFAULT_SESSION;
   });
+
+  // The API client could not renew the session: reset to signed-out (demo mode then signs in again).
+  useEffect(() => {
+    const onExpired = () => setSession(DEFAULT_SESSION);
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, []);
 
   // Keep localStorage in sync when session changes
   useEffect(() => {
@@ -192,10 +205,35 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // @deprecated — no-op
-  const setRole = useCallback((_role: Role) => {
-    // intentional no-op: role comes from server
-  }, []);
+  // Demo mode: whenever nobody is signed in, sign in as the demo learner.
+  const [authPending, setAuthPending] = useState(DEMO_MODE && !session.signedIn);
+  const demoAttempted = useRef(false);
+  useEffect(() => {
+    if (!DEMO_MODE || session.signedIn || demoAttempted.current) return;
+    demoAttempted.current = true;
+    const { email, password } = demoCredentials("Learner");
+    setAuthPending(true);
+    login(email, password)
+      .catch((e) => console.warn("Demo sign-in failed; falling back to the sign-in screen.", e))
+      .finally(() => {
+        demoAttempted.current = false;
+        setAuthPending(false);
+      });
+  }, [session.signedIn, login]);
+
+  const setRole = useCallback(async (role: Role) => {
+    if (!DEMO_MODE) return;
+    const { email, password } = demoCredentials(role);
+    demoAttempted.current = true; // keep the auto sign-in effect out of the way
+    setAuthPending(true);
+    try {
+      await login(email, password);
+      window.location.hash = roleHome(role);
+    } finally {
+      demoAttempted.current = false;
+      setAuthPending(false);
+    }
+  }, [login]);
 
   // @deprecated — no-op (kept for compile compat)
   const signIn = useCallback((_role: Role) => {
@@ -207,7 +245,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [logout]);
 
   return (
-    <Ctx.Provider value={{ session, login, register, logout, setRole, signIn, signOut }}>
+    <Ctx.Provider value={{ session, authPending, demoMode: DEMO_MODE, login, register, logout, setRole, signIn, signOut }}>
       {children}
     </Ctx.Provider>
   );
