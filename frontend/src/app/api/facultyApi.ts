@@ -59,6 +59,8 @@ export interface FacultyMaterialDto {
   keyTakeaways?: string | null;
   contentText: string;
   externalUrl?: string | null;
+  doi?: string | null;
+  sectionOutline?: string[];
   fileName?: string | null;
   hasUploadedFile: boolean;
   requiredForContact: boolean;
@@ -68,6 +70,10 @@ export interface FacultyMaterialDto {
   readByMe: boolean;
   readAt?: string | null;
   myReflectionNote?: string | null;
+  myComprehensionScore?: number | null;
+  myReviewVerified?: boolean;
+  myMatchedSections?: string[];
+  myJudgeFeedback?: string | null;
   createdAt?: string | null;
   updatedAt?: string | null;
 }
@@ -107,10 +113,24 @@ export interface CreateFacultyMaterialPayload {
   venue?: string;
   summary: string;
   keyTakeaways?: string;
-  contentText: string;
+  contentText?: string;
   externalUrl?: string;
+  doi?: string;
+  sectionOutline?: string[];
   requiredForContact: boolean;
   estimatedReadMinutes?: number | null;
+}
+
+export interface PaperReviewVerdictDto {
+  materialId: number;
+  verified: boolean;
+  comprehensionScore: number;
+  matchedSections: string[];
+  missingSections: string[];
+  abstractCopyPasteDetected: boolean;
+  feedback: string;
+  providerUsed: string;
+  gateStatus: GateStatusDto;
 }
 
 export type InterviewSessionStatus = "ACTIVE" | "COMPLETED";
@@ -197,6 +217,15 @@ export function facultyMaterialMarkRead(
 ): Promise<GateStatusDto> {
   return apiPost<GateStatusDto>(`/faculty/materials/${id}/mark-read`, {
     reflectionNote: reflectionNote?.trim() || undefined,
+  });
+}
+
+export function facultyMaterialVerifyReview(
+  id: number,
+  reviewText: string
+): Promise<PaperReviewVerdictDto> {
+  return apiPost<PaperReviewVerdictDto>(`/faculty/materials/${id}/verify-review`, {
+    reviewText: reviewText.trim(),
   });
 }
 

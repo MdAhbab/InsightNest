@@ -57,6 +57,24 @@ export function authLogin(payload: {
   return apiAuthPost<AuthResponse>("/auth/login", payload);
 }
 
+export interface ShowcasePersonaDto {
+  email: string;
+  fullName: string;
+  role: "LEARNER" | "FACULTY" | "UNIVERSITY_REP" | "FUNDER" | "ADMIN" | string;
+  roleLabel: string;
+  title: string;
+  affiliation: string;
+  highlight: string;
+}
+
+export function authListPersonas(): Promise<ShowcasePersonaDto[]> {
+  return apiGet<ShowcasePersonaDto[]>("/auth/personas");
+}
+
+export function authPersonaLogin(payload: { email: string }): Promise<AuthResponse> {
+  return apiAuthPost<AuthResponse>("/auth/persona-login", payload);
+}
+
 export function authRefresh(payload: { refreshToken: string }): Promise<AuthResponse> {
   return apiAuthPost<AuthResponse>("/auth/refresh", payload);
 }
@@ -323,6 +341,7 @@ export interface UniversityDto {
   foundedYear?: number | null;
   studentCount?: number | null;
   tags?: string[] | null;
+  departments?: string[] | null;
 }
 
 export function universitiesList(params?: {
@@ -366,6 +385,8 @@ export interface ProgramDto {
   department?: string;
   duration?: string;
   description?: string;
+  applicationProcedure?: string | null;
+  officialUrl?: string | null;
   applicationDeadline?: string | null;
   archived?: boolean;
   createdAt?: string;
@@ -516,6 +537,8 @@ export interface ScholarshipDto {
   title: string;
   description?: string;
   eligibility?: string;
+  applicationProcedure?: string | null;
+  officialUrl?: string | null;
   deadline?: string | null;
   archived?: boolean;
   createdAt?: string;
@@ -712,6 +735,23 @@ export function researchPatchStatus(
 
 // ─── Research Join Requests ───────────────────────────────────────────────────
 
+export interface FacultyInboxPriorityDto {
+  priorityQualified: boolean;
+  priorityScore: number;
+  badgeLabel?: string | null;
+  gateReadCount: number;
+  gateRequiredCount: number;
+  reflectionCount: number;
+  vivaScore?: number | null;
+  literatureScore?: number | null;
+  technicalScore?: number | null;
+  alignmentScore?: number | null;
+  interviewSessionId?: number | null;
+  vivaCompletedAt?: string | null;
+  matchedFacultyNeeds?: string[];
+  taskCompletionSummary?: string | null;
+}
+
 export interface ResearchRequestDto {
   id: number;
   status?: "PENDING" | "APPROVED" | "REJECTED" | string;
@@ -719,6 +759,7 @@ export interface ResearchRequestDto {
   skills?: string;
   interviewSessionId?: number | null;
   candidateReadiness?: CandidateReadinessDto | null;
+  facultyPriority?: FacultyInboxPriorityDto | null;
   project: { id: number; title: string };
   requester?: { id: number; fullName: string; email?: string };
   createdAt?: string;
@@ -1100,6 +1141,7 @@ export interface ConversationDto {
   recipient?: ConversationPartyDto | null;
   otherParty?: ConversationPartyDto | null;
   candidateReadiness?: CandidateReadinessDto | null;
+  facultyPriority?: FacultyInboxPriorityDto | null;
   unreadCount?: number;
   createdAt?: string;
   lastMessageAt?: string;
@@ -1121,10 +1163,12 @@ export interface ConversationDetailDto extends ConversationDto {
 export function messagesList(params?: {
   page?: number;
   size?: number;
+  filter?: "ALL" | "PRIORITY" | "UNREAD";
 }): Promise<PageResponse<ConversationDto>> {
   const sp = new URLSearchParams();
   if (params?.page != null) sp.set("page", String(params.page));
   if (params?.size != null) sp.set("size", String(params.size));
+  if (params?.filter && params.filter !== "ALL") sp.set("filter", params.filter);
   const qs = sp.toString();
   return apiGet<PageResponse<ConversationDto>>(`/messages${qs ? `?${qs}` : ""}`);
 }

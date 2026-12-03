@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Lock, ShieldCheck } from "lucide-react";
 import { ThemeProvider } from "./providers/ThemeProvider";
 import { SessionProvider, useSession, roleHome } from "./providers/SessionProvider";
+import { SubscriptionProvider } from "./providers/SubscriptionProvider";
 import { SavedItemsProvider } from "./hooks/useSavedItems";
 import { ToastProvider } from "./components/Toast";
 import { Router, useHashRoute, matchRoute } from "./router";
@@ -113,25 +114,27 @@ export default function App() {
   return (
     <ThemeProvider>
       <SessionProvider>
-        <ToastProvider>
-          <SavedItemsProvider>
-            <Router value={{ path, params: match.params, query }}>
-              {!hideProgress && <ReadingProgress />}
-              {!fullBleed && <NavBar />}
-              <RouteGuard path={path}>
-                <div key={path} className="page-fade min-w-0 overflow-x-clip">
-                  <Page />
-                </div>
-              </RouteGuard>
-              {!fullBleed && !PROTOTYPE_MODE && <Footer />}
-              <style>{`
-                .page-fade { animation: pageFadeIn 0.5s cubic-bezier(0.22,1,0.36,1); }
-                @keyframes pageFadeIn { from { transform: translateY(5px); } to { transform: translateY(0); } }
-                @media (prefers-reduced-motion: reduce) { .page-fade { animation: none; } }
-              `}</style>
-            </Router>
-          </SavedItemsProvider>
-        </ToastProvider>
+        <SubscriptionProvider>
+          <ToastProvider>
+            <SavedItemsProvider>
+              <Router value={{ path, params: match.params, query }}>
+                {!hideProgress && <ReadingProgress />}
+                {!fullBleed && <NavBar />}
+                <RouteGuard path={path}>
+                  <div key={path} className="page-fade min-w-0 overflow-x-clip">
+                    <Page />
+                  </div>
+                </RouteGuard>
+                {!fullBleed && !PROTOTYPE_MODE && <Footer />}
+                <style>{`
+                  .page-fade { animation: pageFadeIn 0.5s cubic-bezier(0.22,1,0.36,1); }
+                  @keyframes pageFadeIn { from { transform: translateY(5px); } to { transform: translateY(0); } }
+                  @media (prefers-reduced-motion: reduce) { .page-fade { animation: none; } }
+                `}</style>
+              </Router>
+            </SavedItemsProvider>
+          </ToastProvider>
+        </SubscriptionProvider>
       </SessionProvider>
     </ThemeProvider>
   );

@@ -9,6 +9,7 @@ import {
 import {
   authLogin,
   authLogout,
+  authPersonaLogin,
   authRegister,
   usersMe,
   type AuthResponse,
@@ -137,6 +138,8 @@ export type SessionCtx = {
   demoMode: boolean;
   /** Sign in with email + password. Throws ApiError on failure. */
   login: (email: string, password: string) => Promise<void>;
+  /** Passwordless sign-in as one of the 10 named showcase stakeholder personas. */
+  loginAsPersona: (email: string) => Promise<Role>;
   /** Register + auto sign in. Throws ApiError on failure. */
   register: (
     fullName: string,
@@ -161,6 +164,7 @@ const Ctx = createContext<SessionCtx>({
   authPending: false,
   demoMode: false,
   login: async () => {},
+  loginAsPersona: async () => "Learner",
   register: async () => {},
   logout: async () => {},
   refreshSession: async () => {},
@@ -208,6 +212,19 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         user: data.user,
       })
     );
+  }, []);
+
+  const loginAsPersona = useCallback(async (email: string): Promise<Role> => {
+    clearDemoSignedOut();
+    const data = await authPersonaLogin({ email });
+    persistAuth(data);
+    const nextSession = sessionFromAuth({
+      accessToken: data.accessToken,
+      refreshToken: data.refreshToken,
+      user: data.user,
+    });
+    setSession(nextSession);
+    return nextSession.role;
   }, []);
 
   const register = useCallback(
@@ -271,41 +288,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Demo mode: auto-login as Learner ONLY when user hasn't explicitly signed out and isn't on #/login or #/register
-  const [authPending, setAuthPending] = useState(
-    () =>
-      Boolean(
-        !PROTOTYPE_MODE &&
-          DEMO_MODE &&
-          !session.signedIn &&
-          !isDemoSignedOut() &&
-          !isAuthScreenHash()
-      )
-  );
+  // Sign-out-first persona model: never auto-sign-in silently on refresh; users choose one of
+  // the 10 named stakeholder personas (no password needed) or email/password on #/login.
+  const [authPending] = useState(false);
   const demoAttempted = useRef(false);
-
-  useEffect(() => {
-    if (
-      PROTOTYPE_MODE ||
-      !DEMO_MODE ||
-      session.signedIn ||
-      demoAttempted.current ||
-      isDemoSignedOut() ||
-      isAuthScreenHash()
-    ) {
-      setAuthPending(false);
-      return;
-    }
-    demoAttempted.current = true;
-    const { email, password } = demoCredentials("Learner");
-    setAuthPending(true);
-    login(email, password)
-      .catch((e) => console.warn("Demo sign-in failed; falling back to the sign-in screen.", e))
-      .finally(() => {
-        demoAttempted.current = false;
-        setAuthPending(false);
-      });
-  }, [session.signedIn, login]);
 
   const setRole = useCallback(
     async (role: Role) => {
@@ -327,13 +313,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (!DEMO_MODE) return;
       const { email, password } = demoCredentials(role);
       demoAttempted.current = true;
-      setAuthPending(true);
       try {
         await login(email, password);
         window.location.hash = roleHome(role);
       } finally {
         demoAttempted.current = false;
-        setAuthPending(false);
       }
     },
     [login]
@@ -352,6 +336,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         authPending,
         demoMode: PROTOTYPE_MODE || DEMO_MODE,
         login,
+        loginAsPersona,
         register,
         logout,
         refreshSession,

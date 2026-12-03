@@ -32,6 +32,19 @@ public class FacultyMaterialRead extends BaseEntity {
     @Column(columnDefinition = "TEXT")
     private String reflectionNote;
 
+    private Integer comprehensionScore;
+
+    private boolean reviewVerified = true;
+
+    @Column(columnDefinition = "TEXT")
+    private String matchedSectionsJson;
+
+    @Column(columnDefinition = "TEXT")
+    private String judgeFeedback;
+
+    @Column(length = 64)
+    private String judgeProvider;
+
     @Column(nullable = false)
     private Instant readAt = Instant.now();
 
@@ -57,6 +70,46 @@ public class FacultyMaterialRead extends BaseEntity {
 
     public void setReflectionNote(String reflectionNote) {
         this.reflectionNote = reflectionNote;
+    }
+
+    public Integer getComprehensionScore() {
+        return comprehensionScore;
+    }
+
+    public void setComprehensionScore(Integer comprehensionScore) {
+        this.comprehensionScore = comprehensionScore;
+    }
+
+    public boolean isReviewVerified() {
+        return reviewVerified;
+    }
+
+    public void setReviewVerified(boolean reviewVerified) {
+        this.reviewVerified = reviewVerified;
+    }
+
+    public String getMatchedSectionsJson() {
+        return matchedSectionsJson;
+    }
+
+    public void setMatchedSectionsJson(String matchedSectionsJson) {
+        this.matchedSectionsJson = matchedSectionsJson;
+    }
+
+    public String getJudgeFeedback() {
+        return judgeFeedback;
+    }
+
+    public void setJudgeFeedback(String judgeFeedback) {
+        this.judgeFeedback = judgeFeedback;
+    }
+
+    public String getJudgeProvider() {
+        return judgeProvider;
+    }
+
+    public void setJudgeProvider(String judgeProvider) {
+        this.judgeProvider = judgeProvider;
     }
 
     public Instant getReadAt() {

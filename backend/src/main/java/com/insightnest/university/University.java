@@ -27,7 +27,18 @@ public class University extends BaseEntity {
     private Integer studentCount;
     private String tags;  // comma-separated; DTO exposes as String[]
 
+    @Column(columnDefinition = "TEXT")
+    private String departments; // pipe-separated top 20 departments
+
     private boolean archived = false;
+
+    public String getDepartments() {
+        return departments;
+    }
+
+    public void setDepartments(String departments) {
+        this.departments = departments;
+    }
 
     public Integer getFoundedYear() {
         return foundedYear;

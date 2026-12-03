@@ -43,6 +43,12 @@ public class FacultyMaterial extends BaseEntity {
     @Column(length = 1000)
     private String externalUrl;
 
+    @Column(length = 180)
+    private String doi;
+
+    @Column(columnDefinition = "TEXT")
+    private String sectionOutlineJson;
+
     @Column(length = 255)
     private String fileName;
 
@@ -129,6 +135,22 @@ public class FacultyMaterial extends BaseEntity {
 
     public void setExternalUrl(String externalUrl) {
         this.externalUrl = externalUrl;
+    }
+
+    public String getDoi() {
+        return doi;
+    }
+
+    public void setDoi(String doi) {
+        this.doi = doi;
+    }
+
+    public String getSectionOutlineJson() {
+        return sectionOutlineJson;
+    }
+
+    public void setSectionOutlineJson(String sectionOutlineJson) {
+        this.sectionOutlineJson = sectionOutlineJson;
     }
 
     public String getFileName() {

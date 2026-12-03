@@ -23,6 +23,12 @@ public class Scholarship extends BaseEntity {
     @Column(columnDefinition = "TEXT")
     private String eligibility;
 
+    @Column(columnDefinition = "TEXT")
+    private String applicationProcedure;
+
+    @Column(length = 1000)
+    private String officialUrl;
+
     private LocalDate deadline;
     private String funder;
 
@@ -58,6 +64,22 @@ public class Scholarship extends BaseEntity {
 
     public void setEligibility(String eligibility) {
         this.eligibility = eligibility;
+    }
+
+    public String getApplicationProcedure() {
+        return applicationProcedure;
+    }
+
+    public void setApplicationProcedure(String applicationProcedure) {
+        this.applicationProcedure = applicationProcedure;
+    }
+
+    public String getOfficialUrl() {
+        return officialUrl;
+    }
+
+    public void setOfficialUrl(String officialUrl) {
+        this.officialUrl = officialUrl;
     }
 
     public LocalDate getDeadline() {
