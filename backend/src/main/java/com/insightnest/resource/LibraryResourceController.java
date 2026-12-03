@@ -37,7 +37,7 @@ public class LibraryResourceController {
     }
 
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('LEARNER','FACULTY')")
+    @PreAuthorize("hasAnyRole('LEARNER','FACULTY','ADMIN')")
     public ResourceResponse upload(@RequestParam String title,
                                    @RequestParam(required = false) String description,
                                    @RequestParam(defaultValue = "true") boolean publicAccess,
