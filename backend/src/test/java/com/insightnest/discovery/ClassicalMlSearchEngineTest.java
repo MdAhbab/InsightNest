@@ -178,4 +178,17 @@ class ClassicalMlSearchEngineTest {
         assertEquals(2, punctResults.size());
         assertEquals("NORMAL", punctResults.get(0).docKey());
     }
+
+    @Test
+    void matchesUniversityHandlesMultiSentenceBiosWithDuplicateWords() {
+        DiscoveryService service = new DiscoveryService(
+                engine, null, null, null, null, null, null, null, null
+        );
+        String multiSentenceBio = "Professor of Machine Learning at the Oxford Internet Institute. "
+                + "Leads the Climate and AI group and the Ethics of Autonomous Systems seminar at Oxford.";
+
+        assertTrue(service.matchesUniversity(multiSentenceBio, "University of Oxford"));
+        assertFalse(service.matchesUniversity(multiSentenceBio, "University of Cambridge"));
+        assertFalse(service.matchesUniversity("The university of the future and the institute of science", "University of Oxford"));
+    }
 }

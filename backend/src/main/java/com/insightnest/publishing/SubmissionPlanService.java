@@ -95,6 +95,9 @@ public class SubmissionPlanService {
 
     @Transactional
     public SubmissionPlanDto updatePlan(Long id, UpdateSubmissionPlanRequest req) {
+        if (req == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Update payload is required");
+        }
         User currentUser = userService.getCurrentUser();
         SubmissionPlan plan = loadOwnedPlan(id, currentUser);
 

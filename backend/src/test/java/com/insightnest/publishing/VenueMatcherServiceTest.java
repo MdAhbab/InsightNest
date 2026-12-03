@@ -211,6 +211,9 @@ class VenueMatcherServiceTest {
 
         ApiException deleteEx = assertThrows(ApiException.class, () -> submissionPlanService.deletePlan(99L));
         assertEquals(HttpStatus.FORBIDDEN, deleteEx.getStatus());
+
+        ApiException nullPayloadEx = assertThrows(ApiException.class, () -> submissionPlanService.updatePlan(99L, null));
+        assertEquals(HttpStatus.BAD_REQUEST, nullPayloadEx.getStatus());
     }
 
     @Test

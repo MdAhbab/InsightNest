@@ -31,8 +31,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -907,13 +909,13 @@ public class DiscoveryService {
         if (normCandidate.contains(normUni) || normUni.contains(normCandidate)) {
             return true;
         }
-        List<String> distinctiveUniTokens = List.of(normUni.split(" ")).stream()
+        List<String> distinctiveUniTokens = Arrays.stream(normUni.split(" "))
                 .filter(t -> t.length() >= 3 && !GENERIC_INSTITUTION_WORDS.contains(t))
                 .toList();
         if (distinctiveUniTokens.isEmpty()) {
             return false;
         }
-        Set<String> candidateTokens = Set.of(normCandidate.split(" "));
+        Set<String> candidateTokens = new HashSet<>(Arrays.asList(normCandidate.split(" ")));
         int matched = 0;
         for (String tok : distinctiveUniTokens) {
             if (candidateTokens.contains(tok)) {
