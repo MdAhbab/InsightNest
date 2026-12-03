@@ -1,43 +1,157 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { ArrowUpRight, Bookmark, Check, ChevronDown, X } from "lucide-react";
+import {
+  ArrowUpRight,
+  Bookmark,
+  Check,
+  ChevronDown,
+  Search,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { ApiError } from "../api/client";
 import {
   agentMatchmaker,
-  MatchmakerEntry,
+  messagesCreate,
   researchJoin,
-  savedItemsCreate,
+  researchList,
+  type MatchmakerEntry,
+  type ResearchProjectDto,
 } from "../api/endpoints";
 import { fmtDate } from "../api/format";
 import { AcademicToolNav } from "../components/AcademicInsights";
-import { BezelCard, CleanEmptyState, PillButton, PillLink } from "../components/DesignPrimitives";
+import { formatAffiliationLine } from "../components/AcademicPrimitives";
+import {
+  BezelCard,
+  CleanEmptyState,
+  PillButton,
+  PillLink,
+} from "../components/DesignPrimitives";
 import { PageIntro } from "../components/PageIntro";
 import { useToast } from "../components/Toast";
+import { useSavedItems } from "../hooks/useSavedItems";
 import { useInView } from "../hooks/useScrollProgress";
 import { useSession } from "../providers/SessionProvider";
 
 const FLUID_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
+const SUGGESTED_TOPICS = [
+  "Machine Learning",
+  "Hydrology & Climate",
+  "Computer Vision",
+  "Public Health",
+  "NLP & Systems",
+];
+
+function scoreProjectAgainstQuery(
+  project: ResearchProjectDto,
+  baseScore: number | null,
+  baseRationale: string | null,
+  topicQuery: string
+): MatchmakerEntry | null {
+  const q = topicQuery.trim().toLowerCase();
+  const haystack = [
+    project.title,
+    project.field,
+    project.requiredSkills,
+    project.tags,
+    project.description,
+    project.lab,
+    project.institution,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  if (!q) {
+    if (baseScore != null) {
+      return {
+        project,
+        score: baseScore,
+        rationale:
+          baseRationale ||
+          `Aligned with your scholarly dossier across ${project.field ?? "interdisciplinary research"}.`,
+      };
+    }
+    return {
+      project,
+      score: 68,
+      rationale: `Open laboratory call in ${project.field ?? "research"} accepting collaborators. Add a topic focus above to refine fit scoring.`,
+    };
+  }
+
+  const tokens = q
+    .split(/[\s,;]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+
+  if (tokens.length === 0) {
+    return {
+      project,
+      score: baseScore ?? 70,
+      rationale: baseRationale ?? "Ranked against your current topic focus.",
+    };
+  }
+
+  const matchedTokens = tokens.filter((tok) => haystack.includes(tok));
+  if (matchedTokens.length === 0) {
+    return null;
+  }
+
+  const ratio = matchedTokens.length / tokens.length;
+  const titleBonus = tokens.some((tok) => project.title.toLowerCase().includes(tok)) ? 10 : 0;
+  const skillBonus = tokens.some((tok) =>
+    (project.requiredSkills ?? "").toLowerCase().includes(tok)
+  )
+    ? 8
+    : 0;
+  const computed = Math.min(
+    98,
+    Math.round((baseScore ?? 64) * 0.45 + ratio * 42 + titleBonus + skillBonus)
+  );
+
+  return {
+    project,
+    score: Math.max(baseScore ?? 0, computed),
+    rationale: `Matched your focus keywords (${matchedTokens.join(", ")}) across ${
+      project.field ?? "project scope"
+    }${baseRationale ? `. ${baseRationale}` : "."}`,
+  };
+}
+
 export default function Matchmaker() {
   const { session } = useSession();
   const toast = useToast();
+  const savedItems = useSavedItems();
   const reduceMotion = useReducedMotion();
-  const [matches, setMatches] = useState<MatchmakerEntry[]>([]);
+
+  const [agentMatches, setAgentMatches] = useState<MatchmakerEntry[]>([]);
+  const [openCatalogue, setOpenCatalogue] = useState<ResearchProjectDto[]>([]);
+  const [topicQuery, setTopicQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [draftFor, setDraftFor] = useState<MatchmakerEntry | null>(null);
 
   const load = useCallback(async () => {
     if (!session.signedIn) {
-      setMatches([]);
+      setAgentMatches([]);
+      setOpenCatalogue([]);
       setLoading(false);
       return;
     }
     setLoading(true);
     setError("");
     try {
-      const data = await agentMatchmaker();
-      setMatches(data);
+      const [matched, openRes] = await Promise.all([
+        agentMatchmaker().catch((err) => {
+          // Graceful fallback across all roles if agent endpoint returns sparse/empty
+          if (err instanceof ApiError && err.status === 403) return [] as MatchmakerEntry[];
+          throw err;
+        }),
+        researchList({ status: "OPEN", page: 0, size: 30 }).catch(() => null),
+      ]);
+      setAgentMatches(matched);
+      setOpenCatalogue(openRes?.content ?? []);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not load project matches right now.");
     } finally {
@@ -49,94 +163,237 @@ export default function Matchmaker() {
     load();
   }, [load]);
 
+  const rankedEntries = useMemo<MatchmakerEntry[]>(() => {
+    const byId = new Map<number, { project: ResearchProjectDto; score: number | null; rationale: string | null }>();
+
+    for (const m of agentMatches) {
+      byId.set(m.project.id, {
+        project: m.project,
+        score: m.score,
+        rationale: m.rationale,
+      });
+    }
+
+    // If profile matches are sparse (< 4) or user entered an explicit topic query, include open catalogue projects
+    if (agentMatches.length < 4 || topicQuery.trim().length > 0) {
+      for (const p of openCatalogue) {
+        if (!byId.has(p.id)) {
+          byId.set(p.id, { project: p, score: null, rationale: null });
+        }
+      }
+    }
+
+    const out: MatchmakerEntry[] = [];
+    for (const item of byId.values()) {
+      const scored = scoreProjectAgainstQuery(
+        item.project,
+        item.score,
+        item.rationale,
+        topicQuery
+      );
+      if (scored) out.push(scored);
+    }
+
+    return out.sort((a, b) => b.score - a.score);
+  }, [agentMatches, openCatalogue, topicQuery]);
+
+  const isLearner = Boolean(session.user?.roles?.includes("LEARNER"));
+
   return (
     <main className="pb-28">
       <PageIntro
         index="Matchmaker"
         kicker="Research Fit"
-        title="Open projects ranked for your profile."
-        lede="Each project is scored against your stated research interests with a clear rationale you can inspect."
-        meta={session.signedIn ? (loading ? "Loading..." : `${matches.length} matches`) : undefined}
+        title="Open projects ranked for your profile"
+        lede="Each laboratory opening is scored against your scholarly dossier and optional topic focus with an inspectable match rationale."
+        meta={
+          session.signedIn
+            ? loading
+              ? "Scoring projects..."
+              : `${rankedEntries.length} ranked ${rankedEntries.length === 1 ? "match" : "matches"}`
+            : undefined
+        }
       />
 
-      <section className="mx-auto max-w-[1280px] px-5 sm:px-8">
+      <section className="mx-auto max-w-[1280px] px-5 sm:px-8 space-y-6">
         <AcademicToolNav />
 
         {!session.signedIn ? (
           <CleanEmptyState
             title="Sign in to view your ranked research matches"
-            description="Research Matchmaker scores open projects against your learner profile and lets you send tailored join requests."
+            description="Research Matchmaker scores open projects against your academic profile or topic query and prepares tailored outreach drafts."
             action={
-              <PillLink href={`#/login?next=${encodeURIComponent("/research/matchmaker")}`} variant="primary">
+              <PillLink
+                href={`#/login?next=${encodeURIComponent("/research/matchmaker")}`}
+                variant="primary"
+              >
                 Sign in to Matchmaker
               </PillLink>
             }
           />
-        ) : loading ? (
-          <div className="space-y-4">
-            {[0, 1, 2].map((i) => (
-              <BezelCard key={i} innerClassName="p-6">
-                <div className="flex items-start gap-5 motion-safe:animate-pulse">
-                  <div className="h-16 w-16 shrink-0 rounded-full bg-[var(--paper-deep)]" />
-                  <div className="flex-1 space-y-3">
-                    <div className="h-4 w-28 rounded-full bg-[var(--paper-deep)]" />
-                    <div className="h-6 w-2/3 rounded-lg bg-[var(--paper-deep)]" />
-                    <div className="h-4 w-1/2 rounded-lg bg-[var(--paper-deep)]" />
-                  </div>
-                </div>
-              </BezelCard>
-            ))}
-          </div>
-        ) : error ? (
-          <CleanEmptyState
-            title="Could not load project matches"
-            description={error}
-            action={
-              <div className="flex flex-wrap justify-center gap-3">
-                <PillButton variant="ghost" onClick={load}>
-                  Retry
-                </PillButton>
-                <PillLink href="#/research" variant="primary">
-                  Browse all research
-                </PillLink>
-              </div>
-            }
-          />
-        ) : matches.length === 0 ? (
-          <CleanEmptyState
-            title="No matches found yet"
-            description="Complete your academic interests and profile details so Matchmaker can rank relevant open research projects for you."
-            action={
-              <PillLink href="#/dashboard" variant="primary">
-                Update your profile
-              </PillLink>
-            }
-          />
         ) : (
-          <motion.ul
-            initial={reduceMotion ? false : { opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: FLUID_EASE }}
-            className="space-y-5"
-          >
-            {matches.map((entry) => (
-              <MatchRow
-                key={entry.project.id}
-                entry={entry}
-                onDraft={() => setDraftFor(entry)}
-                onSaved={() => toast("Saved project to your shortlist.", "ok")}
+          <>
+            {/* Optional Topic / Methodology Query Bar (Works even when profile is sparse & across all 5 roles) */}
+            <BezelCard innerClassName="p-4 sm:p-5 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--oxford)]">
+                  <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span>
+                    Active dossier: {session.name} ({session.role})
+                  </span>
+                </div>
+                <a
+                  href="#/settings?s=profile"
+                  className="text-xs font-semibold text-[var(--ink-soft)] hover:text-[var(--oxford)] hover:underline"
+                >
+                  Refine scholarly dossier
+                </a>
+              </div>
+
+              <div className="flex items-center gap-2.5 rounded-xl bg-[var(--paper-deep)] px-3.5 py-2.5 ring-1 ring-[var(--rule)] focus-within:ring-2 focus-within:ring-[var(--oxford)]">
+                <Search className="h-4 w-4 shrink-0 text-[var(--ink-faint)]" strokeWidth={1.75} aria-hidden="true" />
+                <input
+                  value={topicQuery}
+                  onChange={(e) => setTopicQuery(e.target.value)}
+                  aria-label="Optional research topic or skill query"
+                  placeholder="Optional: boost or filter by research topic, methodology, or skill (e.g. PyTorch, flood forecasting, genomics)..."
+                  className="w-full min-w-0 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none"
+                />
+                {topicQuery && (
+                  <button
+                    type="button"
+                    aria-label="Clear topic query"
+                    onClick={() => setTopicQuery("")}
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-faint)] hover:bg-[var(--paper-raised)] hover:text-[var(--ink)]"
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-medium text-[var(--ink-faint)] mr-1">
+                  Quick topics:
+                </span>
+                {SUGGESTED_TOPICS.map((chip) => {
+                  const active = topicQuery.toLowerCase() === chip.toLowerCase();
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setTopicQuery(active ? "" : chip)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                        active
+                          ? "bg-[var(--oxford)] text-white"
+                          : "border border-[var(--rule)] bg-[var(--paper)] text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  );
+                })}
+              </div>
+            </BezelCard>
+
+            {loading ? (
+              <div className="space-y-4">
+                {[0, 1, 2].map((i) => (
+                  <BezelCard key={i} innerClassName="p-6">
+                    <div className="flex items-start gap-5 motion-safe:animate-pulse">
+                      <div className="h-16 w-16 shrink-0 rounded-full bg-[var(--paper-deep)]" />
+                      <div className="flex-1 space-y-3">
+                        <div className="h-4 w-28 rounded-full bg-[var(--paper-deep)]" />
+                        <div className="h-6 w-2/3 rounded-lg bg-[var(--paper-deep)]" />
+                        <div className="h-4 w-1/2 rounded-lg bg-[var(--paper-deep)]" />
+                      </div>
+                    </div>
+                  </BezelCard>
+                ))}
+              </div>
+            ) : error ? (
+              <CleanEmptyState
+                title="Could not load project matches"
+                description={error}
+                action={
+                  <div className="flex flex-wrap justify-center gap-3">
+                    <PillButton variant="ghost" onClick={load}>
+                      Retry
+                    </PillButton>
+                    <PillLink href="#/research" variant="primary">
+                      Browse all research
+                    </PillLink>
+                  </div>
+                }
               />
-            ))}
-          </motion.ul>
+            ) : rankedEntries.length === 0 ? (
+              <CleanEmptyState
+                title={topicQuery.trim() ? "No open projects matched that topic" : "No matches found yet"}
+                description={
+                  topicQuery.trim()
+                    ? "Try a broader keyword or clear your topic filter to see profile-ranked research calls."
+                    : "Enter a research topic above or update your academic profile to score open laboratory calls."
+                }
+                action={
+                  topicQuery.trim() ? (
+                    <PillButton variant="ghost" onClick={() => setTopicQuery("")}>
+                      Clear topic filter
+                    </PillButton>
+                  ) : (
+                    <PillLink href="#/settings?s=profile" variant="primary">
+                      Update profile
+                    </PillLink>
+                  )
+                }
+              />
+            ) : (
+              <motion.ul
+                initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.4, ease: FLUID_EASE }}
+                className="space-y-5"
+              >
+                {rankedEntries.map((entry) => {
+                  const r = entry.project;
+                  const saved = savedItems.isSaved("RESEARCH_PROJECT", r.id);
+                  return (
+                    <MatchRow
+                      key={r.id}
+                      entry={entry}
+                      isLearner={isLearner}
+                      saved={saved}
+                      onDraft={() => setDraftFor(entry)}
+                      onToggleSave={() => {
+                        const wasSaved = savedItems.isSaved("RESEARCH_PROJECT", r.id);
+                        void savedItems.toggle("RESEARCH_PROJECT", r.id, {
+                          title: r.title,
+                          subtitle: formatAffiliationLine([r.institution, r.lab]),
+                          deadline: r.deadline,
+                          route: `#/research/${r.id}`,
+                        });
+                        toast(
+                          wasSaved
+                            ? "Removed project from shortlist"
+                            : "Saved project to your shortlist",
+                          wasSaved ? "info" : "ok"
+                        );
+                      }}
+                    />
+                  );
+                })}
+              </motion.ul>
+            )}
+          </>
         )}
       </section>
 
       {draftFor && (
         <JoinModal
           entry={draftFor}
+          isLearner={isLearner}
+          senderName={session.name}
           onClose={() => setDraftFor(null)}
-          onSent={() => {
-            toast("Join request submitted.", "ok");
+          onSent={(label) => {
+            toast(label, "ok");
             setDraftFor(null);
           }}
         />
@@ -147,18 +404,19 @@ export default function Matchmaker() {
 
 function MatchRow({
   entry,
+  isLearner,
+  saved,
   onDraft,
-  onSaved,
+  onToggleSave,
 }: {
   entry: MatchmakerEntry;
+  isLearner: boolean;
+  saved: boolean;
   onDraft: () => void;
-  onSaved: () => void;
+  onToggleSave: () => void;
 }) {
-  const toast = useToast();
   const { ref, inView } = useInView<HTMLLIElement>(0.2);
   const [open, setOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
 
   const r = entry.project;
   const score = entry.score;
@@ -166,25 +424,20 @@ function MatchRow({
   const circumference = 2 * Math.PI * radius;
   const dash = inView ? circumference * (Math.min(100, Math.max(0, score)) / 100) : 0;
 
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      await savedItemsCreate({ itemType: "RESEARCH_PROJECT", itemId: r.id });
-      setSaved(true);
-      onSaved();
-    } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Could not save this project.", "err");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const tags = r.tags
-    ? r.tags
-        .split(",")
+  const tags = Array.from(
+    new Set(
+      `${r.requiredSkills ?? ""},${r.tags ?? ""}`
+        .split(/[,;]+/)
         .map((t) => t.trim())
         .filter(Boolean)
-    : [];
+    )
+  ).slice(0, 5);
+
+  const aff = formatAffiliationLine([
+    r.lab,
+    r.institution,
+    r.pi ?? r.createdBy?.fullName,
+  ]);
 
   return (
     <li ref={ref}>
@@ -212,6 +465,7 @@ function MatchRow({
                 textAnchor="middle"
                 fontSize="14"
                 fontWeight="700"
+                fontFamily="var(--font-mono)"
                 fill="var(--ink)"
               >
                 {score}%
@@ -222,11 +476,14 @@ function MatchRow({
           {/* Project summary */}
           <div className="min-w-0 space-y-2.5">
             <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+                RX-{String(r.id).padStart(4, "0")}
+              </span>
               <span className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-2.5 py-0.5 text-xs font-semibold text-[var(--oxford)]">
                 {r.status ? r.status.charAt(0) + r.status.slice(1).toLowerCase() : "Open"}
               </span>
               {r.deadline && (
-                <span className="text-xs text-[var(--ink-faint)]">
+                <span className="font-mono text-xs text-[var(--ink-faint)] tabular-nums">
                   Deadline {fmtDate(r.deadline)}
                   {r.openings != null ? ` · ${r.openings} opening${r.openings !== 1 ? "s" : ""}` : ""}
                 </span>
@@ -243,13 +500,11 @@ function MatchRow({
               </a>
             </h3>
 
-            <p className="!text-xs text-[var(--ink-soft)]">
-              {[r.lab, r.institution, r.pi ?? r.createdBy?.fullName].filter(Boolean).join(" · ")}
-            </p>
+            {aff && <p className="!text-xs text-[var(--ink-soft)]">{aff}</p>}
 
             {tags.length > 0 && (
               <div className="flex flex-wrap gap-1.5 pt-0.5">
-                {tags.slice(0, 5).map((t) => (
+                {tags.map((t) => (
                   <span
                     key={t}
                     className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-soft)]"
@@ -287,12 +542,11 @@ function MatchRow({
           {/* Actions */}
           <div className="flex flex-wrap gap-2.5 md:flex-col md:items-stretch">
             <PillButton variant="accent" onClick={onDraft} withIcon={false} className="!px-4 !py-2.5 !text-xs">
-              Draft join request
+              {isLearner ? "Draft join request" : "Draft outreach"}
             </PillButton>
             <PillButton
               variant="ghost"
-              onClick={handleSave}
-              disabled={saving || saved}
+              onClick={onToggleSave}
               withIcon={false}
               className="!px-4 !py-2.5 !text-xs"
             >
@@ -302,7 +556,7 @@ function MatchRow({
                 ) : (
                   <Bookmark className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
                 )}
-                <span>{saved ? "Saved" : saving ? "Saving..." : "Save"}</span>
+                <span>{saved ? "Saved" : "Save"}</span>
               </span>
             </PillButton>
           </div>
@@ -314,18 +568,21 @@ function MatchRow({
 
 function JoinModal({
   entry,
+  isLearner,
+  senderName,
   onClose,
   onSent,
 }: {
   entry: MatchmakerEntry;
+  isLearner: boolean;
+  senderName: string;
   onClose: () => void;
-  onSent: () => void;
+  onSent: (toastMessage: string) => void;
 }) {
   const r = entry.project;
-  const piName = r.pi ?? r.createdBy?.fullName ?? "the PI";
-  const piLast = piName.split(" ").slice(-1)[0];
+  const piName = (r.pi ?? r.createdBy?.fullName)?.trim() || "Principal Investigator";
 
-  const defaultLetter = `Dear ${piLast},\n\nI write following the description of your group's current opening on ${r.title.toLowerCase()}. My own work over the past two years has concerned adjacent questions, and the methodology you describe would extend it in a direction I have been hoping to take.\n\nI would be grateful for thirty minutes of conversation at a time convenient to you.\n\nYours sincerely`;
+  const defaultLetter = `Dear ${piName},\n\nI am writing regarding your laboratory's open research call on "${r.title}". My recent work aligns closely with the methods and objectives outlined for this project, and I would welcome the opportunity to contribute to your group.\n\nWould you have twenty minutes for an introductory discussion at your convenience?\n\nKind regards,\n${senderName || "Scholar"}`;
 
   const [letter, setLetter] = useState(defaultLetter);
   const [sending, setSending] = useState(false);
@@ -340,11 +597,29 @@ function JoinModal({
   }, [onClose]);
 
   const handleSend = async () => {
+    if (!letter.trim()) {
+      setError("Please write a brief note before submitting.");
+      return;
+    }
     setSending(true);
     setError("");
     try {
-      await researchJoin(r.id, { message: letter });
-      onSent();
+      if (isLearner) {
+        await researchJoin(r.id, { message: letter.trim() });
+        onSent("Collaboration join request submitted.");
+      } else if (r.createdBy?.id) {
+        await messagesCreate({
+          recipientId: r.createdBy.id,
+          subject: `Research collaboration enquiry: ${r.title}`,
+          body: letter.trim(),
+        });
+        onSent(`Direct outreach sent to ${piName}.`);
+      } else {
+        window.location.hash = `#/messages/new?subject=${encodeURIComponent(
+          `Research collaboration enquiry: ${r.title}`
+        )}`;
+        onClose();
+      }
     } catch (e) {
       if (e instanceof ApiError) {
         if (e.status === 409 || e.message?.toLowerCase().includes("already")) {
@@ -353,7 +628,7 @@ function JoinModal({
           setError(e.message);
         }
       } else {
-        setError("Failed to submit join request.");
+        setError("Failed to send collaboration outreach.");
       }
     } finally {
       setSending(false);
@@ -365,8 +640,8 @@ function JoinModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="join-modal-title"
-      className="fixed inset-0 z-[80] flex items-center justify-center p-4 sm:p-6 backdrop-blur-sm"
-      style={{ background: "rgba(9, 13, 22, 0.65)" }}
+      className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-3 sm:p-6 backdrop-blur-sm"
+      style={{ background: "var(--scrim)" }}
       onClick={onClose}
     >
       <div className="w-full max-w-2xl" onClick={(e) => e.stopPropagation()}>
@@ -374,7 +649,7 @@ function JoinModal({
           <div className="flex items-start justify-between gap-4">
             <div>
               <h2 id="join-modal-title" className="!text-xl font-semibold text-[var(--ink)]">
-                Draft join request
+                {isLearner ? "Draft join request" : "Draft research outreach"}
               </h2>
               <p className="mt-1 !text-xs text-[var(--ink-soft)]">
                 To {piName} · Subject: Enquiry about {r.title}
@@ -396,7 +671,7 @@ function JoinModal({
             </label>
             <textarea
               id="join-letter"
-              rows={10}
+              rows={9}
               value={letter}
               onChange={(e) => setLetter(e.target.value)}
               className="mt-2 w-full rounded-2xl border border-[var(--rule-strong)] bg-[var(--paper)] p-4 text-sm leading-relaxed text-[var(--ink)] outline-none transition-[border-color,box-shadow] focus:border-[var(--oxford)] focus:ring-2 focus:ring-[color-mix(in_srgb,var(--oxford)_20%,transparent)]"
@@ -416,8 +691,12 @@ function JoinModal({
             <PillButton variant="ghost" onClick={onClose}>
               Discard
             </PillButton>
-            <PillButton variant="accent" disabled={sending} onClick={handleSend}>
-              {sending ? "Submitting..." : "Send join request"}
+            <PillButton variant="accent" withIcon={false} disabled={sending} onClick={handleSend}>
+              {sending
+                ? "Sending..."
+                : isLearner
+                ? "Send join request"
+                : "Send outreach message"}
             </PillButton>
           </div>
         </BezelCard>

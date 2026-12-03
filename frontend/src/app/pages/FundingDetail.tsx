@@ -2,14 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowUpRight,
   Award,
+  Bookmark,
   Check,
   CheckCircle2,
   ChevronDown,
   Circle,
   ExternalLink,
+  FileCheck2,
   FlaskConical,
   Lock,
   Plus,
+  Printer,
   ShieldCheck,
   Sparkles,
   Unlock,
@@ -17,10 +20,12 @@ import {
   X,
 } from "lucide-react";
 import { ApiError } from "../api/client";
+import { usersSettingsGet } from "../api/endpoints";
 import { fmtDate, fmtMoney } from "../api/format";
 import {
   DisclosureTier,
   FundingCampaignDetailDto,
+  FundingPledgeDto,
   FundingType,
   fundingCreatePledge,
   fundingGetCampaign,
@@ -29,6 +34,12 @@ import {
   fundingUnlockNda,
 } from "../api/fundingApi";
 import {
+  AcademicMetaStrip,
+  ScrollableTabRow,
+  formatAffiliationLine,
+  getAcademicInitials,
+} from "../components/AcademicPrimitives";
+import {
   BezelCard,
   CleanEmptyState,
   PillButton,
@@ -36,6 +47,7 @@ import {
 } from "../components/DesignPrimitives";
 import { DetailShell } from "../components/DetailShell";
 import { useToast } from "../components/Toast";
+import { useSavedItems } from "../hooks/useSavedItems";
 import { useSession } from "../providers/SessionProvider";
 import { useRouter } from "../router";
 
@@ -51,7 +63,8 @@ const PRESET_AMOUNTS = [50, 250, 1000, 2500];
 
 type DetailTab = "overview" | "methodology" | "updates";
 
-function tierDisplay(tier: DisclosureTier): string {
+function tierDisplay(tier: DisclosureTier, ndaRequired = false): string {
+  if (ndaRequired && tier === "OPEN_SCIENCE") return "Verified";
   switch (tier) {
     case "OPEN_SCIENCE":
       return "Open Science";
@@ -64,25 +77,46 @@ function tierDisplay(tier: DisclosureTier): string {
   }
 }
 
-function tierAccent(tier: DisclosureTier): string {
-  if (tier === "OPEN_SCIENCE") return "var(--moss)";
+function tierAccent(tier: DisclosureTier, ndaRequired = false): string {
+  if (!ndaRequired && tier === "OPEN_SCIENCE") return "var(--moss)";
   return "var(--oxford)";
 }
 
+function formatUtcTimestamp(iso?: string | null): string {
+  if (!iso) return "Recorded in audit trail";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return fmtDate(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(
+    d.getUTCHours()
+  )}:${pad(d.getUTCMinutes())} UTC`;
+}
+
 export default function FundingDetail() {
-  const { params } = useRouter();
+  const { params, query } = useRouter();
   const { session } = useSession();
   const toast = useToast();
+  const savedItems = useSavedItems();
   const id = Number(params.id);
+
+  const resolveQueryTab = useCallback((): DetailTab => {
+    const t = query.get("tab");
+    if (t === "methodology") return "methodology";
+    if (t === "updates" || t === "reports") return "updates";
+    return "overview";
+  }, [query]);
 
   const [campaign, setCampaign] = useState<FundingCampaignDetailDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ status?: number; message: string } | null>(null);
-  const [activeTab, setActiveTab] = useState<DetailTab>("overview");
+  const [activeTab, setActiveTab] = useState<DetailTab>(resolveQueryTab);
 
   const [ndaPending, setNdaPending] = useState(false);
 
-  // 3-step funding modal state
+  // User preference for defaultAnonymousPledge
+  const [defaultAnonPref, setDefaultAnonPref] = useState(false);
+
+  // 3-step funding modal state + certificate preview
   const [fundModalOpen, setFundModalOpen] = useState(false);
   const [fundStep, setFundStep] = useState<1 | 2 | 3 | 4>(1);
   const [fundingType, setFundingType] = useState<FundingType>("MICRO_GRANT");
@@ -93,6 +127,8 @@ export default function FundingDetail() {
   const [pledgePending, setPledgePending] = useState(false);
   const [pledgeError, setPledgeError] = useState("");
   const [confirmedAmount, setConfirmedAmount] = useState<number>(0);
+  const [confirmedPledge, setConfirmedPledge] = useState<FundingPledgeDto | null>(null);
+  const [showCertModal, setShowCertModal] = useState(false);
 
   // Lab update composer state (campaign owner only)
   const [showUpdateForm, setShowUpdateForm] = useState(false);
@@ -103,6 +139,30 @@ export default function FundingDetail() {
   const [updateNext, setUpdateNext] = useState("");
   const [updatePending, setUpdatePending] = useState(false);
   const [updateError, setUpdateError] = useState("");
+
+  useEffect(() => {
+    setActiveTab(resolveQueryTab());
+  }, [resolveQueryTab]);
+
+  useEffect(() => {
+    if (!session.signedIn) {
+      setDefaultAnonPref(false);
+      return;
+    }
+    let cancelled = false;
+    usersSettingsGet()
+      .then((s) => {
+        if (!cancelled) {
+          const pref = Boolean(s.preferences?.defaultAnonymousPledge);
+          setDefaultAnonPref(pref);
+          setAnonymous(pref);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session.signedIn]);
 
   const load = useCallback(async () => {
     if (!id || Number.isNaN(id)) {
@@ -130,19 +190,71 @@ export default function FundingDetail() {
     load();
   }, [load]);
 
+  // Support ?fund=1 deep link from Funder Portal shortlist
   useEffect(() => {
-    if (!fundModalOpen) return;
+    if (query.get("fund") === "1" && campaign && session.signedIn && campaign.status !== "PAUSED") {
+      setFundStep(1);
+      setAnonymous(defaultAnonPref);
+      setPledgeError("");
+      setFundModalOpen(true);
+    }
+  }, [query, campaign, session.signedIn, defaultAnonPref]);
+
+  useEffect(() => {
+    if (!fundModalOpen && !showCertModal) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFundModalOpen(false);
+      if (e.key === "Escape") {
+        if (showCertModal) setShowCertModal(false);
+        else setFundModalOpen(false);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [fundModalOpen]);
+  }, [fundModalOpen, showCertModal]);
 
   const budgetTotal = useMemo(() => {
     if (!campaign) return 0;
     return campaign.budgetItems.reduce((sum, b) => sum + Number(b.amountUsd || 0), 0);
   }, [campaign]);
+
+  const remainingCampaignGap = useMemo(() => {
+    if (!campaign) return 0;
+    return Math.max(0, Math.round(Number(campaign.goalAmountUsd || 0) - Number(campaign.raisedAmountUsd || 0)));
+  }, [campaign]);
+
+  const remainingMilestoneGap = useMemo(() => {
+    if (!campaign) return remainingCampaignGap;
+    if (milestoneLabel) {
+      const matched = campaign.milestones.find(
+        (m) => `${m.phase}: ${m.title}` === milestoneLabel
+      );
+      if (matched) {
+        const trancheGap = Math.max(
+          0,
+          Math.round(Number(matched.targetAmountUsd || 0) - Number(campaign.raisedAmountUsd || 0))
+        );
+        if (trancheGap > 0) return trancheGap;
+      }
+    }
+    const nextUnfunded = campaign.milestones.find(
+      (m) => !m.completed && Number(m.targetAmountUsd || 0) > Number(campaign.raisedAmountUsd || 0)
+    );
+    if (nextUnfunded) {
+      return Math.max(
+        0,
+        Math.round(Number(nextUnfunded.targetAmountUsd || 0) - Number(campaign.raisedAmountUsd || 0))
+      );
+    }
+    return remainingCampaignGap;
+  }, [campaign, milestoneLabel, remainingCampaignGap]);
+
+  const selectTab = (next: DetailTab) => {
+    setActiveTab(next);
+    const nextHash = next === "overview" ? `#/funding/${id}` : `#/funding/${id}?tab=${next}`;
+    if (window.location.hash !== nextHash) {
+      window.history.replaceState(null, "", nextHash);
+    }
+  };
 
   const openFundModal = () => {
     if (!session.signedIn) {
@@ -150,20 +262,39 @@ export default function FundingDetail() {
       return;
     }
     setFundStep(1);
+    setAnonymous(defaultAnonPref);
+    setConfirmedPledge(null);
     setPledgeError("");
     setFundModalOpen(true);
   };
 
+  const handleToggleSave = () => {
+    if (!campaign) return;
+    const wasSaved = savedItems.isSaved("FUNDING_CAMPAIGN", campaign.id);
+    void savedItems.toggle("FUNDING_CAMPAIGN", campaign.id, {
+      title: campaign.title,
+      subtitle: formatAffiliationLine([campaign.institution, campaign.lab]),
+      deadline: campaign.deadline,
+      route: `#/funding/${campaign.id}`,
+    });
+    if (session.signedIn) {
+      toast(
+        wasSaved ? "Removed from shortlisted proposals" : "Saved to shortlisted proposals",
+        wasSaved ? "info" : "ok"
+      );
+    }
+  };
+
   const handleUnlockNda = async () => {
     if (!session.signedIn) {
-      window.location.hash = `#/login?next=/funding/${id}`;
+      window.location.hash = `#/login?next=/funding/${id}?tab=methodology`;
       return;
     }
     setNdaPending(true);
     try {
       const updated = await fundingUnlockNda(id);
       setCampaign(updated);
-      toast("Confidentiality agreement accepted. Technical dossier unlocked.", "ok");
+      toast("Non-commercial NDA accepted. Technical dossier unlocked.", "ok");
     } catch (e) {
       toast(e instanceof ApiError ? e.message : "Failed to unlock technical dossier.", "err");
     } finally {
@@ -180,7 +311,7 @@ export default function FundingDetail() {
     setPledgePending(true);
     setPledgeError("");
     try {
-      await fundingCreatePledge(id, {
+      const pledge = await fundingCreatePledge(id, {
         amountUsd: amountNum,
         fundingType,
         milestoneLabel: milestoneLabel.trim() || undefined,
@@ -188,8 +319,9 @@ export default function FundingDetail() {
         note: pledgeNote.trim() || undefined,
       });
       setConfirmedAmount(amountNum);
+      setConfirmedPledge(pledge);
       setFundStep(4);
-      toast(`Thank you! ${fmtMoney(amountNum, "USD")} pledged to this lab.`, "ok");
+      toast(`Thank you! ${fmtMoney(amountNum, "USD")} pledged directly to this lab.`, "ok");
       await load();
     } catch (e) {
       setPledgeError(e instanceof ApiError ? e.message : "Failed to submit pledge.");
@@ -231,7 +363,7 @@ export default function FundingDetail() {
 
   if (loading) {
     return (
-      <main className="max-w-[1280px] mx-auto px-4 sm:px-6 md:px-10 pt-28 pb-24">
+      <main className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-28 pb-24">
         <div className="grid grid-cols-12 gap-6 md:gap-10 motion-safe:animate-pulse" role="status" aria-label="Loading campaign">
           <div className="col-span-12 md:col-span-8 space-y-6">
             <div className="h-4 w-36 rounded-full bg-[var(--paper-deep)]" />
@@ -260,12 +392,12 @@ export default function FundingDetail() {
 
   if (error || !campaign) {
     return (
-      <main className="max-w-[1280px] mx-auto px-4 sm:px-6 md:px-10 pt-28 pb-24">
+      <main className="max-w-[1280px] mx-auto px-5 sm:px-8 pt-28 pb-24">
         <a
           href="#/funding"
           className="inline-flex items-center gap-2 text-sm font-medium text-[var(--ink-soft)] hover:text-[var(--oxford)] transition-colors"
         >
-          <span aria-hidden="true">←</span> Research funding
+          <span aria-hidden="true">&larr;</span> Research funding
         </a>
         <div className="mt-10">
           <CleanEmptyState
@@ -282,22 +414,36 @@ export default function FundingDetail() {
     );
   }
 
-  const accent = tierAccent(campaign.disclosureTier);
+  const accent = tierAccent(campaign.disclosureTier, campaign.ndaRequiredForDeepDetails);
+  const resolvedTierText = tierDisplay(campaign.disclosureTier, campaign.ndaRequiredForDeepDetails);
   const deepLocked = campaign.ndaRequiredForDeepDetails && !campaign.ndaUnlocked && !campaign.isOwner;
   const disclosedCount = campaign.disclosureBreakdown.filter((p) => p.disclosed).length;
+  const isSaved = savedItems.isSaved("FUNDING_CAMPAIGN", campaign.id);
   const researcherHref = campaign.researcher?.roles?.includes("FACULTY")
     ? `#/faculty/${campaign.researcher.id}`
     : campaign.researcher
     ? `#/profile/${campaign.researcher.id}`
     : undefined;
 
-  const headerKicker = [
-    campaign.institution ?? "University Lab",
-    campaign.lab,
-    campaign.researcher ? `PI ${campaign.researcher.fullName}` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const ethicsDisclosed =
+    Boolean(campaign.ethicsAndRisksDisclosure) ||
+    campaign.disclosureBreakdown.some(
+      (p) => p.key.toLowerCase().includes("ethic") && p.disclosed
+    );
+
+  const dataIpTerms = campaign.ndaRequiredForDeepDetails
+    ? campaign.ndaUnlocked || campaign.isOwner
+      ? "NDA Evaluation Unlocked"
+      : "1-Click Non-Commercial NDA"
+    : campaign.dataRepoUrl
+    ? "Open Code & Data Repo Linked"
+    : "Public Protocol Disclosure";
+
+  const headerKicker = formatAffiliationLine([
+    "Research Grant Proposal",
+    campaign.field,
+    campaign.institution,
+  ]);
 
   const deadlineText = campaign.deadline ? fmtDate(campaign.deadline) : "Rolling";
   const metaStatus =
@@ -310,21 +456,119 @@ export default function FundingDetail() {
   const disclosureSegments = [
     { level: 1, name: "Summary" },
     { level: 2, name: "Budget & plan" },
-    { level: 3, name: "Methods & ethics" },
+    { level: 3, name: "Methods & IRB" },
     { level: 4, name: "Pilot & repo" },
   ];
 
+  const certGrantRef = confirmedPledge
+    ? `IN-GR-${new Date().getUTCFullYear()}-${String(confirmedPledge.id).padStart(4, "0")}`
+    : `IN-GR-${new Date().getUTCFullYear()}-${String(campaign.id).padStart(4, "0")}`;
+
   return (
-    <>
+    <div className="pb-24 md:pb-0">
+      {/* Print styles for step-4 Grant Commitment Certificate */}
+      <style>{`
+        @media print {
+          body * {
+            visibility: hidden !important;
+          }
+          #campaign-grant-cert-printable,
+          #campaign-grant-cert-printable * {
+            visibility: visible !important;
+          }
+          #campaign-grant-cert-printable {
+            position: fixed !important;
+            inset: 0 !important;
+            width: 100% !important;
+            max-width: none !important;
+            margin: 0 !important;
+            padding: 32px !important;
+            background: #FFFFFF !important;
+            color: #0F172A !important;
+            box-shadow: none !important;
+            border: 2px solid #0F172A !important;
+            border-radius: 0 !important;
+          }
+          .no-print {
+            display: none !important;
+          }
+        }
+      `}</style>
+
       <DetailShell
         back={{ href: "#/funding", label: "Research funding" }}
         kicker={headerKicker}
         meta={metaStatus}
         title={campaign.title}
         lede={campaign.tagline ?? undefined}
+        hero={
+          <div className="space-y-3">
+            {/* Above-the-fold Academic Provenance Strip */}
+            <AcademicMetaStrip
+              items={[
+                { label: "Institution", value: campaign.institution ?? "University Lab" },
+                ...(campaign.lab ? [{ label: "Laboratory", value: campaign.lab }] : []),
+                ...(campaign.researcher
+                  ? [
+                      {
+                        label: "Verified PI",
+                        value: campaign.researcher.fullName,
+                        href: researcherHref,
+                      },
+                    ]
+                  : []),
+                ...(campaign.linkedProjectId
+                  ? [
+                      {
+                        label: "Linked Project",
+                        value:
+                          campaign.linkedProjectTitle ??
+                          `RX-${String(campaign.linkedProjectId).padStart(4, "0")}`,
+                        href: `#/research/${campaign.linkedProjectId}`,
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+
+            {/* Governance & Openness Strip */}
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)] px-4 py-2.5 text-xs">
+              <span
+                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-semibold"
+                style={
+                  ethicsDisclosed
+                    ? {
+                        background: "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
+                        color: "var(--moss)",
+                      }
+                    : {
+                        background: "var(--paper-raised)",
+                        color: "var(--ink-soft)",
+                      }
+                }
+              >
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                {ethicsDisclosed ? "IRB / Ethics Disclosed" : "IRB / Ethics Pending"}
+              </span>
+
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-2.5 py-0.5 font-medium text-[var(--ink)]">
+                {campaign.ndaRequiredForDeepDetails ? (
+                  <Lock className="h-3 w-3 text-[var(--oxford)] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="h-3 w-3 text-[var(--oxford)] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                )}
+                <span>Data &amp; IP Terms: {dataIpTerms}</span>
+              </span>
+
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--moss)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--moss)_9%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--moss)] tabular-nums">
+                0% Platform Fee · 100% Direct Lab Allocation
+              </span>
+            </div>
+          </div>
+        }
         body={
           <>
-            {/* Sleek 4-Segment Disclosure Bar inside a single clean BezelCard */}
+            {/* 4-Segment Disclosure Bar inside a single clean BezelCard */}
             <section aria-label="Scientific disclosure score">
               <BezelCard innerClassName="p-6 sm:p-7">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -339,8 +583,9 @@ export default function FundingDetail() {
                       <ShieldCheck className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                     </span>
                     <div>
-                      <div className="text-lg font-bold tracking-tight tabular text-[var(--ink)]">
-                        {campaign.disclosureScore}% {tierDisplay(campaign.disclosureTier)}
+                      <div className="font-mono text-lg font-bold tracking-tight tabular-nums text-[var(--ink)]">
+                        {campaign.disclosureScore}% {resolvedTierText}
+                        {campaign.ndaRequiredForDeepDetails ? " · NDA" : ""}
                       </div>
                       <div className="text-xs text-[var(--ink-soft)]">
                         Scientific disclosure index
@@ -377,7 +622,7 @@ export default function FundingDetail() {
                   )}
                 </div>
 
-                {/* 4-step segmented progress bar */}
+                {/* 4-step 2x2 mobile / 4-col desktop segmented progress bar */}
                 <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3">
                   {disclosureSegments.map((seg) => {
                     const lvlPillars = campaign.disclosureBreakdown.filter((p) => p.level === seg.level);
@@ -385,7 +630,7 @@ export default function FundingDetail() {
                     const max = lvlPillars.reduce((s, p) => s + p.maxPoints, 0) || 25;
                     const pct = Math.round((earned / max) * 100);
                     return (
-                      <div key={seg.level} className="space-y-1.5">
+                      <div key={seg.level} className="space-y-1.5 min-w-0">
                         <div className="h-2 rounded-full bg-[var(--paper-deep)] overflow-hidden">
                           <div
                             className="h-full rounded-full transition-all duration-500"
@@ -397,8 +642,12 @@ export default function FundingDetail() {
                           />
                         </div>
                         <div className="flex items-center justify-between gap-1 text-xs">
-                          <span className="truncate font-medium text-[var(--ink-soft)]">{seg.name}</span>
-                          <span className="tabular text-[11px] text-[var(--ink-faint)] shrink-0">{pct}%</span>
+                          <span className="font-medium text-[var(--ink-soft)] whitespace-nowrap">
+                            {seg.name}
+                          </span>
+                          <span className="font-mono tabular-nums text-[11px] text-[var(--ink-faint)] shrink-0">
+                            {pct}%
+                          </span>
                         </div>
                       </div>
                     );
@@ -453,7 +702,7 @@ export default function FundingDetail() {
                           </div>
                         </div>
                         <span
-                          className="text-xs font-semibold tabular shrink-0 whitespace-nowrap"
+                          className="font-mono text-xs font-semibold tabular-nums shrink-0 whitespace-nowrap"
                           style={{ color: p.disclosed ? "var(--moss)" : "var(--ink-faint)" }}
                         >
                           {p.earnedPoints}/{p.maxPoints} pts
@@ -465,68 +714,72 @@ export default function FundingDetail() {
               </BezelCard>
             </section>
 
-            {/* Clean Pill Tabs */}
+            {/* Scrollable Pill Tabs */}
             <div className="space-y-6">
-              <div
-                role="tablist"
-                aria-label="Campaign details"
-                className="inline-flex flex-wrap items-center gap-1 rounded-full bg-[var(--paper-deep)] p-1.5"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  id="tab-overview"
-                  aria-controls="panel-overview"
-                  aria-selected={activeTab === "overview"}
-                  onClick={() => setActiveTab("overview")}
-                  className={`rounded-full px-4 py-2 text-sm font-semibold transition-all duration-300 whitespace-nowrap ${
-                    activeTab === "overview"
-                      ? "bg-[var(--paper-raised)] text-[var(--ink)] shadow-sm ring-1 ring-[var(--rule)]"
-                      : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
-                  }`}
-                  style={{ transitionTimingFunction: "var(--ease-fluid)" }}
+              <ScrollableTabRow ariaLabel="Campaign detail sections">
+                <div
+                  role="tablist"
+                  aria-label="Campaign details"
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1.5"
                 >
-                  Overview &amp; budget
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  id="tab-methodology"
-                  aria-controls="panel-methodology"
-                  aria-selected={activeTab === "methodology"}
-                  onClick={() => setActiveTab("methodology")}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold transition-all duration-300 whitespace-nowrap ${
-                    activeTab === "methodology"
-                      ? "bg-[var(--paper-raised)] text-[var(--ink)] shadow-sm ring-1 ring-[var(--rule)]"
-                      : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
-                  }`}
-                  style={{ transitionTimingFunction: "var(--ease-fluid)" }}
-                >
-                  {deepLocked && <Lock className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />}
-                  Methodology &amp; data
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  id="tab-updates"
-                  aria-controls="panel-updates"
-                  aria-selected={activeTab === "updates"}
-                  onClick={() => setActiveTab("updates")}
-                  className={`rounded-full px-4 py-2 text-sm font-semibold transition-all duration-300 whitespace-nowrap ${
-                    activeTab === "updates"
-                      ? "bg-[var(--paper-raised)] text-[var(--ink)] shadow-sm ring-1 ring-[var(--rule)]"
-                      : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
-                  }`}
-                  style={{ transitionTimingFunction: "var(--ease-fluid)" }}
-                >
-                  Lab reports
-                  {campaign.labUpdates.length > 0 && (
-                    <span className="ml-1.5 text-xs tabular text-[var(--ink-soft)]">
-                      {campaign.labUpdates.length}
-                    </span>
-                  )}
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    role="tab"
+                    id="tab-overview"
+                    aria-controls="panel-overview"
+                    aria-selected={activeTab === "overview"}
+                    onClick={() => selectTab("overview")}
+                    className={`rounded-full px-4 py-2 text-sm font-semibold transition-all duration-300 whitespace-nowrap ${
+                      activeTab === "overview"
+                        ? "bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs ring-1 ring-[var(--rule-strong)]"
+                        : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                    }`}
+                    style={{ transitionTimingFunction: "var(--ease-fluid)" }}
+                  >
+                    Overview &amp; budget
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    id="tab-methodology"
+                    aria-controls="panel-methodology"
+                    aria-selected={activeTab === "methodology"}
+                    onClick={() => selectTab("methodology")}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold transition-all duration-300 whitespace-nowrap ${
+                      activeTab === "methodology"
+                        ? "bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs ring-1 ring-[var(--rule-strong)]"
+                        : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                    }`}
+                    style={{ transitionTimingFunction: "var(--ease-fluid)" }}
+                  >
+                    {deepLocked && (
+                      <Lock className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                    )}
+                    Methodology
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    id="tab-updates"
+                    aria-controls="panel-updates"
+                    aria-selected={activeTab === "updates"}
+                    onClick={() => selectTab("updates")}
+                    className={`rounded-full px-4 py-2 text-sm font-semibold transition-all duration-300 whitespace-nowrap ${
+                      activeTab === "updates"
+                        ? "bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs ring-1 ring-[var(--rule-strong)]"
+                        : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                    }`}
+                    style={{ transitionTimingFunction: "var(--ease-fluid)" }}
+                  >
+                    Lab reports
+                    {campaign.labUpdates.length > 0 && (
+                      <span className="ml-1.5 font-mono text-xs tabular-nums text-[var(--ink-soft)]">
+                        {campaign.labUpdates.length}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              </ScrollableTabRow>
 
               {/* TAB 1: Overview & budget */}
               {activeTab === "overview" && (
@@ -549,7 +802,7 @@ export default function FundingDetail() {
                     <div className="flex items-baseline justify-between gap-3">
                       <h2 className="text-xl font-bold tracking-tight text-[var(--ink)]">Itemized budget</h2>
                       {campaign.budgetItems.length > 0 && (
-                        <span className="text-sm font-semibold tabular text-[var(--ink-soft)]">
+                        <span className="font-mono text-sm font-semibold tabular-nums text-[var(--ink-soft)]">
                           Total {fmtMoney(budgetTotal, "USD")}
                         </span>
                       )}
@@ -598,11 +851,11 @@ export default function FundingDetail() {
                                     )}
                                   </div>
                                 </div>
-                                <div className="text-right shrink-0 whitespace-nowrap">
-                                  <div className="text-sm font-bold tabular text-[var(--ink)]">
+                                <div className="text-right shrink-0 whitespace-nowrap font-mono tabular-nums">
+                                  <div className="text-sm font-bold text-[var(--ink)]">
                                     {fmtMoney(item.amountUsd, "USD")}
                                   </div>
-                                  <div className="text-xs tabular text-[var(--ink-soft)]">{pct}%</div>
+                                  <div className="text-xs text-[var(--ink-soft)]">{pct}%</div>
                                 </div>
                               </div>
                             );
@@ -635,7 +888,7 @@ export default function FundingDetail() {
                               >
                                 <div className="flex items-start gap-3.5 min-w-0">
                                   <div
-                                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular"
+                                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full font-mono text-xs font-semibold tabular-nums"
                                     style={{
                                       background: m.completed
                                         ? "color-mix(in srgb, var(--moss) 12%, transparent)"
@@ -678,7 +931,7 @@ export default function FundingDetail() {
                                 </div>
                                 <div className="sm:text-right shrink-0 whitespace-nowrap">
                                   <div className="text-xs text-[var(--ink-soft)]">Target tranche</div>
-                                  <div className="text-base font-bold tabular text-[var(--ink)]">
+                                  <div className="font-mono text-base font-bold tabular-nums text-[var(--ink)]">
                                     {fmtMoney(m.targetAmountUsd, "USD")}
                                   </div>
                                 </div>
@@ -720,11 +973,11 @@ export default function FundingDetail() {
                                 </p>
                               )}
                             </div>
-                            <div className="text-right shrink-0 whitespace-nowrap">
-                              <div className="text-base font-bold tabular text-[var(--moss)]">
+                            <div className="text-right shrink-0 whitespace-nowrap font-mono tabular-nums">
+                              <div className="text-base font-bold text-[var(--moss)]">
                                 {fmtMoney(p.amountUsd, "USD")}
                               </div>
-                              <div className="text-xs tabular text-[var(--ink-soft)]">
+                              <div className="text-xs text-[var(--ink-soft)]">
                                 {p.createdAt ? fmtDate(p.createdAt) : "Recent"}
                               </div>
                             </div>
@@ -736,7 +989,7 @@ export default function FundingDetail() {
                 </div>
               )}
 
-              {/* TAB 2: Methodology & data */}
+              {/* TAB 2: Methodology */}
               {activeTab === "methodology" && (
                 <div
                   id="panel-methodology"
@@ -746,8 +999,8 @@ export default function FundingDetail() {
                 >
                   {deepLocked ? (
                     <>
-                      {/* Sleek Centered NDA Unlock Card */}
-                      <BezelCard innerClassName="px-6 py-10 sm:px-10 sm:py-12 text-center">
+                      {/* 3-Point Non-Commercial Evaluation NDA Card */}
+                      <BezelCard innerClassName="px-6 py-9 sm:px-10 sm:py-11 text-center">
                         <div
                           className="mx-auto flex h-12 w-12 items-center justify-center rounded-full"
                           style={{
@@ -758,22 +1011,38 @@ export default function FundingDetail() {
                           <Lock className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
                         </div>
                         <h2 className="mt-5 text-xl font-bold tracking-tight text-[var(--ink)]">
-                          NDA-protected technical dossier
+                          Non-commercial evaluation NDA dossier
                         </h2>
-                        <p className="mx-auto mt-2.5 max-w-[54ch] text-sm leading-relaxed text-[var(--ink-soft)]">
+                        <p className="mx-auto mt-2.5 max-w-[56ch] text-sm leading-relaxed text-[var(--ink-soft)]">
                           {campaign.deepDetailsNotice ??
-                            "This lab shares its full methodology, preliminary pilot data, and code repository after a lightweight non-commercial confidentiality acknowledgment."}
+                            "This laboratory shares its full experimental protocol, preliminary pilot assays, and repository access under a 3-point non-commercial evaluation covenant."}
                         </p>
-                        <ul className="mx-auto mt-5 max-w-[48ch] space-y-1.5 text-left text-xs text-[var(--ink-soft)]">
-                          <li className="flex items-start gap-2">
-                            <Check className="h-3.5 w-3.5 mt-0.5 shrink-0 text-[var(--oxford)]" strokeWidth={2} aria-hidden="true" />
-                            <span>Do not redistribute unpublished protocol parameters or raw pilot assays without PI consent.</span>
+                        <ol className="mx-auto mt-6 max-w-[52ch] space-y-2.5 rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)] p-4 text-left text-xs text-[var(--ink)]">
+                          <li className="flex items-start gap-2.5">
+                            <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--oxford)] font-mono text-[10px] font-bold text-white">
+                              1
+                            </span>
+                            <span>
+                              <strong>Non-commercial diligence only:</strong> Disclosed protocol parameters and pilot benchmarks may be used solely to evaluate scientific merit and grantmaking fit.
+                            </span>
                           </li>
-                          <li className="flex items-start gap-2">
-                            <Check className="h-3.5 w-3.5 mt-0.5 shrink-0 text-[var(--oxford)]" strokeWidth={2} aria-hidden="true" />
-                            <span>Instant dossier access is logged in the campaign audit trail with no paperwork delay.</span>
+                          <li className="flex items-start gap-2.5">
+                            <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--oxford)] font-mono text-[10px] font-bold text-white">
+                              2
+                            </span>
+                            <span>
+                              <strong>Pre-publication confidentiality:</strong> Do not redistribute unpublished assay designs, raw pilot telemetry, or embargoed code links prior to PI release.
+                            </span>
                           </li>
-                        </ul>
+                          <li className="flex items-start gap-2.5">
+                            <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--oxford)] font-mono text-[10px] font-bold text-white">
+                              3
+                            </span>
+                            <span>
+                              <strong>UTC signature audit trail:</strong> Acceptance is recorded with a UTC timestamp in your Funder NDA Vault and the laboratory&apos;s governance log with zero paperwork delay.
+                            </span>
+                          </li>
+                        </ol>
                         <div className="mt-7 flex justify-center">
                           <PillButton
                             variant="accent"
@@ -783,7 +1052,7 @@ export default function FundingDetail() {
                             {ndaPending
                               ? "Unlocking dossier..."
                               : session.signedIn
-                              ? "Accept NDA & unlock dossier"
+                              ? "Accept 3-point NDA & unlock dossier"
                               : "Sign in to unlock dossier"}
                           </PillButton>
                         </div>
@@ -793,7 +1062,7 @@ export default function FundingDetail() {
                       {campaign.ethicsAndRisksDisclosure && (
                         <BezelCard innerClassName="p-6 sm:p-7">
                           <div className="text-xs font-semibold text-[var(--oxford)]">
-                            Public ethics &amp; risk mitigation
+                            Public ethics, IRB &amp; risk mitigation
                           </div>
                           <p className="mt-2.5 max-w-[65ch] text-sm leading-relaxed text-[var(--ink)]">
                             {campaign.ethicsAndRisksDisclosure}
@@ -804,15 +1073,22 @@ export default function FundingDetail() {
                   ) : (
                     <div className="space-y-5">
                       {campaign.ndaRequiredForDeepDetails && (
-                        <div
-                          className="inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold"
-                          style={{
-                            background: "color-mix(in srgb, var(--moss) 12%, transparent)",
-                            color: "var(--moss)",
-                          }}
-                        >
-                          <Unlock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                          Confidentiality acknowledged · Full technical dossier unlocked
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_srgb,var(--moss)_30%,var(--rule))] bg-[color-mix(in_srgb,var(--moss)_9%,var(--paper-raised))] px-4 py-3 text-xs">
+                          <span className="inline-flex items-center gap-2 font-semibold text-[var(--moss)]">
+                            <Unlock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                            <span>
+                              {campaign.isOwner
+                                ? "Campaign owner view · Confidential technical dossier"
+                                : "Non-commercial evaluation NDA signed · Dossier unlocked"}
+                            </span>
+                          </span>
+                          <span className="font-mono text-[11.5px] text-[var(--ink)] tabular-nums">
+                            {campaign.ndaAcceptedAt
+                              ? `Receipt: ${formatUtcTimestamp(campaign.ndaAcceptedAt)}`
+                              : campaign.isOwner
+                              ? "Owner access"
+                              : "UTC signature recorded"}
+                          </span>
                         </div>
                       )}
 
@@ -828,7 +1104,7 @@ export default function FundingDetail() {
 
                         <div className="py-6">
                           <h2 className="text-base font-bold text-[var(--ink)]">
-                            Ethics, compliance &amp; risk mitigation
+                            Ethics, IRB compliance &amp; risk mitigation
                           </h2>
                           <p className="mt-2.5 max-w-[65ch] text-sm leading-relaxed text-[var(--ink-soft)]">
                             {campaign.ethicsAndRisksDisclosure ?? "Not yet disclosed by the research team."}
@@ -854,7 +1130,7 @@ export default function FundingDetail() {
                                 href={campaign.dataRepoUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 font-medium text-[var(--oxford)] hover:underline break-all"
+                                className="inline-flex items-center gap-1.5 font-mono text-xs sm:text-sm font-medium text-[var(--oxford)] hover:underline break-all"
                               >
                                 {campaign.dataRepoUrl}
                                 <ExternalLink className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -1007,7 +1283,7 @@ export default function FundingDetail() {
                               <span className="font-semibold text-[var(--oxford)]">
                                 {u.author?.fullName ?? "Research team"}
                               </span>
-                              <span className="tabular">{u.createdAt ? fmtDate(u.createdAt) : "Recent"}</span>
+                              <span className="font-mono tabular-nums">{u.createdAt ? fmtDate(u.createdAt) : "Recent"}</span>
                             </div>
 
                             <h3 className="text-lg font-bold tracking-tight text-[var(--ink)]">{u.title}</h3>
@@ -1025,7 +1301,7 @@ export default function FundingDetail() {
                                 {u.spendSummary && (
                                   <div>
                                     <div className="font-semibold text-[var(--ink)]">Spend summary</div>
-                                    <div className="mt-0.5 text-[var(--ink-soft)]">{u.spendSummary}</div>
+                                    <div className="mt-0.5 font-mono text-[var(--ink-soft)] tabular-nums">{u.spendSummary}</div>
                                   </div>
                                 )}
                                 {u.nextMilestone && (
@@ -1047,13 +1323,12 @@ export default function FundingDetail() {
           </>
         }
         rail={
-          /* Single compact, spacious BezelCard inside sticky-rail (no inner scrollbars) */
           <BezelCard innerClassName="p-6 sm:p-7">
             <div>
-              <div className="text-3xl sm:text-4xl font-bold tracking-tight tabular text-[var(--ink)]">
+              <div className="font-mono text-3xl sm:text-4xl font-bold tracking-tight tabular-nums text-[var(--ink)]">
                 {fmtMoney(campaign.raisedAmountUsd, "USD")}
               </div>
-              <div className="mt-1 text-sm tabular text-[var(--ink-soft)]">
+              <div className="mt-1 font-mono text-sm tabular-nums text-[var(--ink-soft)]">
                 raised of {fmtMoney(campaign.goalAmountUsd, "USD")} goal ({campaign.progressPct}%)
               </div>
 
@@ -1069,30 +1344,30 @@ export default function FundingDetail() {
               </div>
             </div>
 
-            {/* Clean 3-row summary: never wraps awkwardly */}
             <dl className="mt-6 divide-y divide-[var(--rule)] text-sm">
               <div className="flex items-center justify-between gap-4 py-3">
                 <dt className="text-[var(--ink-soft)] whitespace-nowrap">Disclosure</dt>
-                <dd className="font-semibold tabular whitespace-nowrap" style={{ color: accent }}>
-                  {campaign.disclosureScore}% {tierDisplay(campaign.disclosureTier)}
+                <dd className="font-mono font-semibold tabular-nums whitespace-nowrap" style={{ color: accent }}>
+                  {campaign.disclosureScore}% {resolvedTierText}
+                  {campaign.ndaRequiredForDeepDetails ? " · NDA" : ""}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-4 py-3">
                 <dt className="text-[var(--ink-soft)] whitespace-nowrap">Backers</dt>
-                <dd className="font-semibold tabular whitespace-nowrap text-[var(--ink)]">
+                <dd className="font-mono font-semibold tabular-nums whitespace-nowrap text-[var(--ink)]">
                   {campaign.backersCount}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-4 py-3">
                 <dt className="text-[var(--ink-soft)] whitespace-nowrap">Deadline</dt>
-                <dd className="font-semibold tabular whitespace-nowrap text-[var(--ink)]">
+                <dd className="font-mono font-semibold tabular-nums whitespace-nowrap text-[var(--ink)]">
                   {deadlineText}
                 </dd>
               </div>
             </dl>
 
-            {/* Primary Funding CTA */}
-            <div className="mt-6">
+            {/* Primary Funding CTA + Shortlist Bookmark */}
+            <div className="mt-6 space-y-2.5">
               <PillButton
                 variant="accent"
                 disabled={campaign.status === "PAUSED"}
@@ -1105,8 +1380,25 @@ export default function FundingDetail() {
                   ? "Fund this research"
                   : "Sign in to fund"}
               </PillButton>
-              <p className="mt-3 text-xs leading-relaxed text-[var(--ink-soft)]">
-                Direct-to-lab support with $0 upfront fee for researchers and public progress reporting.
+
+              <PillButton
+                variant="ghost"
+                withIcon={false}
+                onClick={handleToggleSave}
+                className="w-full justify-center"
+              >
+                <span className="inline-flex items-center gap-2">
+                  {isSaved ? (
+                    <Check className="h-4 w-4 text-[var(--moss)]" strokeWidth={2} aria-hidden="true" />
+                  ) : (
+                    <Bookmark className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  <span>{isSaved ? "Shortlisted in workspace" : "Shortlist proposal"}</span>
+                </span>
+              </PillButton>
+
+              <p className="pt-1 text-xs leading-relaxed text-[var(--ink-soft)]">
+                0% platform fee · 100% direct-to-lab allocation with public milestone reporting.
               </p>
             </div>
 
@@ -1117,14 +1409,14 @@ export default function FundingDetail() {
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <div
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold"
                         style={{
                           background: "color-mix(in srgb, var(--oxford) 11%, transparent)",
                           color: "var(--oxford)",
                         }}
                         aria-hidden="true"
                       >
-                        {campaign.researcher.fullName.charAt(0)}
+                        {getAcademicInitials(campaign.researcher.fullName)}
                       </div>
                       <div className="min-w-0">
                         <div className="text-sm font-semibold text-[var(--ink)] truncate">
@@ -1167,18 +1459,65 @@ export default function FundingDetail() {
         }
       />
 
+      {/* Sticky 390px Mobile Bottom Pledge Bar (<768px) */}
+      <div
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--rule-strong)] bg-[var(--paper-raised)]/95 px-4 py-3 backdrop-blur-md md:hidden"
+        style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}
+      >
+        <div className="mx-auto flex max-w-[640px] items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <div className="font-mono text-base font-bold text-[var(--ink)] tabular-nums truncate">
+              {fmtMoney(campaign.raisedAmountUsd, "USD")}
+            </div>
+            <div className="font-mono text-[11px] font-medium text-[var(--ink-soft)] tabular-nums">
+              {campaign.progressPct}% of {fmtMoney(campaign.goalAmountUsd, "USD")}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleSave}
+              aria-pressed={isSaved}
+              aria-label={isSaved ? "Remove from shortlist" : "Shortlist proposal"}
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-full border transition-colors ${
+                isSaved
+                  ? "border-[color-mix(in_srgb,var(--oxford)_35%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-raised))] text-[var(--oxford)]"
+                  : "border-[var(--rule-strong)] bg-[var(--paper)] text-[var(--ink-soft)]"
+              }`}
+            >
+              {isSaved ? (
+                <Check className="h-4 w-4" strokeWidth={2.2} aria-hidden="true" />
+              ) : (
+                <Bookmark className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              )}
+            </button>
+
+            <PillButton
+              variant="accent"
+              withIcon={false}
+              disabled={campaign.status === "PAUSED"}
+              onClick={openFundModal}
+              className="!py-2.5 !px-4 !text-xs"
+            >
+              {campaign.status === "PAUSED" ? "Paused" : "Fund research"}
+            </PillButton>
+          </div>
+        </div>
+      </div>
+
       {/* Accessible 3-Step Funding Modal */}
       {fundModalOpen && (
         <div
-          className="fixed inset-0 z-[90] flex items-center justify-center p-4 sm:p-6 backdrop-blur-sm"
-          style={{ background: "rgba(9, 13, 22, 0.68)" }}
+          className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-3 sm:p-6 backdrop-blur-sm"
+          style={{ background: "var(--scrim)" }}
           onClick={() => setFundModalOpen(false)}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-label={`Fund ${campaign.title}`}
-            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto bezel-outer"
+            className="w-full max-w-lg max-h-[92dvh] overflow-y-auto bezel-outer"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="bezel-inner overflow-hidden">
@@ -1186,7 +1525,7 @@ export default function FundingDetail() {
               <div className="px-6 py-5 border-b border-[var(--rule)] flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-[var(--oxford)]">
-                    {fundStep === 4 ? "Pledge confirmed" : `Step ${fundStep} of 3`}
+                    {fundStep === 4 ? "Grant commitment recorded" : `Step ${fundStep} of 3`}
                   </div>
                   <h3 className="mt-0.5 text-lg font-bold tracking-tight text-[var(--ink)] truncate">
                     {campaign.title}
@@ -1235,7 +1574,7 @@ export default function FundingDetail() {
                 {fundStep === 1 && (
                   <div className="space-y-3">
                     <p className="text-sm text-[var(--ink-soft)]">
-                      Choose how you would like to back this research lab:
+                      Choose how you would like to back this research lab (0% platform fee):
                     </p>
                     {[
                       {
@@ -1312,10 +1651,10 @@ export default function FundingDetail() {
                               key={amt}
                               type="button"
                               onClick={() => setAmountInput(String(amt))}
-                              className="rounded-full py-2.5 text-sm font-semibold tabular transition-all duration-300"
+                              className="rounded-full py-2.5 font-mono text-sm font-semibold tabular-nums transition-all duration-300"
                               style={{
                                 background: selected ? "var(--oxford)" : "var(--paper-deep)",
-                                color: selected ? "var(--primary-foreground)" : "var(--ink)",
+                                color: selected ? "#FFFFFF" : "var(--ink)",
                                 transitionTimingFunction: "var(--ease-fluid)",
                               }}
                             >
@@ -1324,6 +1663,21 @@ export default function FundingDetail() {
                           );
                         })}
                       </div>
+
+                      {remainingMilestoneGap > 0 && (
+                        <div className="mt-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setAmountInput(String(remainingMilestoneGap))}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--oxford)_35%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_9%,var(--paper))] px-3.5 py-1.5 font-mono text-xs font-semibold text-[var(--oxford)] tabular-nums hover:bg-[color-mix(in_srgb,var(--oxford)_15%,var(--paper))] transition-colors"
+                          >
+                            <Award className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            <span>
+                              Fund remaining tranche gap ({fmtMoney(remainingMilestoneGap, "USD")})
+                            </span>
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-1.5">
@@ -1337,7 +1691,7 @@ export default function FundingDetail() {
                         step="1"
                         value={amountInput}
                         onChange={(e) => setAmountInput(e.target.value)}
-                        className="w-full rounded-xl bg-[var(--paper-deep)] px-4 py-2.5 text-lg font-semibold tabular text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--oxford)]"
+                        className="w-full rounded-xl bg-[var(--paper-deep)] px-4 py-2.5 font-mono text-lg font-semibold tabular-nums text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--oxford)]"
                       />
                     </div>
 
@@ -1424,14 +1778,21 @@ export default function FundingDetail() {
                       </div>
                       <div className="flex items-center justify-between gap-4 py-2.5">
                         <dt className="text-[var(--ink-soft)] whitespace-nowrap">Pledge amount</dt>
-                        <dd className="text-xl font-bold tabular text-[var(--moss)] whitespace-nowrap">
+                        <dd className="font-mono text-xl font-bold tabular-nums text-[var(--moss)] whitespace-nowrap">
                           {fmtMoney(Number(amountInput), "USD")}
                         </dd>
                       </div>
                       <div className="flex items-center justify-between gap-4 py-2.5">
+                        <dt className="text-[var(--ink-soft)] whitespace-nowrap">Platform fee</dt>
+                        <dd className="font-mono font-semibold text-[var(--moss)] tabular-nums">
+                          $0 (0% overhead)
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-4 py-2.5">
                         <dt className="text-[var(--ink-soft)] whitespace-nowrap">Disclosure</dt>
-                        <dd className="font-semibold tabular whitespace-nowrap" style={{ color: accent }}>
-                          {campaign.disclosureScore}% {tierDisplay(campaign.disclosureTier)}
+                        <dd className="font-mono font-semibold tabular-nums whitespace-nowrap" style={{ color: accent }}>
+                          {campaign.disclosureScore}% {resolvedTierText}
+                          {campaign.ndaRequiredForDeepDetails ? " · NDA" : ""}
                         </dd>
                       </div>
                       {milestoneLabel && (
@@ -1471,7 +1832,7 @@ export default function FundingDetail() {
                 )}
 
                 {fundStep === 4 && (
-                  <div className="py-4 text-center space-y-4">
+                  <div className="py-3 text-center space-y-4">
                     <div
                       className="mx-auto flex h-12 w-12 items-center justify-center rounded-full"
                       style={{
@@ -1482,23 +1843,36 @@ export default function FundingDetail() {
                       <CheckCircle2 className="h-6 w-6" strokeWidth={1.75} aria-hidden="true" />
                     </div>
                     <h4 className="text-xl font-bold tracking-tight text-[var(--ink)]">
-                      Funding pledge recorded
+                      Grant commitment recorded
                     </h4>
-                    <p className="mx-auto max-w-[40ch] text-sm leading-relaxed text-[var(--ink-soft)]">
-                      Your <strong className="text-[var(--ink)]">{fmtMoney(confirmedAmount, "USD")}</strong>{" "}
-                      {fundingTypeLabel(fundingType).toLowerCase()} has been logged and the principal investigator has been notified.
+                    <div className="font-mono text-xs font-semibold text-[var(--oxford)] tabular-nums">
+                      Reference: {certGrantRef}
+                    </div>
+                    <p className="mx-auto max-w-[42ch] text-sm leading-relaxed text-[var(--ink-soft)]">
+                      Your <strong className="font-mono text-[var(--ink)]">{fmtMoney(confirmedAmount, "USD")}</strong>{" "}
+                      {fundingTypeLabel(fundingType).toLowerCase()} (0% platform fee) has been logged and the principal investigator has been notified.
                     </p>
-                    <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-                      <PillButton variant="accent" withIcon={false} onClick={() => setFundModalOpen(false)}>
+                    <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+                      <PillButton
+                        variant="accent"
+                        withIcon={false}
+                        onClick={() => setShowCertModal(true)}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <FileCheck2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                          Grant Certificate
+                        </span>
+                      </PillButton>
+                      <PillLink href="#/funder" variant="primary">
+                        View in Funder Portal
+                      </PillLink>
+                      <PillButton
+                        variant="ghost"
+                        withIcon={false}
+                        onClick={() => setFundModalOpen(false)}
+                      >
                         Back to campaign
                       </PillButton>
-                      <PillLink
-                        href="#/funding"
-                        variant="ghost"
-                        className="text-sm"
-                      >
-                        All campaigns
-                      </PillLink>
                     </div>
                   </div>
                 )}
@@ -1507,6 +1881,137 @@ export default function FundingDetail() {
           </div>
         </div>
       )}
-    </>
+
+      {/* Printable Grant Commitment Certificate Modal from Step 4 */}
+      {showCertModal && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 backdrop-blur-sm"
+          style={{ background: "var(--scrim)" }}
+          onClick={() => setShowCertModal(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Grant Commitment Certificate"
+            className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto bezel-outer"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bezel-inner overflow-hidden">
+              <div className="no-print flex items-center justify-between gap-3 border-b border-[var(--rule)] bg-[var(--paper-deep)] px-6 py-4">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--oxford)]">
+                  <Award className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Archival Grant Commitment Certificate</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <PillButton
+                    variant="accent"
+                    withIcon={false}
+                    onClick={() => window.print()}
+                    className="!py-2 !px-4 !text-xs"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Printer className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      Print / Save PDF
+                    </span>
+                  </PillButton>
+                  <button
+                    type="button"
+                    aria-label="Close certificate"
+                    onClick={() => setShowCertModal(false)}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--paper-raised)] text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                  >
+                    <X className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                </div>
+              </div>
+
+              <div
+                id="campaign-grant-cert-printable"
+                className="p-6 sm:p-10 bg-[var(--paper-raised)]"
+              >
+                <div className="rounded-2xl border-2 border-double border-[var(--rule-strong)] p-6 sm:p-8 space-y-6">
+                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--rule)] pb-5">
+                    <div>
+                      <div className="font-mono text-[11px] font-semibold uppercase tracking-widest text-[var(--oxford)]">
+                        InsightNest Science Philanthropy Registry
+                      </div>
+                      <h3 className="editorial-display mt-2 text-2xl sm:text-3xl text-[var(--ink)]">
+                        Grant Commitment Certificate
+                      </h3>
+                    </div>
+                    <div className="text-left sm:text-right">
+                      <div className="text-[11px] font-medium text-[var(--ink-faint)]">
+                        Archival Reference
+                      </div>
+                      <div className="mt-0.5 font-mono text-sm font-bold text-[var(--ink)] tabular-nums">
+                        {certGrantRef}
+                      </div>
+                    </div>
+                  </div>
+
+                  <dl className="grid grid-cols-1 gap-4 rounded-xl border border-[var(--rule)] bg-[var(--paper-deep)] p-5 text-sm sm:grid-cols-2">
+                    <div>
+                      <dt className="text-xs font-medium text-[var(--ink-faint)]">
+                        Committed Amount
+                      </dt>
+                      <dd className="mt-1 font-mono text-2xl font-bold text-[var(--moss)] tabular-nums">
+                        {fmtMoney(confirmedAmount, "USD")}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs font-medium text-[var(--ink-faint)]">
+                        Allocation Type
+                      </dt>
+                      <dd className="mt-1 font-semibold text-[var(--ink)]">
+                        {fundingTypeLabel(fundingType)}
+                      </dd>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <dt className="text-xs font-medium text-[var(--ink-faint)]">
+                        Research Campaign
+                      </dt>
+                      <dd className="mt-1 font-semibold text-[var(--ink)]">{campaign.title}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs font-medium text-[var(--ink-faint)]">
+                        Host Institution &amp; Lab
+                      </dt>
+                      <dd className="mt-1 font-medium text-[var(--ink)]">
+                        {formatAffiliationLine([campaign.institution, campaign.lab]) ||
+                          "University Research Lab"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs font-medium text-[var(--ink-faint)]">
+                        Principal Investigator
+                      </dt>
+                      <dd className="mt-1 font-medium text-[var(--ink)]">
+                        {campaign.researcher?.fullName ?? "Research Team"}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="flex items-start gap-3 rounded-xl border border-[color-mix(in_srgb,var(--moss)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--moss)_8%,var(--paper))] p-4 text-xs leading-relaxed text-[var(--ink)]">
+                    <CheckCircle2
+                      className="mt-0.5 h-4 w-4 shrink-0 text-[var(--moss)]"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <strong>0% Platform Fee · Direct-to-Lab Attestation:</strong> 100% of this grant commitment is allocated directly to the recipient laboratory with zero platform commission.
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--rule)] pt-4 font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
+                    <span>Funder: {anonymous ? "Anonymous Funder" : session.name}</span>
+                    <span>Issued: {formatUtcTimestamp(confirmedPledge?.createdAt ?? new Date().toISOString())}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

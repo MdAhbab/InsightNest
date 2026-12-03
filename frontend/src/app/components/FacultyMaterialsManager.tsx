@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   ChevronDown,
@@ -7,12 +7,15 @@ import {
   FileText,
   Lock,
   Paperclip,
+  Pencil,
   Plus,
   Trash2,
   Unlock,
   Upload,
+  Users,
   X,
 } from "lucide-react";
+import { ScrollableTabRow } from "./AcademicPrimitives";
 import {
   BezelCard,
   CleanEmptyState,
@@ -26,6 +29,7 @@ import {
   facultyMaterialCreate,
   facultyMaterialDelete,
   facultyMaterialsMe,
+  facultyMaterialUpdate,
   facultyMaterialUpload,
   formatMaterialType,
   type FacultyMaterialDto,
@@ -39,6 +43,8 @@ const MATERIAL_TYPES: { value: FacultyMaterialType; label: string }[] = [
   { value: "SYLLABUS", label: "Course Syllabus" },
   { value: "READING_LIST", label: "Reading List" },
 ];
+
+type ManagerFilter = "ALL" | "REQUIRED" | "OPTIONAL";
 
 interface MaterialFormState {
   title: string;
@@ -75,10 +81,15 @@ export function FacultyMaterialsManager() {
   const [materials, setMaterials] = useState<FacultyMaterialDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [filter, setFilter] = useState<ManagerFilter>("ALL");
+
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editingMaterial, setEditingMaterial] = useState<FacultyMaterialDto | null>(null);
   const [form, setForm] = useState<MaterialFormState>(EMPTY_FORM);
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState<number | null>(null);
+
   const [deleteTarget, setDeleteTarget] = useState<FacultyMaterialDto | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [expandedId, setExpandedId] = useState<number | null>(null);
@@ -104,7 +115,6 @@ export function FacultyMaterialsManager() {
     loadMaterials();
   }, [loadMaterials]);
 
-  // Escape handling & body scroll lock for drawer or confirm dialog
   useEffect(() => {
     if (!drawerOpen && !deleteTarget) return;
     const prevOverflow = document.body.style.overflow;
@@ -124,11 +134,60 @@ export function FacultyMaterialsManager() {
 
   const requiredCount = materials.filter((m) => m.requiredForContact).length;
   const optionalCount = materials.length - requiredCount;
+  const totalReaders = materials.reduce((sum, m) => sum + Number(m.readerCount ?? 0), 0);
+
+  const filteredMaterials = useMemo(() => {
+    if (filter === "REQUIRED") return materials.filter((m) => m.requiredForContact);
+    if (filter === "OPTIONAL") return materials.filter((m) => !m.requiredForContact);
+    return materials;
+  }, [materials, filter]);
 
   const openUploadDrawer = () => {
+    setEditingMaterial(null);
     setForm(EMPTY_FORM);
     setFormError("");
     setDrawerOpen(true);
+  };
+
+  const openEditDrawer = (m: FacultyMaterialDto) => {
+    setEditingMaterial(m);
+    setForm({
+      title: m.title ?? "",
+      materialType: m.materialType ?? "PAPER",
+      publicationYear: m.publicationYear != null ? String(m.publicationYear) : "",
+      venue: m.venue ?? "",
+      estimatedReadMinutes: String(m.estimatedReadMinutes ?? 7),
+      summary: m.summary ?? "",
+      keyTakeaways: m.keyTakeaways ?? "",
+      contentText: m.contentText ?? "",
+      externalUrl: m.externalUrl ?? "",
+      requiredForContact: Boolean(m.requiredForContact),
+      file: null,
+    });
+    setFormError("");
+    setDrawerOpen(true);
+  };
+
+  const handleQuickToggleRequired = async (m: FacultyMaterialDto) => {
+    if (togglingId != null) return;
+    const nextRequired = !m.requiredForContact;
+    setTogglingId(m.id);
+    try {
+      const updated = await facultyMaterialUpdate(m.id, {
+        requiredForContact: nextRequired,
+      });
+      setMaterials((prev) => prev.map((item) => (item.id === m.id ? updated : item)));
+      toast(
+        nextRequired
+          ? "Set as required prerequisite for direct messaging"
+          : "Changed to optional reading",
+        "ok"
+      );
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Could not update reading requirement.", "err");
+    } finally {
+      setTogglingId(null);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -143,7 +202,7 @@ export function FacultyMaterialsManager() {
       setFormError("Please add a brief summary.");
       return;
     }
-    if (!form.contentText.trim() && !form.file) {
+    if (!editingMaterial && !form.contentText.trim() && !form.file) {
       setFormError("Provide readable text or attach a document file.");
       return;
     }
@@ -157,7 +216,24 @@ export function FacultyMaterialsManager() {
         ? parseInt(form.estimatedReadMinutes, 10)
         : undefined;
 
-      if (form.file) {
+      if (editingMaterial) {
+        const updated = await facultyMaterialUpdate(editingMaterial.id, {
+          title: form.title.trim(),
+          materialType: form.materialType,
+          publicationYear: yearNum && !Number.isNaN(yearNum) ? yearNum : null,
+          venue: form.venue.trim() || undefined,
+          summary: form.summary.trim(),
+          keyTakeaways: form.keyTakeaways.trim() || undefined,
+          contentText: form.contentText.trim() || editingMaterial.contentText,
+          externalUrl: form.externalUrl.trim() || undefined,
+          requiredForContact: form.requiredForContact,
+          estimatedReadMinutes: minsNum && !Number.isNaN(minsNum) ? minsNum : null,
+        });
+        setMaterials((prev) =>
+          prev.map((item) => (item.id === editingMaterial.id ? updated : item))
+        );
+        toast("Reading updated.", "ok");
+      } else if (form.file) {
         const fd = new FormData();
         fd.append("title", form.title.trim());
         fd.append("materialType", form.materialType);
@@ -173,6 +249,8 @@ export function FacultyMaterialsManager() {
         }
         fd.append("file", form.file);
         await facultyMaterialUpload(fd);
+        toast("Reading published to your Faculty Hub.", "ok");
+        await loadMaterials();
       } else {
         await facultyMaterialCreate({
           title: form.title.trim(),
@@ -186,14 +264,15 @@ export function FacultyMaterialsManager() {
           requiredForContact: form.requiredForContact,
           estimatedReadMinutes: minsNum && !Number.isNaN(minsNum) ? minsNum : null,
         });
+        toast("Reading published to your Faculty Hub.", "ok");
+        await loadMaterials();
       }
 
-      toast("Reading published to your Faculty Hub.", "ok");
       setDrawerOpen(false);
+      setEditingMaterial(null);
       setForm(EMPTY_FORM);
-      await loadMaterials();
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : "Could not publish reading.";
+      const msg = err instanceof ApiError ? err.message : "Could not save reading.";
       setFormError(msg);
       toast(msg, "err");
     } finally {
@@ -219,15 +298,15 @@ export function FacultyMaterialsManager() {
   return (
     <section aria-label="Faculty readings manager" className="space-y-6">
       {/* Compact Header & Controls */}
-      <BezelCard innerClassName="p-5 sm:p-6">
+      <BezelCard innerClassName="p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-semibold text-[var(--ink)] tabular-nums">
+              <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 font-mono text-xs font-semibold text-[var(--ink)] tabular-nums">
                 {loading ? "Loading..." : `${materials.length} total`}
               </span>
               <span
-                className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold tabular-nums"
+                className="inline-flex items-center gap-1 rounded-full px-3 py-1 font-mono text-xs font-semibold tabular-nums"
                 style={{
                   background: "color-mix(in srgb, var(--oxford) 11%, transparent)",
                   color: "var(--oxford)",
@@ -236,9 +315,15 @@ export function FacultyMaterialsManager() {
                 <Lock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
                 {loading ? "..." : `${requiredCount} required for DM`}
               </span>
-              <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-medium text-[var(--ink-soft)] tabular-nums">
+              <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 font-mono text-xs font-medium text-[var(--ink-soft)] tabular-nums">
                 {loading ? "..." : `${optionalCount} optional`}
               </span>
+              {!loading && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--moss)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--moss)_9%,var(--paper-raised))] px-3 py-1 font-mono text-xs font-semibold text-[var(--moss)] tabular-nums">
+                  <Users className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                  {totalReaders} {totalReaders === 1 ? "scholar" : "scholars"} read
+                </span>
+              )}
             </div>
             <p className="text-sm text-[var(--ink-soft)]">
               Students read your required works before messaging you directly. These texts also ground your mock interview sessions.
@@ -262,6 +347,45 @@ export function FacultyMaterialsManager() {
             </PillButton>
           </div>
         </div>
+
+        {/* Scrollable Filter Row */}
+        {materials.length > 0 && (
+          <div className="border-t border-[var(--rule)] pt-3.5">
+            <ScrollableTabRow ariaLabel="Filter uploaded works">
+              <div
+                role="tablist"
+                aria-label="Filter uploaded works"
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1"
+              >
+                {(
+                  [
+                    { k: "ALL" as const, label: `All works (${materials.length})` },
+                    { k: "REQUIRED" as const, label: `Required for DM (${requiredCount})` },
+                    { k: "OPTIONAL" as const, label: `Optional (${optionalCount})` },
+                  ] as const
+                ).map((t) => {
+                  const active = filter === t.k;
+                  return (
+                    <button
+                      key={t.k}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setFilter(t.k)}
+                      className={`rounded-full px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-all ${
+                        active
+                          ? "bg-[var(--paper-elevated)] text-[var(--ink)] ring-1 ring-[var(--rule-strong)] shadow-2xs"
+                          : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </ScrollableTabRow>
+          </div>
+        )}
       </BezelCard>
 
       {/* Loading Skeleton */}
@@ -304,10 +428,23 @@ export function FacultyMaterialsManager() {
       )}
 
       {/* Double-Bezel List of Uploaded Works */}
-      {!loading && !error && materials.length > 0 && (
+      {!loading && !error && materials.length > 0 && filteredMaterials.length === 0 && (
+        <CleanEmptyState
+          title="No readings in this filter"
+          description="Switch back to All works to view every uploaded reading."
+          action={
+            <PillButton variant="ghost" onClick={() => setFilter("ALL")}>
+              Show all works
+            </PillButton>
+          }
+        />
+      )}
+
+      {!loading && !error && filteredMaterials.length > 0 && (
         <div className="space-y-4">
-          {materials.map((m) => {
+          {filteredMaterials.map((m) => {
             const expanded = expandedId === m.id;
+            const readers = Number(m.readerCount ?? 0);
             const metaParts = [
               formatMaterialType(m.materialType),
               m.venue,
@@ -318,26 +455,44 @@ export function FacultyMaterialsManager() {
             return (
               <article key={m.id}>
                 <BezelCard innerClassName="p-5 sm:p-6 space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                  <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                     <div className="min-w-0 flex-1 space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        {m.requiredForContact ? (
-                          <span
-                            className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                            style={{
-                              background: "color-mix(in srgb, var(--oxford) 11%, transparent)",
-                              color: "var(--oxford)",
-                            }}
-                          >
-                            <Lock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                            Required for DM
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-soft)]">
-                            <Unlock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                            Optional
-                          </span>
-                        )}
+                        <button
+                          type="button"
+                          disabled={togglingId === m.id}
+                          onClick={() => handleQuickToggleRequired(m)}
+                          title="Click to toggle Required for DM vs Optional"
+                          className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold transition-opacity hover:opacity-85 disabled:opacity-50"
+                          style={
+                            m.requiredForContact
+                              ? {
+                                  background: "color-mix(in srgb, var(--oxford) 12%, transparent)",
+                                  color: "var(--oxford)",
+                                }
+                              : {
+                                  background: "var(--paper-deep)",
+                                  color: "var(--ink-soft)",
+                                }
+                          }
+                        >
+                          {m.requiredForContact ? (
+                            <>
+                              <Lock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                              Required for DM
+                            </>
+                          ) : (
+                            <>
+                              <Unlock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                              Optional
+                            </>
+                          )}
+                        </button>
+
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--ink)] tabular-nums">
+                          <Users className="h-3 w-3 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                          {readers} {readers === 1 ? "scholar" : "scholars"} read
+                        </span>
 
                         <span className="text-xs text-[var(--ink-faint)]">
                           {metaParts.join(" · ")}
@@ -360,35 +515,56 @@ export function FacultyMaterialsManager() {
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setExpandedId(expanded ? null : m.id)}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-[var(--paper)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)] ring-1 ring-[var(--rule-strong)] hover:bg-[var(--paper-deep)] transition-colors whitespace-nowrap"
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <PillButton
+                        variant="ghost"
+                        withIcon={false}
+                        disabled={togglingId === m.id}
+                        onClick={() => handleQuickToggleRequired(m)}
+                        className="!py-1.5 !px-3 !text-xs"
                       >
-                        {expanded ? (
-                          <>
-                            Hide text
-                            <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                          </>
-                        ) : (
-                          <>
-                            Preview
-                            <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                          </>
-                        )}
-                      </button>
+                        {m.requiredForContact ? "Make optional" : "Require for DM"}
+                      </PillButton>
 
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(m)}
-                        aria-label={`Delete ${m.title}`}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-[var(--paper)] px-3.5 py-2 text-xs font-semibold ring-1 ring-[var(--rule-strong)] hover:bg-[color-mix(in_srgb,var(--oxblood)_8%,var(--paper))] transition-colors whitespace-nowrap"
-                        style={{ color: "var(--oxblood)" }}
+                      <PillButton
+                        variant="ghost"
+                        withIcon={false}
+                        onClick={() => openEditDrawer(m)}
+                        className="!py-1.5 !px-3 !text-xs"
                       >
-                        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                        Delete
-                      </button>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                          Edit
+                        </span>
+                      </PillButton>
+
+                      <PillButton
+                        variant="ghost"
+                        withIcon={false}
+                        onClick={() => setExpandedId(expanded ? null : m.id)}
+                        className="!py-1.5 !px-3 !text-xs"
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          {expanded ? "Hide text" : "Preview"}
+                          {expanded ? (
+                            <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                          )}
+                        </span>
+                      </PillButton>
+
+                      <PillButton
+                        variant="ghost"
+                        withIcon={false}
+                        onClick={() => setDeleteTarget(m)}
+                        className="!py-1.5 !px-3 !text-xs !text-[var(--oxblood)]"
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                          Delete
+                        </span>
+                      </PillButton>
                     </div>
                   </div>
 
@@ -421,17 +597,18 @@ export function FacultyMaterialsManager() {
         </div>
       )}
 
-      {/* ─── UPLOAD READING SLIDE-OVER DRAWER ─── */}
+      {/* UPLOAD / EDIT READING SLIDE-OVER DRAWER */}
       {drawerOpen && (
         <div
-          className="fixed inset-0 z-[80] flex justify-end bg-black/55 backdrop-blur-sm"
+          className="fixed inset-0 z-[80] flex items-end sm:items-stretch sm:justify-end backdrop-blur-sm"
+          style={{ background: "var(--scrim)" }}
           onClick={() => setDrawerOpen(false)}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="upload-reading-title"
-            className="w-full max-w-xl h-full flex flex-col bg-[var(--paper-raised)] shadow-2xl ring-1 ring-[var(--rule-strong)]"
+            className="w-full sm:max-w-xl max-h-[92dvh] sm:max-h-none sm:h-full flex flex-col rounded-t-[26px] sm:rounded-none bg-[var(--paper-raised)] shadow-2xl ring-1 ring-[var(--rule-strong)]"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Drawer Header */}
@@ -441,16 +618,18 @@ export function FacultyMaterialsManager() {
                   id="upload-reading-title"
                   className="text-xl font-bold tracking-tight text-[var(--ink)]"
                 >
-                  Upload reading
+                  {editingMaterial ? "Edit reading" : "Upload reading"}
                 </h2>
                 <p className="text-xs text-[var(--ink-soft)]">
-                  Publish a paper, preprint, or guide to your public Faculty Hub.
+                  {editingMaterial
+                    ? "Update metadata, summary, reading text, or prerequisite gate status."
+                    : "Publish a paper, preprint, or guide to your public Faculty Hub."}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
-                aria-label="Close upload drawer"
+                aria-label="Close reading drawer"
                 className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--paper-deep)] text-[var(--ink-soft)] hover:text-[var(--ink)] transition-colors"
               >
                 <X className="h-4 w-4" strokeWidth={1.75} />
@@ -519,7 +698,7 @@ export function FacultyMaterialsManager() {
                       value={form.publicationYear}
                       onChange={(e) => setForm({ ...form, publicationYear: e.target.value })}
                       placeholder="2026"
-                      className="w-full rounded-xl bg-[var(--paper)] px-4 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none"
+                      className="w-full rounded-xl bg-[var(--paper)] px-4 py-2.5 font-mono text-sm tabular-nums text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none"
                     />
                   </div>
                 </div>
@@ -549,7 +728,7 @@ export function FacultyMaterialsManager() {
                       value={form.estimatedReadMinutes}
                       onChange={(e) => setForm({ ...form, estimatedReadMinutes: e.target.value })}
                       placeholder="7"
-                      className="w-full rounded-xl bg-[var(--paper)] px-4 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none"
+                      className="w-full rounded-xl bg-[var(--paper)] px-4 py-2.5 font-mono text-sm tabular-nums text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none"
                     />
                   </div>
                 </div>
@@ -631,48 +810,50 @@ export function FacultyMaterialsManager() {
                   />
                 </div>
 
-                {/* File Attachment */}
-                <div className="space-y-2">
-                  <span className="block text-sm font-medium text-[var(--ink)]">
-                    Attach document (optional)
-                  </span>
-                  {form.file ? (
-                    <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--paper)] px-4 py-3 ring-1 ring-[var(--oxford)]">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <FileText className="h-4 w-4 shrink-0 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
-                        <span className="truncate text-sm font-medium text-[var(--ink)]">
-                          {form.file.name}
-                        </span>
+                {/* File Attachment (New upload mode) */}
+                {!editingMaterial && (
+                  <div className="space-y-2">
+                    <span className="block text-sm font-medium text-[var(--ink)]">
+                      Attach document (optional)
+                    </span>
+                    {form.file ? (
+                      <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--paper)] px-4 py-3 ring-1 ring-[var(--oxford)]">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <FileText className="h-4 w-4 shrink-0 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                          <span className="truncate text-sm font-medium text-[var(--ink)]">
+                            {form.file.name}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, file: null })}
+                          aria-label="Remove attached file"
+                          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-soft)] hover:bg-[var(--paper-deep)] hover:text-[var(--ink)]"
+                        >
+                          <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setForm({ ...form, file: null })}
-                        aria-label="Remove attached file"
-                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-soft)] hover:bg-[var(--paper-deep)] hover:text-[var(--ink)]"
-                      >
-                        <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      </button>
-                    </div>
-                  ) : (
-                    <label className="flex items-center gap-3 rounded-xl border border-dashed border-[var(--rule-strong)] bg-[var(--paper)] px-4 py-3.5 cursor-pointer hover:border-[var(--oxford)] transition-colors">
-                      <Upload className="h-4 w-4 shrink-0 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
-                      <div className="min-w-0">
-                        <span className="block text-sm font-medium text-[var(--ink)]">
-                          Choose a file to upload
-                        </span>
-                        <span className="block text-xs text-[var(--ink-faint)]">
-                          PDF, DOC, DOCX, PPT, TXT, or MD up to 20 MB
-                        </span>
-                      </div>
-                      <input
-                        type="file"
-                        accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.md"
-                        className="hidden"
-                        onChange={(e) => setForm({ ...form, file: e.target.files?.[0] ?? null })}
-                      />
-                    </label>
-                  )}
-                </div>
+                    ) : (
+                      <label className="flex items-center gap-3 rounded-xl border border-dashed border-[var(--rule-strong)] bg-[var(--paper)] px-4 py-3.5 cursor-pointer hover:border-[var(--oxford)] transition-colors">
+                        <Upload className="h-4 w-4 shrink-0 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                        <div className="min-w-0">
+                          <span className="block text-sm font-medium text-[var(--ink)]">
+                            Choose a file to upload
+                          </span>
+                          <span className="block text-xs text-[var(--ink-faint)]">
+                            PDF, DOC, DOCX, PPT, TXT, or MD up to 20 MB
+                          </span>
+                        </div>
+                        <input
+                          type="file"
+                          accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.md"
+                          className="hidden"
+                          onChange={(e) => setForm({ ...form, file: e.target.files?.[0] ?? null })}
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Drawer Footer */}
@@ -688,7 +869,11 @@ export function FacultyMaterialsManager() {
                 >
                   <span className="inline-flex items-center gap-1.5">
                     <BookOpen className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                    {saving ? "Publishing..." : "Publish reading"}
+                    {saving
+                      ? "Saving..."
+                      : editingMaterial
+                      ? "Save changes"
+                      : "Publish reading"}
                   </span>
                 </PillButton>
               </div>
@@ -697,10 +882,11 @@ export function FacultyMaterialsManager() {
         </div>
       )}
 
-      {/* ─── DELETE CONFIRMATION DIALOG ─── */}
+      {/* DELETE CONFIRMATION DIALOG */}
       {deleteTarget && (
         <div
-          className="fixed inset-0 z-[85] flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
+          className="fixed inset-0 z-[85] flex items-center justify-center p-4 backdrop-blur-sm"
+          style={{ background: "var(--scrim)" }}
           onClick={() => setDeleteTarget(null)}
         >
           <div
@@ -723,18 +909,15 @@ export function FacultyMaterialsManager() {
               <PillButton variant="ghost" onClick={() => setDeleteTarget(null)}>
                 Cancel
               </PillButton>
-              <button
-                type="button"
+              <PillButton
+                variant="primary"
+                withIcon={false}
                 disabled={deleting}
                 onClick={handleDelete}
-                className="rounded-full px-5 py-2.5 text-sm font-semibold transition-all duration-300 active:scale-[0.98] disabled:opacity-50"
-                style={{
-                  background: "var(--oxblood)",
-                  color: "var(--destructive-foreground)",
-                }}
+                className="!bg-[var(--destructive)] !text-white"
               >
                 {deleting ? "Deleting..." : "Delete reading"}
-              </button>
+              </PillButton>
             </div>
           </div>
         </div>

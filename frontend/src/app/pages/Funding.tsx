@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import {
+  AlertCircle,
+  Bookmark,
+  Check,
   CheckCircle2,
   Lock,
   Plus,
@@ -25,6 +28,10 @@ import {
   fundingMyPortfolio,
   fundingTypeLabel,
 } from "../api/fundingApi";
+import {
+  ScrollableTabRow,
+  formatAffiliationLine,
+} from "../components/AcademicPrimitives";
 import { ActionDrawer, DField, DGrid, DSection } from "../components/ActionDrawer";
 import {
   BezelCard,
@@ -35,6 +42,7 @@ import {
 import { PageIntro } from "../components/PageIntro";
 import { useToast } from "../components/Toast";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
+import { useSavedItems } from "../hooks/useSavedItems";
 import { useSession } from "../providers/SessionProvider";
 
 const FIELDS = [
@@ -49,7 +57,8 @@ const FIELDS = [
   "Social Sciences",
 ];
 
-function tierDisplay(tier: DisclosureTier): string {
+function tierDisplay(tier: DisclosureTier, ndaRequired = false): string {
+  if (ndaRequired && tier === "OPEN_SCIENCE") return "Verified";
   switch (tier) {
     case "OPEN_SCIENCE":
       return "Open Science";
@@ -62,8 +71,8 @@ function tierDisplay(tier: DisclosureTier): string {
   }
 }
 
-function tierColor(tier: DisclosureTier): string {
-  if (tier === "OPEN_SCIENCE") return "var(--moss)";
+function tierColor(tier: DisclosureTier, ndaRequired = false): string {
+  if (!ndaRequired && tier === "OPEN_SCIENCE") return "var(--moss)";
   return "var(--oxford)";
 }
 
@@ -75,6 +84,7 @@ function computePreviewDisclosure(draft: {
   ethicsAndRisksDisclosure: string;
   preliminaryFindings: string;
   dataRepoUrl: string;
+  ndaRequired: boolean;
 }): { score: number; tier: DisclosureTier; items: { label: string; pts: number; ok: boolean }[] } {
   const validBudgets = draft.budgetItems.filter((b) => b.category.trim() && Number(b.amountUsd) > 0);
   const validMilestones = draft.milestones.filter((m) => m.title.trim());
@@ -83,13 +93,15 @@ function computePreviewDisclosure(draft: {
     { label: "Itemized budget", pts: 15, ok: validBudgets.length > 0 },
     { label: "Milestone roadmap", pts: 10, ok: validMilestones.length > 0 },
     { label: "Experimental methodology", pts: 15, ok: draft.methodologyDisclosure.trim().length > 0 },
-    { label: "Ethics & risk analysis", pts: 10, ok: draft.ethicsAndRisksDisclosure.trim().length > 0 },
+    { label: "Ethics & IRB risk analysis", pts: 10, ok: draft.ethicsAndRisksDisclosure.trim().length > 0 },
     { label: "Preliminary findings", pts: 15, ok: draft.preliminaryFindings.trim().length > 0 },
     { label: "Open code or data repo", pts: 10, ok: draft.dataRepoUrl.trim().length > 0 },
   ];
   const score = items.reduce((acc, item) => acc + (item.ok ? item.pts : 0), 0);
-  const tier: DisclosureTier =
+  const rawTier: DisclosureTier =
     score >= 90 ? "OPEN_SCIENCE" : score >= 70 ? "VERIFIED" : score >= 40 ? "STRUCTURED" : "BASIC";
+  const tier: DisclosureTier =
+    draft.ndaRequired && rawTier === "OPEN_SCIENCE" ? "VERIFIED" : rawTier;
   return { score, tier, items };
 }
 
@@ -97,6 +109,7 @@ export default function Funding() {
   const { session } = useSession();
   const toast = useToast();
   const reduceMotion = useReducedMotion();
+  const savedItems = useSavedItems();
 
   const [tab, setTab] = useState<"explore" | "portfolio">("explore");
   const [query, setQuery] = useState("");
@@ -129,8 +142,8 @@ export default function Funding() {
   });
   const [publicSummary, setPublicSummary] = useState("");
   const [budgetItems, setBudgetItems] = useState<BudgetItemDto[]>([
-    { category: "Lab consumables & equipment", amountUsd: 5000, rationale: "Core instruments and assays" },
-    { category: "Student research fellowships", amountUsd: 4000, rationale: "Graduate assistant stipends" },
+    { category: "Lab consumables & equipment", amountUsd: 7000, rationale: "Core instruments and assays" },
+    { category: "Student research fellowships", amountUsd: 5000, rationale: "Graduate assistant stipends" },
   ]);
   const [milestones, setMilestones] = useState<MilestoneItemDto[]>([
     {
@@ -155,6 +168,7 @@ export default function Funding() {
   const [ndaRequired, setNdaRequired] = useState(false);
 
   const userRoles = session.user?.roles ?? [];
+  const isFunder = session.signedIn && (session.role === "Funder" || userRoles.includes("FUNDER"));
   const canPitch =
     session.signedIn &&
     (userRoles.includes("FACULTY") || userRoles.includes("LEARNER") || userRoles.includes("ADMIN"));
@@ -223,6 +237,7 @@ export default function Funding() {
         ethicsAndRisksDisclosure,
         preliminaryFindings,
         dataRepoUrl,
+        ndaRequired,
       }),
     [
       publicSummary,
@@ -232,10 +247,24 @@ export default function Funding() {
       ethicsAndRisksDisclosure,
       preliminaryFindings,
       dataRepoUrl,
+      ndaRequired,
     ]
   );
 
-  const hasActiveFilters = query.trim().length > 0 || field !== "ALL" || minDisclosure > 0 || sort !== "disclosure";
+  const allocatedBudgetUsd = useMemo(
+    () =>
+      budgetItems.reduce(
+        (sum, b) => sum + (b.category.trim() ? Math.max(0, Number(b.amountUsd || 0)) : 0),
+        0
+      ),
+    [budgetItems]
+  );
+  const goalNum = Math.max(0, Number(goalAmount || 0));
+  const budgetDelta = allocatedBudgetUsd - goalNum;
+  const budgetMatched = goalNum > 0 && Math.abs(budgetDelta) < 0.01;
+
+  const hasActiveFilters =
+    query.trim().length > 0 || field !== "ALL" || minDisclosure > 0 || sort !== "disclosure";
 
   const resetFilters = () => {
     setQuery("");
@@ -245,12 +274,12 @@ export default function Funding() {
   };
 
   const handlePitchSubmit = async () => {
-    const goalNum = Number(goalAmount);
+    const parsedGoal = Number(goalAmount);
     if (!title.trim()) {
       setPitchError("Campaign title is required.");
       return;
     }
-    if (!goalNum || goalNum < 50) {
+    if (!parsedGoal || parsedGoal < 50) {
       setPitchError("Funding goal must be at least $50.");
       return;
     }
@@ -263,7 +292,7 @@ export default function Funding() {
         field: pitchField || undefined,
         institution: institution.trim() || undefined,
         lab: lab.trim() || undefined,
-        goalAmountUsd: goalNum,
+        goalAmountUsd: parsedGoal,
         deadline: deadline || undefined,
         publicSummary: publicSummary.trim() || undefined,
         budgetItems: budgetItems.filter((b) => b.category.trim() && Number(b.amountUsd) > 0),
@@ -274,7 +303,13 @@ export default function Funding() {
         dataRepoUrl: dataRepoUrl.trim() || undefined,
         ndaRequiredForDeepDetails: ndaRequired,
       });
-      toast(`Campaign published with ${created.disclosureScore}% ${tierDisplay(created.disclosureTier)} disclosure`, "ok");
+      toast(
+        `Campaign published with ${created.disclosureScore}% ${tierDisplay(
+          created.disclosureTier,
+          created.ndaRequiredForDeepDetails
+        )} disclosure`,
+        "ok"
+      );
       setPitchOpen(false);
       setTitle("");
       setTagline("");
@@ -307,60 +342,86 @@ export default function Funding() {
       <PageIntro
         index="05"
         kicker="Research funding"
-        title="Fund science where the evidence is open."
+        title="Fund science where the evidence is open"
         lede="Back university labs through transparent micro-grants, milestone tranches, and lab sponsorships. Compare 4-level scientific disclosure scores or unlock NDA-protected dossiers."
         meta={
           loading
             ? "Loading campaigns..."
-            : `${campaigns.length} campaigns · ${fmtMoney(stats.totalRaised, "USD")} committed · Avg ${stats.avgScore}% disclosed`
+            : `${campaigns.length} campaigns · ${fmtMoney(stats.totalRaised, "USD")} committed · Avg ${stats.avgScore}% disclosed · 0% platform fee`
         }
       />
 
-      {/* Compact segmented tab bar & single pitch CTA */}
-      <section className="max-w-[1280px] mx-auto px-4 sm:px-6 md:px-10">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div
-            role="tablist"
-            aria-label="Funding views"
-            className="inline-flex flex-wrap items-center gap-1 rounded-full bg-[var(--paper-deep)] p-1.5"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "explore"}
-              onClick={() => setTab("explore")}
-              className={`rounded-full px-4 py-2 text-sm font-semibold transition-all duration-300 whitespace-nowrap ${
-                tab === "explore"
-                  ? "bg-[var(--paper-raised)] text-[var(--ink)] shadow-sm ring-1 ring-[var(--rule)]"
-                  : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
-              }`}
-              style={{ transitionTimingFunction: "var(--ease-fluid)" }}
-            >
-              Open campaigns
-              {!loading && (
-                <span className="ml-2 text-xs tabular text-[var(--ink-soft)]">{campaigns.length}</span>
-              )}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "portfolio"}
-              onClick={() => setTab("portfolio")}
-              className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition-all duration-300 whitespace-nowrap ${
-                tab === "portfolio"
-                  ? "bg-[var(--paper-raised)] text-[var(--ink)] shadow-sm ring-1 ring-[var(--rule)]"
-                  : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
-              }`}
-              style={{ transitionTimingFunction: "var(--ease-fluid)" }}
-            >
-              <Wallet className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-              My backed projects
-            </button>
+      <section className="max-w-[1280px] mx-auto px-5 sm:px-8 space-y-6">
+        {/* Dedicated Funder Grantmaking Banner when signed in as Funder */}
+        {isFunder && (
+          <div className="bezel-outer">
+            <div className="bezel-inner surface-academic-aura p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="min-w-0 space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)]">
+                  <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Grantmaking &amp; Science Philanthropy Workspace</span>
+                </div>
+                <p className="text-sm text-[var(--ink)] font-medium">
+                  Manage active grants, print commitment certificates, inspect your unlocked NDA dossier vault, and review shortlisted proposals.
+                </p>
+              </div>
+              <div className="shrink-0">
+                <PillLink href="#/funder" variant="accent">
+                  Open Funder Portal
+                </PillLink>
+              </div>
+            </div>
           </div>
+        )}
+
+        {/* Compact segmented tab bar wrapped in ScrollableTabRow & single pitch CTA */}
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <ScrollableTabRow ariaLabel="Funding workspace tabs">
+            <div
+              role="tablist"
+              aria-label="Funding views"
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "explore"}
+                onClick={() => setTab("explore")}
+                className={`rounded-full px-4 py-2 text-sm font-semibold transition-all duration-300 whitespace-nowrap ${
+                  tab === "explore"
+                    ? "bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs ring-1 ring-[var(--rule-strong)]"
+                    : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                }`}
+                style={{ transitionTimingFunction: "var(--ease-fluid)" }}
+              >
+                Open campaigns
+                {!loading && (
+                  <span className="ml-2 font-mono text-xs tabular-nums text-[var(--ink-soft)]">
+                    {campaigns.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "portfolio"}
+                onClick={() => setTab("portfolio")}
+                className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition-all duration-300 whitespace-nowrap ${
+                  tab === "portfolio"
+                    ? "bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs ring-1 ring-[var(--rule-strong)]"
+                    : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                }`}
+                style={{ transitionTimingFunction: "var(--ease-fluid)" }}
+              >
+                <Wallet className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                My backed projects
+              </button>
+            </div>
+          </ScrollableTabRow>
 
           <div className="flex items-center gap-3">
             {canPitch ? (
-              <PillButton variant="accent" onClick={() => setPitchOpen(true)}>
+              <PillButton variant="accent" withIcon={false} onClick={() => setPitchOpen(true)}>
                 <span className="inline-flex items-center gap-1.5">
                   <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                   Pitch campaign
@@ -369,6 +430,10 @@ export default function Funding() {
             ) : !session.signedIn ? (
               <PillLink href="#/login?next=/funding" variant="accent">
                 Sign in to pitch
+              </PillLink>
+            ) : isFunder ? (
+              <PillLink href="#/funder?tab=shortlist" variant="ghost">
+                Shortlisted ({savedItems.items.filter((s) => s.itemType === "FUNDING_CAMPAIGN").length})
               </PillLink>
             ) : (
               <span className="rounded-full bg-[var(--paper-deep)] px-3.5 py-2 text-xs font-medium text-[var(--ink-soft)]">
@@ -379,7 +444,7 @@ export default function Funding() {
         </div>
 
         {tab === "explore" ? (
-          <div className="mt-6">
+          <div className="space-y-8">
             {/* Compact Filter Toolbar */}
             <BezelCard innerClassName="p-4 sm:p-5">
               <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
@@ -443,7 +508,7 @@ export default function Funding() {
                     Min disclosure
                   </label>
                   <span
-                    className="rounded-full px-2.5 py-0.5 text-xs font-semibold tabular whitespace-nowrap"
+                    className="rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums whitespace-nowrap"
                     style={{
                       background: "color-mix(in srgb, var(--oxford) 11%, transparent)",
                       color: "var(--oxford)",
@@ -454,7 +519,7 @@ export default function Funding() {
                 </div>
 
                 <div className="flex items-center gap-3 flex-1 sm:max-w-md">
-                  <span className="text-xs tabular text-[var(--ink-soft)]">0%</span>
+                  <span className="font-mono text-xs tabular-nums text-[var(--ink-soft)]">0%</span>
                   <input
                     id="min-disclosure-slider"
                     type="range"
@@ -465,7 +530,7 @@ export default function Funding() {
                     onChange={(e) => setMinDisclosure(Number(e.target.value))}
                     className="w-full accent-[var(--oxford)] cursor-pointer"
                   />
-                  <span className="text-xs tabular text-[var(--ink-soft)]">90%</span>
+                  <span className="font-mono text-xs tabular-nums text-[var(--ink-soft)]">90%</span>
                   {hasActiveFilters && (
                     <button
                       type="button"
@@ -480,7 +545,7 @@ export default function Funding() {
             </BezelCard>
 
             {/* 2-Column Double-Bezel Campaign Grid */}
-            <div className="mt-8">
+            <div>
               {loading ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-7" role="status" aria-label="Loading campaigns">
                   {[0, 1, 2, 3].map((i) => (
@@ -534,7 +599,27 @@ export default function Funding() {
                         ease: [0.32, 0.72, 0, 1],
                       }}
                     >
-                      <CampaignCard campaign={c} />
+                      <CampaignCard
+                        campaign={c}
+                        saved={savedItems.isSaved("FUNDING_CAMPAIGN", c.id)}
+                        onToggleSave={() => {
+                          const wasSaved = savedItems.isSaved("FUNDING_CAMPAIGN", c.id);
+                          void savedItems.toggle("FUNDING_CAMPAIGN", c.id, {
+                            title: c.title,
+                            subtitle: formatAffiliationLine([c.institution, c.lab]),
+                            deadline: c.deadline,
+                            route: `#/funding/${c.id}`,
+                          });
+                          if (session.signedIn) {
+                            toast(
+                              wasSaved
+                                ? "Removed proposal from shortlist"
+                                : "Shortlisted proposal",
+                              wasSaved ? "info" : "ok"
+                            );
+                          }
+                        }}
+                      />
                     </motion.div>
                   ))}
                 </div>
@@ -543,7 +628,7 @@ export default function Funding() {
           </div>
         ) : (
           /* My Backed Projects Tab */
-          <div className="mt-8">
+          <div>
             {!session.signedIn ? (
               <CleanEmptyState
                 title="Track your backed research labs"
@@ -596,19 +681,19 @@ export default function Funding() {
                   <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--rule)]">
                     <div className="p-6">
                       <div className="text-xs font-medium text-[var(--ink-soft)]">Total committed</div>
-                      <div className="mt-1.5 text-3xl font-bold tracking-tight tabular text-[var(--moss)]">
+                      <div className="mt-1.5 font-mono text-3xl font-bold tracking-tight tabular-nums text-[var(--moss)]">
                         {fmtMoney(portfolio.totalFundedUsd, "USD")}
                       </div>
                     </div>
                     <div className="p-6">
                       <div className="text-xs font-medium text-[var(--ink-soft)]">Campaigns backed</div>
-                      <div className="mt-1.5 text-3xl font-bold tracking-tight tabular text-[var(--ink)]">
+                      <div className="mt-1.5 font-mono text-3xl font-bold tracking-tight tabular-nums text-[var(--ink)]">
                         {portfolio.campaignsSupportedCount}
                       </div>
                     </div>
                     <div className="p-6">
                       <div className="text-xs font-medium text-[var(--ink-soft)]">Total pledges</div>
-                      <div className="mt-1.5 text-3xl font-bold tracking-tight tabular text-[var(--ink)]">
+                      <div className="mt-1.5 font-mono text-3xl font-bold tracking-tight tabular-nums text-[var(--ink)]">
                         {portfolio.pledgesCount}
                       </div>
                     </div>
@@ -625,17 +710,25 @@ export default function Funding() {
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
-                            className="rounded-full px-2.5 py-0.5 text-xs font-semibold tabular"
+                            className="rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums"
                             style={{
-                              background: `color-mix(in srgb, ${tierColor(item.disclosureTier)} 11%, transparent)`,
-                              color: tierColor(item.disclosureTier),
+                              background: `color-mix(in srgb, ${tierColor(
+                                item.disclosureTier,
+                                item.ndaUnlocked
+                              )} 11%, transparent)`,
+                              color: tierColor(item.disclosureTier, item.ndaUnlocked),
                             }}
                           >
-                            {item.disclosureScore}% disclosed
+                            {item.disclosureScore}% {tierDisplay(item.disclosureTier, item.ndaUnlocked)}
                           </span>
                           <span className="text-xs font-medium text-[var(--ink-soft)]">
                             {fundingTypeLabel(item.fundingType)}
                           </span>
+                          {item.grantRef && (
+                            <span className="font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
+                              {item.grantRef}
+                            </span>
+                          )}
                           {item.anonymous && (
                             <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-xs text-[var(--ink-soft)]">
                               Anonymous
@@ -649,9 +742,12 @@ export default function Funding() {
                           {item.campaignTitle}
                         </a>
                         <div className="mt-1 text-xs text-[var(--ink-soft)]">
-                          {item.institution ?? "University Lab"}
-                          {item.researcherName ? ` · PI ${item.researcherName}` : ""}
-                          {item.milestoneLabel ? ` · ${item.milestoneLabel}` : ""}
+                          {formatAffiliationLine([
+                            item.institution ?? "University Lab",
+                            item.labName,
+                            item.researcherName ? `PI ${item.researcherName}` : null,
+                            item.milestoneLabel,
+                          ])}
                         </div>
                         {item.note && (
                           <p className="mt-2 text-xs italic text-[var(--ink-soft)]">
@@ -661,15 +757,25 @@ export default function Funding() {
                       </div>
 
                       <div className="flex md:flex-col items-center md:items-end justify-between gap-2 shrink-0">
-                        <div className="text-2xl font-bold tracking-tight tabular text-[var(--moss)]">
+                        <div className="font-mono text-2xl font-bold tracking-tight tabular-nums text-[var(--moss)]">
                           {fmtMoney(item.amountUsd, "USD")}
                         </div>
-                        <div className="text-xs tabular text-[var(--ink-soft)]">
+                        <div className="font-mono text-xs tabular-nums text-[var(--ink-soft)]">
                           {item.createdAt ? fmtDate(item.createdAt) : "Recent"}
                         </div>
-                        <PillLink href={`#/funding/${item.campaignId}`} variant="ghost" className="mt-1">
-                          View campaign
-                        </PillLink>
+                        <div className="flex items-center gap-2 mt-1">
+                          {isFunder && (
+                            <PillLink
+                              href={`#/funder?cert=${item.pledgeId}`}
+                              variant="ghost"
+                            >
+                              Certificate
+                            </PillLink>
+                          )}
+                          <PillLink href={`#/funding/${item.campaignId}`} variant="ghost">
+                            View campaign
+                          </PillLink>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -684,7 +790,7 @@ export default function Funding() {
       <ActionDrawer
         open={pitchOpen}
         onClose={() => setPitchOpen(false)}
-        kicker="NEW RESEARCH CAMPAIGN"
+        kicker="New Research Campaign"
         title="Pitch with transparent disclosure"
         footer={
           <>
@@ -707,15 +813,16 @@ export default function Funding() {
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="text-xs font-semibold text-[var(--oxford)]">Live disclosure score</div>
-              <div className="mt-1 text-2xl font-bold tracking-tight tabular text-[var(--ink)]">
-                {preview.score}% · {tierDisplay(preview.tier)}
+              <div className="mt-1 font-mono text-2xl font-bold tracking-tight tabular-nums text-[var(--ink)]">
+                {preview.score}% · {tierDisplay(preview.tier, ndaRequired)}
+                {ndaRequired ? " · NDA" : ""}
               </div>
             </div>
             <div
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
               style={{
-                background: `color-mix(in srgb, ${tierColor(preview.tier)} 12%, transparent)`,
-                color: tierColor(preview.tier),
+                background: `color-mix(in srgb, ${tierColor(preview.tier, ndaRequired)} 12%, transparent)`,
+                color: tierColor(preview.tier, ndaRequired),
               }}
             >
               <ShieldCheck className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
@@ -727,7 +834,7 @@ export default function Funding() {
               className="h-full rounded-full transition-all duration-300"
               style={{
                 width: `${preview.score}%`,
-                background: tierColor(preview.tier),
+                background: tierColor(preview.tier, ndaRequired),
                 transitionTimingFunction: "var(--ease-fluid)",
               }}
             />
@@ -748,7 +855,7 @@ export default function Funding() {
                   />
                   <span className="truncate">{item.label}</span>
                 </span>
-                <span className="text-[11px] font-medium tabular text-[var(--ink-soft)] shrink-0">
+                <span className="font-mono text-[11px] font-medium tabular-nums text-[var(--ink-soft)] shrink-0">
                   {item.ok ? `+${item.pts}` : `0/${item.pts}`}
                 </span>
               </div>
@@ -819,7 +926,57 @@ export default function Funding() {
         </DSection>
 
         <DSection index="03" title="Itemized budget (+15 pts) & milestones (+10 pts)">
-          <div className="space-y-3">
+          {/* Live Budget Reconciliation Check */}
+          <div
+            className="rounded-2xl border p-3.5 text-xs flex flex-wrap items-center justify-between gap-2.5"
+            style={
+              budgetMatched
+                ? {
+                    borderColor: "color-mix(in srgb, var(--moss) 32%, var(--rule))",
+                    background: "color-mix(in srgb, var(--moss) 8%, var(--paper-deep))",
+                  }
+                : {
+                    borderColor: "color-mix(in srgb, var(--oxford) 30%, var(--rule))",
+                    background: "color-mix(in srgb, var(--oxford) 7%, var(--paper-deep))",
+                  }
+            }
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              {budgetMatched ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--moss)]" strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <AlertCircle className="h-4 w-4 shrink-0 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+              )}
+              <div className="font-mono font-semibold text-[var(--ink)] tabular-nums">
+                Allocated: {fmtMoney(allocatedBudgetUsd, "USD")} of {fmtMoney(goalNum, "USD")} Goal
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              {budgetMatched ? (
+                <span className="font-semibold text-[var(--moss)]">Reconciled (100%)</span>
+              ) : (
+                <>
+                  <span className="font-mono text-[11px] text-[var(--ink-soft)] tabular-nums">
+                    {budgetDelta < 0
+                      ? `${fmtMoney(Math.abs(budgetDelta), "USD")} unallocated`
+                      : `${fmtMoney(budgetDelta, "USD")} above goal`}
+                  </span>
+                  {allocatedBudgetUsd >= 50 && (
+                    <button
+                      type="button"
+                      onClick={() => setGoalAmount(String(allocatedBudgetUsd))}
+                      className="rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-2.5 py-1 text-[11px] font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
+                    >
+                      Match goal
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-3 pt-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-[var(--ink-soft)]">Budget line items</span>
               <button
@@ -856,7 +1013,7 @@ export default function Funding() {
                       )
                     }
                     placeholder="USD"
-                    className="col-span-4 border-b border-[var(--rule-strong)] py-1.5 text-sm tabular text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
+                    className="col-span-4 border-b border-[var(--rule-strong)] py-1.5 font-mono text-sm tabular-nums text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
                   />
                   <button
                     type="button"
@@ -941,7 +1098,7 @@ export default function Funding() {
                       )
                     }
                     placeholder="Target $"
-                    className="col-span-3 border-b border-[var(--rule-strong)] py-1.5 text-sm tabular text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
+                    className="col-span-3 border-b border-[var(--rule-strong)] py-1.5 font-mono text-sm tabular-nums text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
                   />
                   <button
                     type="button"
@@ -1010,7 +1167,7 @@ export default function Funding() {
                 Gate deep technical details behind a 1-click NDA
               </div>
               <p className="mt-1 text-xs leading-relaxed text-[var(--ink-soft)]">
-                Your disclosure score still reflects full documentation, while methodology, pilot findings, and repository links stay protected until a funder accepts the confidentiality acknowledgment.
+                Your numeric disclosure score still reflects full documentation as a Verified NDA dossier, while methodology, pilot findings, and repository links stay protected until a funder signs the non-commercial evaluation acknowledgment.
               </p>
             </div>
           </label>
@@ -1020,41 +1177,77 @@ export default function Funding() {
   );
 }
 
-function CampaignCard({ campaign: c }: { campaign: FundingCampaignSummaryDto }) {
-  const pillColor = c.ndaRequiredForDeepDetails ? "var(--oxford)" : tierColor(c.disclosureTier);
+function CampaignCard({
+  campaign: c,
+  saved,
+  onToggleSave,
+}: {
+  campaign: FundingCampaignSummaryDto;
+  saved: boolean;
+  onToggleSave: () => void;
+}) {
+  const pillColor = tierColor(c.disclosureTier, c.ndaRequiredForDeepDetails);
+  const tierText = tierDisplay(c.disclosureTier, c.ndaRequiredForDeepDetails);
   const researcherHref = c.researcher?.roles?.includes("FACULTY")
     ? `#/faculty/${c.researcher.id}`
     : c.researcher
     ? `#/profile/${c.researcher.id}`
     : undefined;
+  const aff = formatAffiliationLine([c.institution ?? "University Lab", c.lab]);
 
   return (
     <article className="h-full">
       <BezelCard interactive className="h-full" innerClassName="p-6 sm:p-7 flex flex-col">
-        {/* Top row: Field label + single crisp Disclosure pill */}
-        <div className="flex items-center justify-between gap-3">
+        {/* Top row: Field label + Numeric Disclosure & NDA badge + Bookmark */}
+        <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-[var(--ink-soft)] truncate">
             {c.field ?? "Research"}
           </span>
-          <span
-            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tabular shrink-0 whitespace-nowrap"
-            style={{
-              background: `color-mix(in srgb, ${pillColor} 11%, transparent)`,
-              color: pillColor,
-            }}
-          >
-            {c.ndaRequiredForDeepDetails ? (
-              <>
-                <Lock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                NDA dossier
-              </>
-            ) : (
-              <>
-                <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                {c.disclosureScore}% disclosed
-              </>
-            )}
-          </span>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-[11.5px] font-semibold tabular-nums whitespace-nowrap"
+              style={{
+                background: `color-mix(in srgb, ${pillColor} 11%, transparent)`,
+                color: pillColor,
+              }}
+            >
+              {c.ndaRequiredForDeepDetails ? (
+                <>
+                  <Lock className="h-3 w-3 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                  <span>
+                    {c.disclosureScore}% {tierText} · NDA
+                  </span>
+                </>
+              ) : (
+                <>
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>
+                    {c.disclosureScore}% {tierText}
+                  </span>
+                </>
+              )}
+            </span>
+
+            <button
+              type="button"
+              onClick={onToggleSave}
+              aria-pressed={saved}
+              aria-label={saved ? `Remove ${c.title} from shortlist` : `Shortlist ${c.title}`}
+              title={saved ? "Saved in shortlist" : "Shortlist proposal"}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
+                saved
+                  ? "border-[color-mix(in_srgb,var(--oxford)_35%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-raised))] text-[var(--oxford)]"
+                  : "border-[var(--rule)] bg-[var(--paper)] text-[var(--ink-soft)] hover:border-[var(--rule-strong)] hover:text-[var(--ink)]"
+              }`}
+            >
+              {saved ? (
+                <Check className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+              ) : (
+                <Bookmark className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Title + concise 2-line tagline + researcher/institution line */}
@@ -1079,8 +1272,7 @@ function CampaignCard({ campaign: c }: { campaign: FundingCampaignSummaryDto }) 
           ) : (
             <span className="font-semibold text-[var(--ink)]">Research team</span>
           )}
-          <span> · {c.institution ?? "University Lab"}</span>
-          {c.lab ? <span> · {c.lab}</span> : null}
+          {aff ? <span> · {aff}</span> : null}
         </div>
 
         {/* Single clean progress strip + one bottom-aligned Review & fund pill link */}
@@ -1096,12 +1288,12 @@ function CampaignCard({ campaign: c }: { campaign: FundingCampaignSummaryDto }) 
             />
           </div>
 
-          <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2 tabular">
+          <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2 font-mono tabular-nums">
             <div className="text-xs text-[var(--ink-soft)]">
               <strong className="text-sm font-semibold text-[var(--ink)]">
                 {fmtMoney(c.raisedAmountUsd, "USD")}
               </strong>{" "}
-              raised of {fmtMoney(c.goalAmountUsd, "USD")} goal
+              raised of {fmtMoney(c.goalAmountUsd, "USD")}
             </div>
             <span className="inline-flex items-center gap-1.5 text-xs text-[var(--ink-soft)] whitespace-nowrap">
               <Users className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -1110,7 +1302,7 @@ function CampaignCard({ campaign: c }: { campaign: FundingCampaignSummaryDto }) 
           </div>
 
           <div className="mt-5 pt-4 border-t border-[var(--rule)] flex items-center justify-between gap-3">
-            <span className="text-xs tabular text-[var(--ink-soft)]">
+            <span className="font-mono text-xs tabular-nums text-[var(--ink-soft)]">
               {c.status === "FUNDED"
                 ? "Goal funded"
                 : c.deadline
