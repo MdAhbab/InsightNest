@@ -1,188 +1,202 @@
+import { motion, useReducedMotion } from "motion/react";
 import {
   ArrowRight,
-  ArrowUpRight,
   BookOpen,
+  CalendarClock,
   Coins,
   Compass,
   FileText,
   GraduationCap,
-  Sparkles,
+  MessagesSquare,
+  Microscope,
+  UserCheck,
 } from "lucide-react";
+import { BezelCard, PillLink } from "../components/DesignPrimitives";
 import { PageIntro } from "../components/PageIntro";
-import { AcademicTools } from "../components/AcademicInsights";
 
-const LIVE_STUDIO_TOOLS = [
+const FLUID_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+
+const LIVE_AI_TOOLS = [
   {
-    eyebrow: "LOCAL ML + SUBMISSION PLANNER",
-    title: "Journal & Conference Fit Studio",
+    category: "Advisory",
+    title: "Academic Counsellor",
     description:
-      "Match your abstract against 32 Q1/A* journals and conferences using local TF-IDF + BM25, build 7-milestone submission schedules, and run cover-letter or reviewer audits.",
-    href: "#/publishing",
-    cta: "Open Publishing Studio",
-    Icon: FileText,
-  },
-  {
-    eyebrow: "GEMINI AI · GROUNDED PERSONA",
-    title: "Gemini AI Faculty Interview Simulator",
-    description:
-      "Rehearse multi-turn academic interviews grounded in each professor's actual uploaded papers and labs, then generate a 4-rubric readiness scorecard and outreach brief.",
-    href: "#/faculty",
-    cta: "Open Faculty & Interviews",
+      "Discuss your study goals and receive cited recommendations across programmes and scholarships.",
+    href: "#/counsellor",
+    cta: "Open Counsellor",
+    variant: "primary" as const,
     Icon: GraduationCap,
   },
   {
-    eyebrow: "4-LEVEL TRANSPARENCY METER",
-    title: "Disclosure-Driven Funding Navigator",
+    category: "Advisory",
+    title: "Research Matchmaker",
     description:
-      "Filter active research campaigns by disclosure score, inspect itemized budgets and milestones, unlock NDA technical dossiers, and pledge support transparently.",
+      "Review open research projects ranked against your academic profile with transparent fit notes.",
+    href: "#/research/matchmaker",
+    cta: "Open Matchmaker",
+    variant: "primary" as const,
+    Icon: Microscope,
+  },
+  {
+    category: "Advisory",
+    title: "Archive Librarian",
+    description:
+      "Ask focused research questions and inspect answers linked directly to downloadable library files.",
+    href: "#/resources/librarian",
+    cta: "Ask Librarian",
+    variant: "primary" as const,
+    Icon: BookOpen,
+  },
+  {
+    category: "Advisory",
+    title: "Deadline Sentinel",
+    description:
+      "Track closing programmes, scholarships, webinars, and manuscript milestones in one weekly bulletin.",
+    href: "#/digest",
+    cta: "View Deadlines",
+    variant: "primary" as const,
+    Icon: CalendarClock,
+  },
+  {
+    category: "Studio",
+    title: "Journal & Conference Studio",
+    description:
+      "Match your draft to curated venues, generate a 7-milestone roadmap, and polish cover letters.",
+    href: "#/publishing",
+    cta: "Open Publishing Studio",
+    variant: "accent" as const,
+    Icon: FileText,
+  },
+  {
+    category: "Studio",
+    title: "AI Faculty Interview Simulator",
+    description:
+      "Rehearse academic interviews grounded in a professor's published papers and receive structured feedback.",
+    href: "#/faculty",
+    cta: "Practice Interviews",
+    variant: "accent" as const,
+    Icon: UserCheck,
+  },
+];
+
+const COMPANION_HUBS = [
+  {
+    title: "Unified Research Explorer",
+    detail: "Search universities, labs, faculty, and open projects in natural language.",
+    href: "#/explore",
+    Icon: Compass,
+  },
+  {
+    title: "Research Funding Navigator",
+    detail: "Inspect research campaigns with disclosure ratings, budgets, and milestones.",
     href: "#/funding",
-    cta: "Explore Research Funding",
     Icon: Coins,
   },
   {
-    eyebrow: "TF-IDF + BM25 + KEYWORD PRIORITY",
-    title: "Local ML Unified Discovery",
-    description:
-      "Search universities, labs, professors, and open research projects in natural language with exact-match priority and personalized institutional recommendations.",
-    href: "#/explore",
-    cta: "Launch Unified Explorer",
-    Icon: Compass,
+    title: "Academic Blogs & Circles",
+    detail: "Read field notes and discussion threads shared by researchers and faculty.",
+    href: "#/blogs",
+    Icon: MessagesSquare,
   },
-] as const;
+];
 
 export default function AIWorkspace() {
+  const reduceMotion = useReducedMotion();
+
   return (
-    <main className="overflow-x-hidden">
+    <main className="overflow-x-hidden pb-28">
       <PageIntro
-        index="AI"
-        kicker="ACADEMIC ADVISORY & RESEARCH STUDIO"
-        title={
-          <>
-            A thoughtful partner.<br />
-            <em>For your next step.</em>
-          </>
-        }
-        lede="Combine cited academic advisory assistants with InsightNest v2's live Research Studio — spanning local ML discovery, Gemini faculty interview prep, disclosure-driven funding, and venue matching."
+        index="AI Hub"
+        kicker="Research Assistants & Studios"
+        title="Thoughtful tools for every research milestone."
+        lede="Prepare for interviews, match manuscripts to venues, track deadlines, and explore cited sources."
       />
 
-      <div className="mx-auto grid max-w-[1440px] gap-8 px-4 pb-20 sm:px-6 md:px-10 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <section className="min-w-0 space-y-10">
-          {/* New Research Studio & Live AI Tools */}
-          <div>
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-sm">
-                <Sparkles className="h-5 w-5 shrink-0 text-[var(--gold)]" aria-hidden="true" />
-                <h2 className="!text-2xl">New Research Studio &amp; AI Tools</h2>
+      <section className="mx-auto max-w-[1280px] px-5 sm:px-8 space-y-12">
+        {/* Spacious 2-column Double-Bezel grid for all 6 live AI tools */}
+        <motion.div
+          initial={reduceMotion ? false : { opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, ease: FLUID_EASE }}
+          className="grid gap-6 md:grid-cols-2"
+        >
+          {LIVE_AI_TOOLS.map(({ category, title, description, href, cta, variant, Icon }) => (
+            <BezelCard key={title} interactive innerClassName="flex flex-col p-6 sm:p-7">
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] text-[var(--oxford)]">
+                  <Icon className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+                </span>
+                <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-semibold text-[var(--ink-soft)]">
+                  {category}
+                </span>
               </div>
-              <span className="mono rounded border border-[var(--moss)] px-2.5 py-1 text-[10px] text-[var(--moss)]">
-                LIVE ON PLATFORM v2
-              </span>
-            </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              {LIVE_STUDIO_TOOLS.map(({ eyebrow, title, description, href, cta, Icon }) => (
-                <a
-                  key={title}
-                  href={href}
-                  className="group flex min-w-0 flex-col rounded-lg border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-5 transition-colors hover:border-[var(--gold)] focus-visible:ring-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex h-10 w-10 items-center justify-center rounded border border-[var(--rule)] bg-[var(--paper)]">
-                      <Icon className="h-5 w-5 text-[var(--oxford)]" aria-hidden="true" />
-                    </span>
-                    <ArrowUpRight
-                      className="h-4 w-4 shrink-0 text-[var(--ink-soft)] transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
+              <h2 className="mt-5 !text-xl font-semibold text-[var(--ink)]">{title}</h2>
+              <p className="mt-2 max-w-[48ch] flex-1 !text-sm leading-relaxed text-[var(--ink-soft)]">
+                {description}
+              </p>
+
+              <div className="mt-6 pt-2">
+                <PillLink href={href} variant={variant}>
+                  {cta}
+                </PillLink>
+              </div>
+            </BezelCard>
+          ))}
+        </motion.div>
+
+        {/* Secondary asymmetric band: companion hubs + transparent verification note */}
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+          <BezelCard innerClassName="p-6 sm:p-8">
+            <h2 className="!text-xl font-semibold text-[var(--ink)]">More live research workspaces</h2>
+            <p className="mt-1.5 !text-sm text-[var(--ink-soft)]">
+              Continue from advisory guidance straight into discovery, funding, and community discussion.
+            </p>
+            <ul className="mt-5 divide-y divide-[var(--rule)]">
+              {COMPANION_HUBS.map(({ title, detail, href, Icon }) => (
+                <li key={href}>
+                  <a
+                    href={href}
+                    className="group flex items-center justify-between gap-4 py-4 transition-colors hover:text-[var(--oxford)]"
+                  >
+                    <div className="flex items-start gap-3.5 min-w-0">
+                      <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--paper-deep)] text-[var(--oxford)]">
+                        <Icon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[var(--ink)] group-hover:text-[var(--oxford)]">
+                          {title}
+                        </div>
+                        <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">{detail}</p>
+                      </div>
+                    </div>
+                    <ArrowRight
+                      className="h-4 w-4 shrink-0 text-[var(--ink-faint)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:translate-x-1 group-hover:text-[var(--oxford)]"
+                      strokeWidth={1.75}
                       aria-hidden="true"
                     />
-                  </div>
-                  <div className="mt-4 mono text-[10px] text-[var(--gold)]">{eyebrow}</div>
-                  <h3 className="mt-1.5 !text-xl">{title}</h3>
-                  <p className="mt-2 flex-1 !text-sm text-[var(--ink-soft)]">{description}</p>
-                  <div className="mt-4 flex items-center justify-between border-t border-[var(--rule)] pt-3 text-xs font-semibold text-[var(--oxford)]">
-                    <span>{cta}</span>
-                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-                  </div>
-                </a>
-              ))}
-            </div>
-          </div>
-
-          {/* Core Academic Advisory Tools */}
-          <div>
-            <div className="mb-5 flex items-center gap-2 text-sm">
-              <BookOpen className="h-5 w-5 shrink-0 text-[var(--oxford)]" aria-hidden="true" />
-              <h2 className="!text-2xl">Catalogue Advisory Assistants</h2>
-            </div>
-            <AcademicTools />
-          </div>
-
-          <div className="rounded-lg border border-[var(--rule)] bg-[var(--paper-raised)] p-6">
-            <h2 className="!text-2xl">From a question to your next opportunity</h2>
-            <div className="mt-5 grid gap-5 sm:grid-cols-3">
-              {[
-                ["01", "Discover with local ML", "Query universities, labs, professors, and venues using transparent TF-IDF + BM25 scoring."],
-                ["02", "Prepare before outreach", "Read faculty prerequisite papers and rehearse technical questions in the Gemini simulator."],
-                ["03", "Act with confidence", "Build submission milestones, submit funded pitches, or apply directly from cited records."],
-              ].map(([n, title, copy]) => (
-                <div key={n}>
-                  <div className="mono text-xs text-[var(--gold)]">{n}</div>
-                  <h3 className="mt-2.5 !text-xl">{title}</h3>
-                  <p className="mt-2 !text-sm text-[var(--ink-soft)]">{copy}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        <aside className="min-w-0 space-y-5">
-          <div className="rounded-lg border border-[var(--rule)] bg-[var(--paper-raised)] p-6">
-            <BookOpen className="h-5 w-5 shrink-0 text-[var(--oxford)]" aria-hidden="true" />
-            <h2 className="mt-4 !text-2xl">Guidance you can evaluate.</h2>
-            <p className="mt-3 !text-sm text-[var(--ink-soft)]">
-              Discovery and venue ranking run locally with deterministic classical ML (TF-IDF + BM25 + keyword
-              priority). Interactive interview simulation and publishing assistance use Gemini when configured,
-              with a grounded local fallback so tools stay reliable.
-            </p>
-            <p className="mt-3 !text-sm text-[var(--ink-soft)]">
-              Always verify eligibility, journal formatting guidelines, and official deadlines before submitting.
-            </p>
-            <a
-              href="#/resources"
-              className="mt-4 inline-flex min-h-11 items-center gap-3 text-sm font-semibold text-[var(--oxford)] underline underline-offset-4"
-            >
-              Explore source materials
-              <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-            </a>
-          </div>
-
-          <div className="rounded-lg border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-6">
-            <div className="flex items-center gap-2 mono text-[11px] text-[var(--gold)]">
-              <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
-              QUICK LAUNCH · LIVE HUBS
-            </div>
-            <h2 className="mt-3 !text-2xl">Jump straight into a studio</h2>
-            <ul className="mt-4 space-y-2 text-sm">
-              {[
-                { label: "Journal & Conference Matcher", to: "#/publishing" },
-                { label: "Gemini Faculty Interview Prep", to: "#/faculty" },
-                { label: "Disclosure-Driven Funding", to: "#/funding" },
-                { label: "Unified Classical ML Explorer", to: "#/explore" },
-                { label: "Academic Blogs & Circles", to: "#/blogs" },
-              ].map((item) => (
-                <li key={item.to} className="border-b border-[var(--rule)] last:border-0">
-                  <a
-                    href={item.to}
-                    className="flex min-h-11 items-center justify-between gap-2 text-[var(--ink)] hover:text-[var(--oxford)]"
-                  >
-                    <span>{item.label}</span>
-                    <ArrowRight className="h-4 w-4 shrink-0 text-[var(--gold)]" aria-hidden="true" />
                   </a>
                 </li>
               ))}
             </ul>
-          </div>
-        </aside>
-      </div>
+          </BezelCard>
+
+          <BezelCard innerClassName="flex flex-col p-6 sm:p-8">
+            <h2 className="!text-xl font-semibold text-[var(--ink)]">Guidance you can verify</h2>
+            <p className="mt-3 !text-sm leading-relaxed text-[var(--ink-soft)]">
+              Every recommendation connects back to live programme listings, curated venue records, faculty publications, or downloadable library files so you can check the source directly.
+            </p>
+            <p className="mt-3 !text-sm leading-relaxed text-[var(--ink-soft)]">
+              Always confirm official eligibility requirements, submission formatting rules, and final deadlines before submitting an application or manuscript.
+            </p>
+            <div className="mt-auto pt-6">
+              <PillLink href="#/resources" variant="ghost">
+                Browse source library
+              </PillLink>
+            </div>
+          </BezelCard>
+        </div>
+      </section>
     </main>
   );
 }
