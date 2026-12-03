@@ -1,92 +1,133 @@
 import { useCallback, useEffect, useState } from "react";
-import { PageIntro } from "../components/PageIntro";
-import { AcademicToolNav } from "../components/AcademicInsights";
-import { useToast } from "../components/Toast";
+import { motion, useReducedMotion } from "motion/react";
+import { ArrowUpRight, Bookmark, Check, ChevronDown, X } from "lucide-react";
 import { ApiError } from "../api/client";
-import { fmtDate } from "../api/format";
-import { useInView } from "../hooks/useScrollProgress";
 import {
   agentMatchmaker,
+  MatchmakerEntry,
   researchJoin,
   savedItemsCreate,
-  MatchmakerEntry,
 } from "../api/endpoints";
+import { fmtDate } from "../api/format";
+import { AcademicToolNav } from "../components/AcademicInsights";
+import { BezelCard, CleanEmptyState, PillButton, PillLink } from "../components/DesignPrimitives";
+import { PageIntro } from "../components/PageIntro";
+import { useToast } from "../components/Toast";
+import { useInView } from "../hooks/useScrollProgress";
+import { useSession } from "../providers/SessionProvider";
 
-// ─── Skeleton ─────────────────────────────────────────────────────────────────
-
-function Skeleton({ lines = 3 }: { lines?: number }) {
-  return (
-    <div className="py-4">
-      {Array.from({ length: lines }).map((_, i) => (
-        <div key={i} className="my-3 h-4 rounded" style={{ background: "var(--rule-strong)", width: `${85 - i * 12}%`, opacity: 0.6 }} />
-      ))}
-    </div>
-  );
-}
-
-// ─── Main ─────────────────────────────────────────────────────────────────────
+const FLUID_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
 export default function Matchmaker() {
+  const { session } = useSession();
   const toast = useToast();
+  const reduceMotion = useReducedMotion();
   const [matches, setMatches] = useState<MatchmakerEntry[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [draftFor, setDraftFor] = useState<MatchmakerEntry | null>(null);
 
   const load = useCallback(async () => {
+    if (!session.signedIn) {
+      setMatches([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError("");
     try {
       const data = await agentMatchmaker();
       setMatches(data);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Failed to load matches.");
+      setError(e instanceof ApiError ? e.message : "Could not load project matches right now.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [session.signedIn]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   return (
-    <>
+    <main className="pb-28">
       <PageIntro
-        index="β"
-        kicker="RESEARCH MATCHMAKER · BETA"
-        title={<>Open projects, ranked against your folio.</>}
-        lede="Each row is scored from the public corpus of the lab and your stated interests. The rationale is the candid part."
-        meta={loading ? "LOADING…" : `${matches.length} MATCHES`}
+        index="Matchmaker"
+        kicker="Research Fit"
+        title="Open projects ranked for your profile."
+        lede="Each project is scored against your stated research interests with a clear rationale you can inspect."
+        meta={session.signedIn ? (loading ? "Loading..." : `${matches.length} matches`) : undefined}
       />
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32">
+
+      <section className="mx-auto max-w-[1280px] px-4 sm:px-6 md:px-10">
         <AcademicToolNav />
-        {loading && <Skeleton lines={6} />}
 
-        {!loading && error && (
-          <div className="py-10 flex flex-col items-center gap-4">
-            <div className="mono" style={{ color: "var(--oxblood)", fontSize: 11 }}>{error}</div>
-            <button onClick={load} className="btn-ink btn-ghost"><span>Retry</span></button>
+        {!session.signedIn ? (
+          <CleanEmptyState
+            title="Sign in to view your ranked research matches"
+            description="Research Matchmaker scores open projects against your learner profile and lets you send tailored join requests."
+            action={
+              <PillLink href={`#/login?next=${encodeURIComponent("/research/matchmaker")}`} variant="primary">
+                Sign in to Matchmaker
+              </PillLink>
+            }
+          />
+        ) : loading ? (
+          <div className="space-y-4">
+            {[0, 1, 2].map((i) => (
+              <BezelCard key={i} innerClassName="p-6">
+                <div className="flex items-start gap-5 motion-safe:animate-pulse">
+                  <div className="h-16 w-16 shrink-0 rounded-full bg-[var(--paper-deep)]" />
+                  <div className="flex-1 space-y-3">
+                    <div className="h-4 w-28 rounded-full bg-[var(--paper-deep)]" />
+                    <div className="h-6 w-2/3 rounded-lg bg-[var(--paper-deep)]" />
+                    <div className="h-4 w-1/2 rounded-lg bg-[var(--paper-deep)]" />
+                  </div>
+                </div>
+              </BezelCard>
+            ))}
           </div>
-        )}
-
-        {!loading && !error && matches.length === 0 && (
-          <div className="py-12 text-center mono" style={{ color: "var(--ink-faint)" }}>
-            NO MATCHES FOUND — fill out your learner profile to get personalised results.{" "}
-            <a href="#/dashboard" style={{ color: "var(--gold)" }}>Update profile →</a>
-          </div>
-        )}
-
-        {!loading && !error && matches.length > 0 && (
-          <ul>
-            {matches.map((entry, i) => (
+        ) : error ? (
+          <CleanEmptyState
+            title="Could not load project matches"
+            description={error}
+            action={
+              <div className="flex flex-wrap justify-center gap-3">
+                <PillButton variant="ghost" onClick={load}>
+                  Retry
+                </PillButton>
+                <PillLink href="#/research" variant="primary">
+                  Browse all research
+                </PillLink>
+              </div>
+            }
+          />
+        ) : matches.length === 0 ? (
+          <CleanEmptyState
+            title="No matches found yet"
+            description="Complete your academic interests and profile details so Matchmaker can rank relevant open research projects for you."
+            action={
+              <PillLink href="#/dashboard" variant="primary">
+                Update your profile
+              </PillLink>
+            }
+          />
+        ) : (
+          <motion.ul
+            initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: FLUID_EASE }}
+            className="space-y-5"
+          >
+            {matches.map((entry) => (
               <MatchRow
                 key={entry.project.id}
                 entry={entry}
-                index={i}
                 onDraft={() => setDraftFor(entry)}
-                onSaved={() => toast("Saved to folio", "ok")}
+                onSaved={() => toast("Saved project to your shortlist.", "ok")}
               />
             ))}
-          </ul>
+          </motion.ul>
         )}
       </section>
 
@@ -94,117 +135,192 @@ export default function Matchmaker() {
         <JoinModal
           entry={draftFor}
           onClose={() => setDraftFor(null)}
-          onSent={() => { toast("Join request filed", "ok"); setDraftFor(null); }}
+          onSent={() => {
+            toast("Join request submitted.", "ok");
+            setDraftFor(null);
+          }}
         />
       )}
-    </>
+    </main>
   );
 }
 
-// ─── Match row ────────────────────────────────────────────────────────────────
-
-function MatchRow({ entry, index, onDraft, onSaved }: {
+function MatchRow({
+  entry,
+  onDraft,
+  onSaved,
+}: {
   entry: MatchmakerEntry;
-  index: number;
   onDraft: () => void;
   onSaved: () => void;
 }) {
   const toast = useToast();
-  const { ref, inView } = useInView<HTMLLIElement>(0.3);
+  const { ref, inView } = useInView<HTMLLIElement>(0.2);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
 
   const r = entry.project;
   const score = entry.score;
-  const R = 28;
-  const C = 2 * Math.PI * R;
-  const dash = inView ? C * (score / 100) : 0;
+  const radius = 26;
+  const circumference = 2 * Math.PI * radius;
+  const dash = inView ? circumference * (Math.min(100, Math.max(0, score)) / 100) : 0;
 
   const handleSave = async () => {
     setSaving(true);
     try {
       await savedItemsCreate({ itemType: "RESEARCH_PROJECT", itemId: r.id });
+      setSaved(true);
       onSaved();
     } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Could not save.", "error" as any);
+      toast(e instanceof ApiError ? e.message : "Could not save this project.", "err");
     } finally {
       setSaving(false);
     }
   };
 
-  const tags = r.tags ? r.tags.split(",").map(t => t.trim()).filter(Boolean) : [];
+  const tags = r.tags
+    ? r.tags
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
 
   return (
-    <li ref={ref} className="border-b border-[var(--rule)] py-8 grid grid-cols-12 gap-6 items-start">
-      <div className="col-span-2 md:col-span-1">
-        <svg width="74" height="74" viewBox="0 0 74 74">
-          <circle cx="37" cy="37" r={R} fill="none" stroke="var(--rule)" strokeWidth="1" />
-          <circle
-            cx="37" cy="37" r={R} fill="none" stroke="var(--gold)" strokeWidth="2"
-            strokeDasharray={`${dash} ${C}`} transform="rotate(-90 37 37)"
-            style={{ transition: "stroke-dasharray 1.2s cubic-bezier(0.22,1,0.36,1)" }}
-          />
-          <text x="37" y="42" textAnchor="middle" fontFamily="var(--font-mono)" fontSize="14" fill="var(--ink)">{score}</text>
-        </svg>
-      </div>
-      <div className="col-span-10 md:col-span-8">
-        <div className="mono" style={{ color: "var(--gold)" }}>
-          {String(index + 1).padStart(2, "0")} · {r.status ?? "OPEN"}
-        </div>
-        <h3 className="serif mt-1" style={{ fontSize: "clamp(1.25rem, 2vw, 1.75rem)", fontWeight: 300 }}>
-          <a href={`#/research/${r.id}`} className="hover:text-[var(--gold)]">{r.title}</a>
-        </h3>
-        <div className="mono mt-1" style={{ color: "var(--ink-soft)" }}>
-          {[r.lab, r.institution, r.pi ?? r.createdBy?.fullName].filter(Boolean).join(" · ")}
-        </div>
-        {r.deadline && (
-          <div className="mono mt-1" style={{ color: "var(--ink-faint)", fontSize: 10 }}>
-            DL {fmtDate(r.deadline)}{r.openings != null ? ` · ${r.openings} opening${r.openings !== 1 ? "s" : ""}` : ""}
+    <li ref={ref}>
+      <BezelCard interactive innerClassName="p-6">
+        <div className="grid items-start gap-6 md:grid-cols-[72px_minmax(0,1fr)_auto]">
+          {/* Score ring */}
+          <div className="flex items-center gap-3 md:block">
+            <svg width="68" height="68" viewBox="0 0 68 68" aria-label={`Match score ${score} percent`}>
+              <circle cx="34" cy="34" r={radius} fill="none" stroke="var(--rule-strong)" strokeWidth="4" />
+              <circle
+                cx="34"
+                cy="34"
+                r={radius}
+                fill="none"
+                stroke={score >= 75 ? "var(--moss)" : "var(--oxford)"}
+                strokeWidth="4"
+                strokeLinecap="round"
+                strokeDasharray={`${dash} ${circumference}`}
+                transform="rotate(-90 34 34)"
+                style={{ transition: "stroke-dasharray 0.9s cubic-bezier(0.32,0.72,0,1)" }}
+              />
+              <text
+                x="34"
+                y="38"
+                textAnchor="middle"
+                fontSize="14"
+                fontWeight="700"
+                fill="var(--ink)"
+              >
+                {score}%
+              </text>
+            </svg>
           </div>
-        )}
-        {tags.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-1">
-            {tags.slice(0, 5).map(t => (
-              <span key={t} className="mono px-2 py-0.5 border border-[var(--rule)]" style={{ fontSize: 9 }}>{t}</span>
-            ))}
+
+          {/* Project summary */}
+          <div className="min-w-0 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-2.5 py-0.5 text-xs font-semibold text-[var(--oxford)]">
+                {r.status ? r.status.charAt(0) + r.status.slice(1).toLowerCase() : "Open"}
+              </span>
+              {r.deadline && (
+                <span className="text-xs text-[var(--ink-faint)]">
+                  Deadline {fmtDate(r.deadline)}
+                  {r.openings != null ? ` · ${r.openings} opening${r.openings !== 1 ? "s" : ""}` : ""}
+                </span>
+              )}
+            </div>
+
+            <h3 className="!text-xl font-semibold leading-snug text-[var(--ink)]">
+              <a
+                href={`#/research/${r.id}`}
+                className="inline-flex items-baseline gap-1.5 transition-colors hover:text-[var(--oxford)]"
+              >
+                <span>{r.title}</span>
+                <ArrowUpRight className="h-4 w-4 shrink-0 text-[var(--ink-faint)]" strokeWidth={1.75} aria-hidden="true" />
+              </a>
+            </h3>
+
+            <p className="!text-xs text-[var(--ink-soft)]">
+              {[r.lab, r.institution, r.pi ?? r.createdBy?.fullName].filter(Boolean).join(" · ")}
+            </p>
+
+            {tags.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {tags.slice(0, 5).map((t) => (
+                  <span
+                    key={t}
+                    className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-soft)]"
+                  >
+                    {t}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setOpen((o) => !o)}
+                aria-expanded={open}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)] transition-opacity hover:underline"
+              >
+                <span>{open ? "Hide match rationale" : "Why this matches"}</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+                    open ? "rotate-180" : ""
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {open && (
+                <blockquote className="mt-3 rounded-2xl border-l-2 border-[var(--oxford)] bg-[var(--paper)] px-4 py-3 text-sm leading-relaxed text-[var(--ink-soft)]">
+                  {entry.rationale}
+                </blockquote>
+              )}
+            </div>
           </div>
-        )}
-        <button
-          onClick={() => setOpen((o) => !o)}
-          className="mono mt-3"
-          style={{ color: "var(--ink-soft)" }}
-        >
-          {open ? "− HIDE RATIONALE" : "+ WHY THIS MATCHES"}
-        </button>
-        <div style={{ display: "grid", gridTemplateRows: open ? "1fr" : "0fr", transition: "grid-template-rows 0.5s ease" }}>
-          <div style={{ overflow: "hidden" }}>
-            <blockquote
-              className="serif mt-4 pl-6 border-l-2"
-              style={{ borderColor: "var(--gold)", fontSize: "1.125rem", fontWeight: 300, lineHeight: 1.55, color: "var(--ink-soft)" }}
+
+          {/* Actions */}
+          <div className="flex flex-wrap gap-2.5 md:flex-col md:items-stretch">
+            <PillButton variant="accent" onClick={onDraft} withIcon={false} className="!px-4 !py-2.5 !text-xs">
+              Draft join request
+            </PillButton>
+            <PillButton
+              variant="ghost"
+              onClick={handleSave}
+              disabled={saving || saved}
+              withIcon={false}
+              className="!px-4 !py-2.5 !text-xs"
             >
-              {entry.rationale}
-            </blockquote>
+              <span className="inline-flex items-center gap-1.5">
+                {saved ? (
+                  <Check className="h-3.5 w-3.5 text-[var(--moss)]" strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <Bookmark className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                )}
+                <span>{saved ? "Saved" : saving ? "Saving..." : "Save"}</span>
+              </span>
+            </PillButton>
           </div>
         </div>
-      </div>
-      <div className="col-span-12 md:col-span-3 flex md:flex-col items-stretch justify-end gap-3 mono" style={{ fontSize: 11 }}>
-        <button onClick={onDraft} className="btn-ink btn-gold"><span>Draft join request</span></button>
-        <button onClick={handleSave} disabled={saving} className="btn-ink btn-ghost" style={{ opacity: saving ? 0.65 : 1 }}>
-          <span>{saving ? "Saving…" : "Save"}</span>
-        </button>
-      </div>
+      </BezelCard>
     </li>
   );
 }
 
-// ─── Join modal ────────────────────────────────────────────────────────────────
-
-function JoinModal({ entry, onClose, onSent }: {
+function JoinModal({
+  entry,
+  onClose,
+  onSent,
+}: {
   entry: MatchmakerEntry;
   onClose: () => void;
   onSent: () => void;
 }) {
-  const toast = useToast();
   const r = entry.project;
   const piName = r.pi ?? r.createdBy?.fullName ?? "the PI";
   const piLast = piName.split(" ").slice(-1)[0];
@@ -215,6 +331,14 @@ function JoinModal({ entry, onClose, onSent }: {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   const handleSend = async () => {
     setSending(true);
     setError("");
@@ -223,13 +347,13 @@ function JoinModal({ entry, onClose, onSent }: {
       onSent();
     } catch (e) {
       if (e instanceof ApiError) {
-        if (e.status === 409 || (e.message?.toLowerCase().includes("already"))) {
+        if (e.status === 409 || e.message?.toLowerCase().includes("already")) {
           setError("You have already submitted a join request for this project.");
         } else {
           setError(e.message);
         }
       } else {
-        setError("Failed to file join request.");
+        setError("Failed to submit join request.");
       }
     } finally {
       setSending(false);
@@ -238,40 +362,65 @@ function JoinModal({ entry, onClose, onSent }: {
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center p-6"
-      style={{ background: "color-mix(in srgb, var(--ink) 70%, transparent)" }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="join-modal-title"
+      className="fixed inset-0 z-[80] flex items-center justify-center p-4 sm:p-6"
+      style={{ background: "color-mix(in srgb, var(--ink) 62%, transparent)" }}
       onClick={onClose}
     >
-      <div
-        className="relative w-full max-w-2xl p-8 md:p-10"
-        style={{ background: "var(--paper)", border: "1px solid var(--rule-strong)" }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-baseline justify-between mb-6">
-          <h2 className="serif" style={{ fontSize: "1.5rem", fontWeight: 300 }}>Draft join request</h2>
-          <button onClick={onClose} className="mono">CLOSE ✕</button>
-        </div>
-        <div className="mono mb-2" style={{ color: "var(--ink-faint)" }}>TO · {piName}</div>
-        <div className="mono mb-6" style={{ color: "var(--ink-faint)" }}>SUBJECT · Enquiry — {r.title}</div>
-        <textarea
-          rows={12}
-          value={letter}
-          onChange={(e) => setLetter(e.target.value)}
-          className="w-full p-5 bg-transparent border border-[var(--rule-strong)]"
-          style={{ fontFamily: "var(--font-serif)", fontSize: "1.0625rem", lineHeight: 1.6, color: "var(--ink)" }}
-        />
-        {error && <div className="mono mt-3" style={{ color: "var(--oxblood)", fontSize: 11 }}>{error}</div>}
-        <div className="mt-6 flex justify-end gap-3">
-          <button onClick={onClose} className="btn-ink btn-ghost"><span>Discard</span></button>
-          <button
-            onClick={handleSend}
-            disabled={sending}
-            className="btn-ink btn-gold"
-            style={{ opacity: sending ? 0.65 : 1 }}
-          >
-            <span>{sending ? "Filing…" : "File for sending"}</span>
-          </button>
-        </div>
+      <div className="w-full max-w-2xl" onClick={(e) => e.stopPropagation()}>
+        <BezelCard innerClassName="p-6 sm:p-8">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 id="join-modal-title" className="!text-xl font-semibold text-[var(--ink)]">
+                Draft join request
+              </h2>
+              <p className="mt-1 !text-xs text-[var(--ink-soft)]">
+                To {piName} · Subject: Enquiry about {r.title}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close modal"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[var(--paper-deep)] text-[var(--ink-soft)] transition-colors hover:text-[var(--ink)]"
+            >
+              <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="mt-5">
+            <label htmlFor="join-letter" className="block text-xs font-semibold text-[var(--ink-soft)]">
+              Message
+            </label>
+            <textarea
+              id="join-letter"
+              rows={10}
+              value={letter}
+              onChange={(e) => setLetter(e.target.value)}
+              className="mt-2 w-full rounded-2xl border border-[var(--rule-strong)] bg-[var(--paper)] p-4 text-sm leading-relaxed text-[var(--ink)] outline-none transition-[border-color,box-shadow] focus:border-[var(--oxford)] focus:ring-2 focus:ring-[color-mix(in_srgb,var(--oxford)_20%,transparent)]"
+            />
+          </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="mt-4 rounded-xl bg-[color-mix(in_srgb,var(--oxblood)_8%,transparent)] px-3.5 py-2.5 text-xs font-medium text-[var(--oxblood)]"
+            >
+              {error}
+            </div>
+          )}
+
+          <div className="mt-6 flex flex-wrap justify-end gap-3">
+            <PillButton variant="ghost" onClick={onClose}>
+              Discard
+            </PillButton>
+            <PillButton variant="accent" disabled={sending} onClick={handleSend}>
+              {sending ? "Submitting..." : "Send join request"}
+            </PillButton>
+          </div>
+        </BezelCard>
       </div>
     </div>
   );

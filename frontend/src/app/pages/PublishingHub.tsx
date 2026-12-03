@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
 import {
   ArrowUpRight,
-  BookOpen,
   CalendarClock,
+  Check,
   CheckCircle2,
-  CheckSquare,
+  ChevronDown,
   ClipboardCopy,
-  Cpu,
   FileSearch,
   FileText,
   Filter,
@@ -15,11 +15,10 @@ import {
   Mail,
   MessageSquareWarning,
   Plus,
-  Sparkles,
-  Square,
+  Search,
+  SlidersHorizontal,
   Tags,
   Trash2,
-  Wand2,
 } from "lucide-react";
 import { ApiError } from "../api/client";
 import { fmtDate } from "../api/format";
@@ -43,29 +42,32 @@ import {
   VenueType,
 } from "../api/publishingApi";
 import { ActionDrawer, Confirm } from "../components/ActionDrawer";
+import { BezelCard, CleanEmptyState, PillButton, PillLink } from "../components/DesignPrimitives";
 import { PageIntro } from "../components/PageIntro";
 import { useToast } from "../components/Toast";
 import { useSession } from "../providers/SessionProvider";
 
 type HubTab = "matcher" | "planner" | "toolkit";
 
+const FLUID_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+
 const SAMPLE_MANUSCRIPTS = [
   {
-    label: "Climate Remote Sensing",
+    shortLabel: "Climate",
     title: "Multispectral Sentinel-2 & SAR Fusion for Near-Real-Time Tropical Deforestation Alerts",
     abstractText:
       "Tropical forest loss accelerates regional carbon emissions, yet cloud cover degrades optical satellite monitoring. We propose a lightweight spatiotemporal fusion framework combining Sentinel-1 SAR and Sentinel-2 multispectral earth observation imagery to detect canopy disturbance at 10m resolution. Across 14,200 validation plots in the Amazon and Congo basins, our model improves F1-score by 11.4% over optical baselines while cutting detection latency from 19 days to 4 days.",
     keywords: "remote sensing, satellite imagery, earth observation, deforestation, geospatial",
   },
   {
-    label: "Clinical Digital Health",
+    shortLabel: "Health",
     title: "Calibrated Early Sepsis Risk Triage from Electronic Health Records in Low-Resource Hospitals",
     abstractText:
       "Early recognition of clinical deterioration remains difficult in resource-constrained wards with sparse laboratory monitoring. We develop an interpretable gradient-boosted clinical decision support pipeline trained on longitudinal electronic health records across 6 hospitals (N=48,300 admissions). External cohort validation achieves 0.89 AUROC and reduces false alarms by 31%, supporting equitable digital health deployment without proprietary hardware.",
     keywords: "digital health, clinical ai, electronic health records, public health, diagnostics",
   },
   {
-    label: "Machine Learning Theory",
+    shortLabel: "ML",
     title: "Finite-Sample Generalization Bounds for Adaptive Kernel Methods under Distribution Shift",
     abstractText:
       "Modern machine learning systems frequently degrade under covariate shift, yet theoretical guarantees for classical kernel estimators remain loose in finite regimes. We derive tight PAC-Bayesian generalization bounds and an open-source convex optimization solver that adapts kernel bandwidths online. Empirical benchmarks across 18 tabular and scientific datasets confirm a 24% reduction in worst-group error.",
@@ -75,32 +77,42 @@ const SAMPLE_MANUSCRIPTS = [
 
 const TOOLKIT_MODES: {
   id: AssistMode;
-  title: string;
-  subtitle: string;
+  label: string;
+  heading: string;
+  helper: string;
+  cta: string;
   Icon: typeof FileSearch;
 }[] = [
   {
     id: "ABSTRACT_AUDIT",
-    title: "Abstract & Keyword Audit",
-    subtitle: "Word cap, 5-part academic structure, quantitative density & clarity check",
+    label: "Abstract audit",
+    heading: "Abstract audit",
+    helper: "Check word budget, structure, quantitative clarity, and journal readiness.",
+    cta: "Run abstract audit",
     Icon: FileSearch,
   },
   {
     id: "COVER_LETTER",
-    title: "Cover Letter Generator",
-    subtitle: "Editor-in-Chief ready letter weaving scope fit & editorial declarations",
+    label: "Cover letter",
+    heading: "Cover letter",
+    helper: "Draft an editor-ready submission letter aligned to your target venue.",
+    cta: "Draft cover letter",
     Icon: Mail,
   },
   {
     id: "REVIEWER_CRITIQUE",
-    title: "Mock Reviewer Critique",
-    subtitle: "Simulated Reviewer #2 strengths, major concerns & rebuttal prep",
+    label: "Reviewer critique",
+    heading: "Reviewer critique",
+    helper: "Preview likely methodological questions and prepare clear rebuttal points.",
+    cta: "Run reviewer critique",
     Icon: MessageSquareWarning,
   },
   {
     id: "KEYWORDS_AND_TITLES",
-    title: "Titles & Indexing Keywords",
-    subtitle: "5 high-impact title formulations + ACM/MeSH-ready indexing tags",
+    label: "Title & keywords",
+    heading: "Title & keywords",
+    helper: "Generate focused title options and indexing keywords for discovery.",
+    cta: "Suggest titles & keywords",
     Icon: Tags,
   },
 ];
@@ -108,19 +120,19 @@ const TOOLKIT_MODES: {
 const PLAN_STATUS_LABELS: Record<SubmissionPlanStatus, string> = {
   PLANNING: "Planning",
   DRAFTING: "Drafting",
-  INTERNAL_REVIEW: "Internal Review",
+  INTERNAL_REVIEW: "Internal review",
   SUBMITTED: "Submitted",
 };
 
 function formatApc(v: AcademicVenueDto): string {
   if (v.openAccess) {
-    if (v.apcUsd == null || v.apcUsd === 0) return "Diamond OA · $0";
-    return `Open Access · $${v.apcUsd.toLocaleString()}`;
+    if (v.apcUsd == null || v.apcUsd === 0) return "Free Open Access";
+    return `Open Access ($${v.apcUsd.toLocaleString()})`;
   }
   if (v.apcUsd != null && v.apcUsd > 0) {
-    return `Subscription / OA $${v.apcUsd.toLocaleString()}`;
+    return `Hybrid ($${v.apcUsd.toLocaleString()} OA)`;
   }
-  return "No Author Fee";
+  return "No author fee";
 }
 
 function defaultTargetDate(venue?: AcademicVenueDto | null): string {
@@ -130,13 +142,17 @@ function defaultTargetDate(venue?: AcademicVenueDto | null): string {
   return d.toISOString().slice(0, 10);
 }
 
+const INPUT_CLASS =
+  "mt-2 min-h-11 w-full rounded-xl border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none transition-[border-color,box-shadow] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] focus:border-[var(--oxford)] focus:ring-2 focus:ring-[color-mix(in_srgb,var(--oxford)_20%,transparent)]";
+
 export default function PublishingHub() {
   const { session } = useSession();
   const toast = useToast();
+  const reduceMotion = useReducedMotion();
 
   const [tab, setTab] = useState<HubTab>("matcher");
 
-  // ── Tab 1: Matcher & Directory state ────────────────────────────────────────
+  // Tab 1: Matcher & Directory state
   const [title, setTitle] = useState("");
   const [abstractText, setAbstractText] = useState("");
   const [keywords, setKeywords] = useState("");
@@ -146,13 +162,14 @@ export default function PublishingHub() {
   const [matching, setMatching] = useState(false);
   const [matchError, setMatchError] = useState("");
   const [matchResult, setMatchResult] = useState<VenueMatchResponseDto | null>(null);
+  const [showDirectory, setShowDirectory] = useState(false);
 
   const [directoryVenues, setDirectoryVenues] = useState<AcademicVenueDto[]>([]);
   const [directoryLoading, setDirectoryLoading] = useState(true);
   const [directoryField, setDirectoryField] = useState("");
   const [directoryQuery, setDirectoryQuery] = useState("");
 
-  // ── Tab 2: Submission Planner state ─────────────────────────────────────────
+  // Tab 2: Submission Planner state
   const [plans, setPlans] = useState<SubmissionPlanDto[]>([]);
   const [plansLoading, setPlansLoading] = useState(false);
   const [plansError, setPlansError] = useState("");
@@ -169,13 +186,14 @@ export default function PublishingHub() {
   const [draftDeadline, setDraftDeadline] = useState(defaultTargetDate(null));
   const [creatingPlan, setCreatingPlan] = useState(false);
 
-  // ── Tab 3: Researcher Toolkit state ─────────────────────────────────────────
+  // Tab 3: Writing Toolkit state
   const [assistMode, setAssistMode] = useState<AssistMode>("ABSTRACT_AUDIT");
   const [assistVenueName, setAssistVenueName] = useState("");
   const [assistNotes, setAssistNotes] = useState("");
   const [assisting, setAssisting] = useState(false);
   const [assistError, setAssistError] = useState("");
   const [assistResult, setAssistResult] = useState<ResearcherAssistResponseDto | null>(null);
+  const [copiedOutput, setCopiedOutput] = useState(false);
 
   // Load curated public venue directory
   const loadDirectory = useCallback(async () => {
@@ -184,7 +202,7 @@ export default function PublishingHub() {
       const list = await publishingListVenues();
       setDirectoryVenues(list);
     } catch {
-      // keep silent; matcher still works independently
+      // Matcher still works independently
     } finally {
       setDirectoryLoading(false);
     }
@@ -194,7 +212,7 @@ export default function PublishingHub() {
     loadDirectory();
   }, [loadDirectory]);
 
-  // Load user's submission plans ONLY when signed in (never fire 401 on public mount!)
+  // Load user's submission plans ONLY when signed in (zero 401 calls on public mount)
   const loadPlans = useCallback(async () => {
     if (!session.signedIn) {
       setPlans([]);
@@ -219,6 +237,15 @@ export default function PublishingHub() {
       setPlans([]);
     }
   }, [session.signedIn, loadPlans]);
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (keywords.trim()) count += 1;
+    if (venueTypeFilter) count += 1;
+    if (openAccessOnly) count += 1;
+    if (maxApcInput.trim()) count += 1;
+    return count;
+  }, [keywords, venueTypeFilter, openAccessOnly, maxApcInput]);
 
   const directoryFields = useMemo(() => {
     return Array.from(
@@ -246,7 +273,7 @@ export default function PublishingHub() {
   const runMatch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() && !abstractText.trim() && !keywords.trim()) {
-      setMatchError("Enter a manuscript title, abstract/research idea, or keywords to match venues.");
+      setMatchError("Add a manuscript title, abstract, or keywords to find matching venues.");
       return;
     }
     setMatching(true);
@@ -263,19 +290,27 @@ export default function PublishingHub() {
         limit: 12,
       });
       setMatchResult(res);
+      setShowDirectory(false);
       if (res.matches.length > 0 && !assistVenueName) {
         setAssistVenueName(res.matches[0].venue.name);
       }
     } catch (err) {
-      setMatchError(err instanceof ApiError ? err.message : "Failed to run classical ML venue matching.");
+      setMatchError(err instanceof ApiError ? err.message : "Could not match venues right now. Please try again.");
     } finally {
       setMatching(false);
     }
   };
 
+  const resetOptionalFilters = () => {
+    setVenueTypeFilter("");
+    setOpenAccessOnly(false);
+    setMaxApcInput("");
+    setMatchError("");
+  };
+
   const openPlanBuilder = (venue?: AcademicVenueDto | null) => {
     if (!session.signedIn) {
-      toast("Sign in to save backward-scheduled submission plans.", "info");
+      toast("Sign in to build and save a submission plan.", "info");
       window.location.hash = `#/login?next=${encodeURIComponent("/publishing")}`;
       return;
     }
@@ -306,7 +341,7 @@ export default function PublishingHub() {
       setPlans((prev) => [created, ...prev]);
       setPlanDrawerOpen(false);
       setTab("planner");
-      toast(`7-milestone plan created for ${created.venueName}`, "ok");
+      toast(`Submission plan created for ${created.venueName}.`, "ok");
     } catch (err) {
       toast(err instanceof ApiError ? err.message : "Could not create submission plan.", "err");
     } finally {
@@ -364,12 +399,12 @@ export default function PublishingHub() {
   const runToolkit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!session.signedIn) {
-      toast("Sign in to run the Researcher Toolkit.", "info");
+      toast("Sign in to use the writing toolkit.", "info");
       window.location.hash = `#/login?next=${encodeURIComponent("/publishing")}`;
       return;
     }
     if (!title.trim() && !abstractText.trim()) {
-      setAssistError("Provide a manuscript title or abstract to run this editorial tool.");
+      setAssistError("Add a manuscript title or abstract before running this tool.");
       return;
     }
     setAssisting(true);
@@ -383,8 +418,9 @@ export default function PublishingHub() {
         notes: assistNotes.trim() || undefined,
       });
       setAssistResult(res);
+      setCopiedOutput(false);
     } catch (err) {
-      setAssistError(err instanceof ApiError ? err.message : "Researcher Toolkit request failed.");
+      setAssistError(err instanceof ApiError ? err.message : "Writing toolkit request failed. Please try again.");
     } finally {
       setAssisting(false);
     }
@@ -393,9 +429,11 @@ export default function PublishingHub() {
   const copyMarkdown = async (md: string) => {
     try {
       await navigator.clipboard.writeText(md);
+      setCopiedOutput(true);
       toast("Copied output to clipboard.", "ok");
+      window.setTimeout(() => setCopiedOutput(false), 2200);
     } catch {
-      toast("Clipboard access unavailable in this browser context.", "info");
+      toast("Clipboard access is unavailable in this browser.", "info");
     }
   };
 
@@ -404,284 +442,274 @@ export default function PublishingHub() {
     setAbstractText(sample.abstractText);
     setKeywords(sample.keywords);
     setMatchError("");
+    setAssistError("");
   };
 
+  const activeToolkit = TOOLKIT_MODES.find((m) => m.id === assistMode) ?? TOOLKIT_MODES[0];
+
+  const tabs: { id: HubTab; label: string; count?: number }[] = [
+    {
+      id: "matcher",
+      label: "Find journals & conferences",
+      count: matchResult ? matchResult.matches.length : undefined,
+    },
+    {
+      id: "planner",
+      label: "Submission planner",
+      count: session.signedIn && plans.length > 0 ? plans.length : undefined,
+    },
+    {
+      id: "toolkit",
+      label: "Writing toolkit",
+    },
+  ];
+
+  const showingDirectory = !matchResult || showDirectory;
+
   return (
-    <main className="pb-24">
+    <main className="pb-28">
       <PageIntro
-        index="05 · PUBLISHING STUDIO"
-        kicker="JOURNAL & CONFERENCE FIT · SUBMISSION PLANNER · RESEARCHER TOOLKIT"
-        title="Match your manuscript to the right venue and ship on schedule."
-        lede="Score your draft locally across 32 curated journals and 2027 conferences with Classical ML (TF-IDF + BM25 + keyword boost), auto-build a 7-milestone backward schedule, and run structured editorial audits."
-        meta={`${directoryVenues.length || 32} CURATED VENUES`}
+        index="Publishing"
+        kicker="Journal & Conference Studio"
+        title="Match your manuscript and publish on schedule."
+        lede="Find strong journal and conference fits, track a 7-milestone roadmap, and refine your submission draft."
+        meta={`${directoryVenues.length || 32} curated venues`}
       />
 
-      <section className="mx-auto max-w-[1440px] px-4 sm:px-6 md:px-10">
-        {/* 3-Tab Studio Switcher */}
-        <div
-          className="grid grid-cols-1 gap-px border border-[var(--rule-strong)] bg-[var(--rule-strong)] sm:grid-cols-3"
-          role="tablist"
-          aria-label="Publishing studio workspaces"
-        >
-          {(
-            [
-              {
-                id: "matcher",
-                index: "I",
-                label: "Journal & Conference Matcher",
-                meta: matchResult ? `${matchResult.matches.length} matched` : `${directoryVenues.length || 32} venues`,
-                Icon: Cpu,
-              },
-              {
-                id: "planner",
-                index: "II",
-                label: "Submission Planner",
-                meta: session.signedIn ? `${plans.length} active plan${plans.length === 1 ? "" : "s"}` : "Sign in to save",
-                Icon: CalendarClock,
-              },
-              {
-                id: "toolkit",
-                index: "III",
-                label: "Researcher Helps Toolkit",
-                meta: "4 editorial tools",
-                Icon: Wand2,
-              },
-            ] as { id: HubTab; index: string; label: string; meta: string; Icon: typeof Cpu }[]
-          ).map((item) => {
-            const active = tab === item.id;
-            const TabIcon = item.Icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setTab(item.id)}
-                className="flex items-center justify-between gap-3 px-5 py-4 text-left transition-colors"
-                style={{
-                  background: active ? "var(--ink)" : "var(--paper-raised)",
-                  color: active ? "var(--paper)" : "var(--ink)",
-                }}
-              >
-                <div className="min-w-0">
-                  <div
-                    className="font-mono text-[10px] uppercase tracking-[0.16em]"
-                    style={{ color: active ? "color-mix(in srgb, var(--paper) 78%, transparent)" : "var(--gold)" }}
-                  >
-                    {item.index} · {item.meta}
-                  </div>
-                  <div className="serif mt-1 truncate text-base font-semibold">{item.label}</div>
-                </div>
-                <TabIcon
-                  className="h-5 w-5 shrink-0"
-                  style={{ color: active ? "var(--paper)" : "var(--ink-soft)" }}
-                  aria-hidden="true"
-                />
-              </button>
-            );
-          })}
+      <section className="mx-auto max-w-[1280px] px-4 sm:px-6 md:px-10">
+        {/* Clean segmented pill tab bar */}
+        <div className="mb-8">
+          <div
+            role="tablist"
+            aria-label="Publishing studio workspaces"
+            className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full bg-[var(--paper-deep)] p-1.5 ring-1 ring-[var(--rule)]"
+          >
+            {tabs.map((item) => {
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setTab(item.id)}
+                  className={`inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-full px-5 py-2 text-sm font-semibold transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+                    active
+                      ? "bg-[var(--ink)] text-[var(--paper)] shadow-sm"
+                      : "text-[var(--ink-soft)] hover:bg-[var(--paper-raised)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {item.count !== undefined && (
+                    <span
+                      className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular ${
+                        active
+                          ? "bg-[color-mix(in_srgb,var(--paper)_18%,transparent)] text-[var(--paper)]"
+                          : "bg-[var(--paper-raised)] text-[var(--ink-soft)]"
+                      }`}
+                    >
+                      {item.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {/* ═══════════════════════════════════════════════════════════════════════════
-            TAB 1: JOURNAL & CONFERENCE MATCHER
-           ═══════════════════════════════════════════════════════════════════════════ */}
+        {/* TAB 1: FIND JOURNALS & CONFERENCES */}
         {tab === "matcher" && (
-          <div className="mt-7 grid items-start gap-7 lg:grid-cols-[420px_minmax(0,1fr)]">
-            {/* Left composer */}
-            <form
-              onSubmit={runMatch}
-              className="rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-5 sm:p-6"
-            >
-              <div className="flex items-center justify-between gap-2 border-b border-[var(--rule)] pb-3">
+          <motion.div
+            key="tab-matcher"
+            initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: FLUID_EASE }}
+            className="grid items-start gap-8 lg:grid-cols-[380px_minmax(0,1fr)]"
+          >
+            {/* Left calm manuscript form */}
+            <BezelCard className="sticky-rail" innerClassName="p-6 sm:p-7">
+              <form onSubmit={runMatch} className="space-y-5">
                 <div>
-                  <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--gold)]">
-                    CLASSICAL ML MATCHER
+                  <h2 className="!text-xl font-semibold text-[var(--ink)]">Describe your manuscript</h2>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ink-soft)]">
+                    <span>Try a sample:</span>
+                    {SAMPLE_MANUSCRIPTS.map((s) => (
+                      <button
+                        key={s.shortLabel}
+                        type="button"
+                        onClick={() => applySample(s)}
+                        className="font-semibold text-[var(--oxford)] underline-offset-4 transition-opacity hover:underline"
+                      >
+                        {s.shortLabel}
+                      </button>
+                    ))}
                   </div>
-                  <h2 className="serif mt-1 !text-xl">Describe your manuscript</h2>
                 </div>
-                <Sparkles className="h-5 w-5 text-[var(--gold)]" aria-hidden="true" />
-              </div>
 
-              {/* Sample presets */}
-              <div className="mt-4">
-                <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--ink-faint)]">
-                  Load sample manuscript:
-                </div>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {SAMPLE_MANUSCRIPTS.map((s) => (
-                    <button
-                      key={s.label}
-                      type="button"
-                      onClick={() => applySample(s)}
-                      className="rounded border border-[var(--rule)] bg-[var(--paper)] px-2.5 py-1 text-xs text-[var(--ink-soft)] hover:border-[var(--gold)] hover:text-[var(--ink)]"
-                    >
-                      {s.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-4 space-y-4">
                 <div>
                   <label htmlFor="pub-title" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                    Manuscript Title
+                    Manuscript title
                   </label>
                   <input
                     id="pub-title"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="e.g. Scalable Remote Sensing for Coastal Flood Forecasting"
-                    className="mt-1.5 min-h-11 w-full rounded border border-[var(--rule-strong)] bg-[var(--paper)] px-3 text-sm outline-none focus:border-[var(--gold)]"
+                    placeholder="e.g. Satellite fusion for tropical forest monitoring"
+                    className={INPUT_CLASS}
                   />
                 </div>
 
                 <div>
                   <label htmlFor="pub-abstract" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                    Abstract or Research Idea
+                    Abstract or research idea
                   </label>
                   <textarea
                     id="pub-abstract"
                     rows={6}
                     value={abstractText}
                     onChange={(e) => setAbstractText(e.target.value)}
-                    placeholder="Paste your draft abstract, methodology summary, or core contribution…"
-                    className="mt-1.5 w-full rounded border border-[var(--rule-strong)] bg-[var(--paper)] p-3 text-sm leading-relaxed outline-none focus:border-[var(--gold)]"
+                    placeholder="Paste your draft abstract, core methods, or key findings..."
+                    className={`${INPUT_CLASS} min-h-[148px] resize-y leading-relaxed`}
                   />
                 </div>
 
-                <div>
-                  <label htmlFor="pub-keywords" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                    Keywords (optional, comma-separated)
-                  </label>
-                  <input
-                    id="pub-keywords"
-                    value={keywords}
-                    onChange={(e) => setKeywords(e.target.value)}
-                    placeholder="e.g. reinforcement learning, robotics, clinical nlp"
-                    className="mt-1.5 min-h-11 w-full rounded border border-[var(--rule-strong)] bg-[var(--paper)] px-3 text-sm outline-none focus:border-[var(--gold)]"
-                  />
-                </div>
-
-                {/* Filters */}
-                <div className="grid grid-cols-1 gap-3 border-t border-[var(--rule)] pt-4 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="pub-vtype" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                      Venue Type
-                    </label>
-                    <select
-                      id="pub-vtype"
-                      value={venueTypeFilter}
-                      onChange={(e) => setVenueTypeFilter(e.target.value as "" | VenueType)}
-                      className="mt-1.5 min-h-10 w-full rounded border border-[var(--rule-strong)] bg-[var(--paper)] px-3 text-xs text-[var(--ink)]"
-                    >
-                      <option value="">All (Journals &amp; Conferences)</option>
-                      <option value="JOURNAL">Journals only</option>
-                      <option value="CONFERENCE">Conferences only</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label htmlFor="pub-apc" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                      Max APC (USD)
-                    </label>
-                    <input
-                      id="pub-apc"
-                      type="number"
-                      min={0}
-                      step={500}
-                      value={maxApcInput}
-                      onChange={(e) => setMaxApcInput(e.target.value)}
-                      placeholder="Any (e.g. 0 or 3000)"
-                      className="mt-1.5 min-h-10 w-full rounded border border-[var(--rule-strong)] bg-[var(--paper)] px-3 text-xs outline-none focus:border-[var(--gold)]"
+                {/* Collapsible optional filters */}
+                <details className="group rounded-2xl bg-[var(--paper-deep)]/65 px-4 py-3 ring-1 ring-[var(--rule)]">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-[var(--ink)]">
+                    <span className="inline-flex items-center gap-2">
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                      <span>Optional filters</span>
+                      {activeFilterCount > 0 && (
+                        <span className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)] px-2 py-0.5 text-[11px] font-semibold text-[var(--oxford)]">
+                          {activeFilterCount} active
+                        </span>
+                      )}
+                    </span>
+                    <ChevronDown
+                      className="h-4 w-4 text-[var(--ink-faint)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] group-open:rotate-180"
+                      aria-hidden="true"
                     />
-                  </div>
-                </div>
+                  </summary>
 
-                <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-[var(--ink)]">
-                  <input
-                    type="checkbox"
-                    checked={openAccessOnly}
-                    onChange={(e) => setOpenAccessOnly(e.target.checked)}
-                    className="h-4 w-4 accent-[var(--gold)]"
-                  />
-                  <span>Open Access venues only (Gold / Diamond OA)</span>
-                </label>
+                  <div className="mt-4 space-y-4 border-t border-[var(--rule)] pt-4">
+                    <div>
+                      <label htmlFor="pub-keywords" className="block text-xs font-semibold text-[var(--ink-soft)]">
+                        Keywords (comma-separated)
+                      </label>
+                      <input
+                        id="pub-keywords"
+                        value={keywords}
+                        onChange={(e) => setKeywords(e.target.value)}
+                        placeholder="e.g. clinical ai, diagnostics, public health"
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label htmlFor="pub-vtype" className="block text-xs font-semibold text-[var(--ink-soft)]">
+                          Venue type
+                        </label>
+                        <select
+                          id="pub-vtype"
+                          value={venueTypeFilter}
+                          onChange={(e) => setVenueTypeFilter(e.target.value as "" | VenueType)}
+                          className={INPUT_CLASS}
+                        >
+                          <option value="">All venues</option>
+                          <option value="JOURNAL">Journals only</option>
+                          <option value="CONFERENCE">Conferences only</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label htmlFor="pub-apc" className="block text-xs font-semibold text-[var(--ink-soft)]">
+                          Max APC (USD)
+                        </label>
+                        <input
+                          id="pub-apc"
+                          type="number"
+                          min={0}
+                          step={500}
+                          value={maxApcInput}
+                          onChange={(e) => setMaxApcInput(e.target.value)}
+                          placeholder="Any"
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+                    </div>
+
+                    <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-[var(--ink)]">
+                      <input
+                        type="checkbox"
+                        checked={openAccessOnly}
+                        onChange={(e) => setOpenAccessOnly(e.target.checked)}
+                        className="h-4 w-4 rounded accent-[var(--oxford)]"
+                      />
+                      <span>Open Access venues only</span>
+                    </label>
+                  </div>
+                </details>
 
                 {matchError && (
-                  <div className="rounded border border-[var(--oxblood)] bg-[var(--paper)] p-3 text-xs text-[var(--oxblood)]" role="alert">
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-[color-mix(in_srgb,var(--oxblood)_8%,transparent)] px-3.5 py-2.5 text-xs font-medium text-[var(--oxblood)] ring-1 ring-[color-mix(in_srgb,var(--oxblood)_25%,transparent)]"
+                  >
                     {matchError}
                   </div>
                 )}
 
-                <button
-                  type="submit"
-                  disabled={matching}
-                  className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded bg-[var(--ink)] px-5 text-sm font-semibold text-[var(--paper)] transition-opacity hover:opacity-90 disabled:opacity-60"
-                >
-                  <Cpu className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{matching ? "Scoring venues with TF-IDF + BM25…" : "Find Best Venues"}</span>
-                </button>
-              </div>
-            </form>
+                <PillButton type="submit" disabled={matching} variant="primary" className="w-full justify-between">
+                  {matching ? "Finding matching venues..." : "Find matching venues"}
+                </PillButton>
+              </form>
+            </BezelCard>
 
             {/* Right results / directory column */}
             <div className="min-w-0 space-y-6">
-              {matchResult && (
-                <section aria-label="Matched venues">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-3">
+              {matchResult && !showingDirectory ? (
+                <section aria-label="Matched venues" className="space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--moss)]">
-                        {matchResult.engine}
-                      </div>
-                      <h2 className="serif mt-1 !text-2xl">
-                        Top {matchResult.matches.length} Ranked Venues
-                        <span className="ml-2 text-sm font-normal text-[var(--ink-soft)]">
-                          (from {matchResult.totalCandidatesEvaluated} evaluated)
-                        </span>
+                      <h2 className="!text-2xl font-semibold text-[var(--ink)]">
+                        Top {matchResult.matches.length} matching venues
                       </h2>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setTab("toolkit")}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded border border-[var(--gold)] px-3 text-xs font-semibold text-[var(--gold)] hover:bg-[var(--paper-raised)]"
-                    >
-                      <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      Audit draft in Toolkit
-                    </button>
-                  </div>
-
-                  {matchResult.extractedKeywords.length > 0 && (
-                    <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--ink-faint)]">
-                        Extracted signals:
-                      </span>
-                      {matchResult.extractedKeywords.map((kw) => (
-                        <span
-                          key={kw}
-                          className="rounded border border-[var(--rule)] bg-[var(--paper-raised)] px-2 py-0.5 font-mono text-[10px] text-[var(--ink-soft)]"
-                        >
-                          {kw}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {matchResult.matches.length === 0 ? (
-                    <div className="mt-4 rounded border border-dashed border-[var(--rule-strong)] bg-[var(--paper-raised)] p-8 text-center">
-                      <p className="!text-sm text-[var(--ink-soft)]">
-                        No venues matched all current filters (e.g., Open Access + Max APC cap). Loosen one filter and retry.
+                      <p className="mt-1 !text-sm text-[var(--ink-soft)]">
+                        Ranked across {matchResult.totalCandidatesEvaluated} curated journals and conferences.
                       </p>
                     </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowDirectory(true)}
+                        className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-[var(--paper-raised)] px-4 text-xs font-semibold text-[var(--ink)] ring-1 ring-[var(--rule-strong)] transition-colors hover:bg-[var(--paper-deep)]"
+                      >
+                        Browse all {directoryVenues.length || 32} venues
+                      </button>
+                    </div>
+                  </div>
+
+                  {matchResult.matches.length === 0 ? (
+                    <CleanEmptyState
+                      title="No venues matched all filters"
+                      description="Your Open Access or maximum APC setting excluded the top fits. Clear filters and run the match again."
+                      action={
+                        <PillButton variant="ghost" onClick={resetOptionalFilters}>
+                          Reset optional filters
+                        </PillButton>
+                      }
+                    />
                   ) : (
-                    <div className="mt-4 space-y-4">
-                      {matchResult.matches.map((m, idx) => (
+                    <div className="space-y-4">
+                      {matchResult.matches.map((m) => (
                         <VenueMatchCard
                           key={m.venue.id}
-                          rank={idx + 1}
                           match={m}
                           onBuildPlan={() => openPlanBuilder(m.venue)}
-                          onOpenToolkit={() => {
+                          onDraftCoverLetter={() => {
                             setAssistVenueName(m.venue.name);
+                            setAssistMode("COVER_LETTER");
                             setTab("toolkit");
                           }}
                         />
@@ -689,30 +717,51 @@ export default function PublishingHub() {
                     </div>
                   )}
                 </section>
-              )}
-
-              {/* Curated Venue Directory */}
-              <section
-                aria-label="Curated academic venue directory"
-                className="rounded border border-[var(--rule)] bg-[var(--paper-raised)] p-5"
-              >
-                <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--rule)] pb-4">
-                  <div>
-                    <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--gold)]">
-                      CURATED VENUE ATLAS · 2027 CYCLES
+              ) : (
+                <section aria-label="Curated venue directory" className="space-y-5">
+                  <div className="flex flex-wrap items-end justify-between gap-4">
+                    <div>
+                      <h2 className="!text-2xl font-semibold text-[var(--ink)]">
+                        Curated venue directory
+                      </h2>
+                      <p className="mt-1 !text-sm text-[var(--ink-soft)]">
+                        Browse {filteredDirectory.length} indexed journals and conferences, or submit your draft on the left for tailored rankings.
+                      </p>
                     </div>
-                    <h3 className="serif mt-1 !text-xl">
-                      {matchResult ? "Browse All Seeded Journals & Conferences" : "32 Indexed Journals & Upcoming 2027 Conferences"}
-                    </h3>
+                    {matchResult && (
+                      <button
+                        type="button"
+                        onClick={() => setShowDirectory(false)}
+                        className="inline-flex min-h-10 items-center rounded-full bg-[var(--ink)] px-4 text-xs font-semibold text-[var(--paper)] transition-colors hover:bg-[var(--oxford)] hover:text-[var(--primary-foreground)]"
+                      >
+                        Back to {matchResult.matches.length} matches
+                      </button>
+                    )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex items-center gap-1.5 rounded border border-[var(--rule-strong)] bg-[var(--paper)] px-2.5">
-                      <Filter className="h-3.5 w-3.5 text-[var(--ink-faint)]" aria-hidden="true" />
+
+                  {/* Clean filter toolbar */}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+                      <Search
+                        className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-faint)]"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <input
+                        aria-label="Filter venues by keyword"
+                        value={directoryQuery}
+                        onChange={(e) => setDirectoryQuery(e.target.value)}
+                        placeholder="Search venues or topics..."
+                        className="min-h-10 w-full rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] pl-10 pr-4 text-xs text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none transition-[border-color] focus:border-[var(--oxford)]"
+                      />
+                    </div>
+                    <div className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5">
+                      <Filter className="h-3.5 w-3.5 text-[var(--ink-faint)]" strokeWidth={1.75} aria-hidden="true" />
                       <select
-                        aria-label="Filter venue directory by domain"
+                        aria-label="Filter venue directory by discipline"
                         value={directoryField}
                         onChange={(e) => setDirectoryField(e.target.value)}
-                        className="min-h-9 bg-[var(--paper)] text-xs text-[var(--ink)] outline-none"
+                        className="bg-transparent text-xs font-medium text-[var(--ink)] outline-none"
                       >
                         <option value="">All disciplines</option>
                         {directoryFields.map((f) => (
@@ -722,166 +771,170 @@ export default function PublishingHub() {
                         ))}
                       </select>
                     </div>
-                    <input
-                      aria-label="Filter venues by keyword"
-                      value={directoryQuery}
-                      onChange={(e) => setDirectoryQuery(e.target.value)}
-                      placeholder="Quick filter…"
-                      className="min-h-9 w-40 rounded border border-[var(--rule-strong)] bg-[var(--paper)] px-2.5 text-xs outline-none focus:border-[var(--gold)]"
-                    />
                   </div>
-                </div>
 
-                {directoryLoading ? (
-                  <div className="mt-4 grid gap-3 md:grid-cols-2">
-                    {[0, 1, 2, 3].map((i) => (
-                      <div key={i} className="h-28 rounded border border-[var(--rule)] bg-[var(--paper)] p-4 motion-safe:animate-pulse" />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="mt-4 grid gap-3 md:grid-cols-2">
-                    {filteredDirectory.slice(0, matchResult ? 8 : 32).map((v) => (
-                      <article
-                        key={v.id}
-                        className="flex flex-col rounded border border-[var(--rule)] bg-[var(--paper)] p-4"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-mono text-[10px] uppercase text-[var(--gold)]">
-                                {v.venueType} · {v.quartileOrTier ?? "Peer-Reviewed"}
-                              </span>
-                              {v.impactMetric && (
-                                <span className="font-mono text-[10px] text-[var(--ink-faint)]">
-                                  · {v.impactMetric}
-                                </span>
-                              )}
-                            </div>
-                            <h4 className="serif mt-1 !text-base leading-snug">{v.name}</h4>
+                  {directoryLoading ? (
+                    <div className="grid gap-4 md:grid-cols-2">
+                      {[0, 1, 2, 3].map((i) => (
+                        <BezelCard key={i} innerClassName="p-5">
+                          <div className="space-y-3 motion-safe:animate-pulse">
+                            <div className="h-4 w-24 rounded-full bg-[var(--paper-deep)]" />
+                            <div className="h-5 w-3/4 rounded-lg bg-[var(--paper-deep)]" />
+                            <div className="h-3.5 w-1/2 rounded-lg bg-[var(--paper-deep)]" />
                           </div>
-                        </div>
+                        </BezelCard>
+                      ))}
+                    </div>
+                  ) : filteredDirectory.length === 0 ? (
+                    <CleanEmptyState
+                      title="No venues match your search"
+                      description="Try broadening your search phrase or selecting all disciplines."
+                      action={
+                        <PillButton
+                          variant="ghost"
+                          onClick={() => {
+                            setDirectoryQuery("");
+                            setDirectoryField("");
+                          }}
+                        >
+                          Clear search
+                        </PillButton>
+                      }
+                    />
+                  ) : (
+                    <div className="grid gap-4 md:grid-cols-2">
+                      {filteredDirectory.map((v) => (
+                        <BezelCard key={v.id} interactive innerClassName="flex flex-col p-5">
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className="!text-base font-semibold leading-snug text-[var(--ink)]">
+                              {v.name}
+                            </h3>
+                            {v.quartileOrTier && (
+                              <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--oxford)]">
+                                {v.quartileOrTier}
+                              </span>
+                            )}
+                          </div>
 
-                        <div className="mt-1.5 text-xs text-[var(--ink-soft)]">
-                          {v.field} · {formatApc(v)}
-                          {v.avgReviewWeeks ? ` · ~${v.avgReviewWeeks} wks` : ""}
-                        </div>
+                          <p className="mt-1.5 !text-xs text-[var(--ink-soft)]">
+                            {[v.field, formatApc(v), v.avgReviewWeeks ? `~${v.avgReviewWeeks} wks review` : null]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
 
-                        <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-3 text-xs">
-                          <span className="font-mono text-[10px] text-[var(--ink-faint)]">
-                            {v.nextDeadline ? `CFP ${fmtDate(v.nextDeadline)}` : "Rolling submissions"}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => openPlanBuilder(v)}
-                            className="inline-flex items-center gap-1 font-semibold text-[var(--oxford)] hover:underline"
-                          >
-                            Plan submission <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
-                        </div>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </section>
+                          <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-4 text-xs">
+                            <span className="text-[var(--ink-faint)]">
+                              {v.nextDeadline ? `Next deadline ${fmtDate(v.nextDeadline)}` : "Rolling submissions"}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openPlanBuilder(v)}
+                              className="inline-flex items-center gap-1 font-semibold text-[var(--oxford)] transition-opacity hover:underline"
+                            >
+                              Build plan
+                              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            </button>
+                          </div>
+                        </BezelCard>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
             </div>
-          </div>
+          </motion.div>
         )}
 
-        {/* ═══════════════════════════════════════════════════════════════════════════
-            TAB 2: SUBMISSION PLANNER
-           ═══════════════════════════════════════════════════════════════════════════ */}
+        {/* TAB 2: SUBMISSION PLANNER */}
         {tab === "planner" && (
-          <div className="mt-7">
+          <motion.div
+            key="tab-planner"
+            initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: FLUID_EASE }}
+          >
             {!session.signedIn ? (
-              <div className="rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-8 sm:p-10">
-                <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-[0.15em] text-[var(--gold)]">
-                  <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  SIGNED-IN RESEARCHER WORKSPACE
+              <BezelCard innerClassName="px-6 py-12 sm:px-10 text-center">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] text-[var(--oxford)]">
+                  <Lock className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
                 </div>
-                <h2 className="serif mt-3 !text-3xl">Build backward-scheduled manuscript submission plans.</h2>
-                <p className="mt-3 max-w-[60ch] !text-sm text-[var(--ink-soft)]">
-                  Sign in to auto-generate 7 deadline-anchored milestones (Novelty Lock → Results Freeze → Full Draft → Co-author Review → Formatting → Ethics &amp; Cover Letter → Final Submission) and track pre-submission checklists.
+                <h2 className="mt-4 !text-2xl font-semibold text-[var(--ink)]">
+                  Sign in to save your submission roadmap
+                </h2>
+                <p className="mx-auto mt-2.5 max-w-[52ch] !text-sm text-[var(--ink-soft)]">
+                  Generate a 7-milestone schedule anchored to your target journal or conference deadline and track every pre-submission check in one place.
                 </p>
-                <div className="mt-6 flex flex-wrap gap-3">
-                  <a
-                    href={`#/login?next=${encodeURIComponent("/publishing")}`}
-                    className="inline-flex min-h-11 items-center rounded bg-[var(--ink)] px-5 text-sm font-semibold text-[var(--paper)]"
-                  >
-                    Sign in to Planner
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => setTab("matcher")}
-                    className="inline-flex min-h-11 items-center rounded border border-[var(--rule-strong)] px-5 text-sm font-medium"
-                  >
-                    Back to Venue Matcher
-                  </button>
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                  <PillLink href={`#/login?next=${encodeURIComponent("/publishing")}`} variant="primary">
+                    Sign in to planner
+                  </PillLink>
+                  <PillButton variant="ghost" onClick={() => setTab("matcher")}>
+                    Back to matcher
+                  </PillButton>
                 </div>
-              </div>
+              </BezelCard>
             ) : (
               <div className="space-y-6">
-                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--rule)] pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--gold)]">
-                      MY MANUSCRIPT PIPELINE
-                    </div>
-                    <h2 className="serif mt-1 !text-2xl">
-                      Saved Submission Plans ({plans.length})
+                    <h2 className="!text-2xl font-semibold text-[var(--ink)]">
+                      Saved submission plans
                     </h2>
+                    <p className="mt-1 !text-sm text-[var(--ink-soft)]">
+                      {plans.length === 0
+                        ? "Keep target deadlines, milestones, and final checks organised."
+                        : `Tracking ${plans.length} active manuscript ${plans.length === 1 ? "roadmap" : "roadmaps"}.`}
+                    </p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openPlanBuilder(null)}
-                      className="inline-flex min-h-11 items-center gap-2 rounded bg-[var(--ink)] px-4 text-xs font-semibold text-[var(--paper)]"
-                    >
-                      <Plus className="h-4 w-4" aria-hidden="true" />
-                      New Submission Plan
-                    </button>
-                  </div>
+                  <PillButton variant="primary" onClick={() => openPlanBuilder(null)} withIcon={false}>
+                    <span className="inline-flex items-center gap-2">
+                      <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                      New submission plan
+                    </span>
+                  </PillButton>
                 </div>
 
                 {plansLoading ? (
-                  <div className="space-y-4">
+                  <div className="space-y-5">
                     {[0, 1].map((i) => (
-                      <div key={i} className="h-56 rounded border border-[var(--rule)] bg-[var(--paper-raised)] p-6 motion-safe:animate-pulse" />
+                      <BezelCard key={i} innerClassName="p-6">
+                        <div className="space-y-4 motion-safe:animate-pulse">
+                          <div className="h-5 w-1/3 rounded-full bg-[var(--paper-deep)]" />
+                          <div className="h-6 w-2/3 rounded-lg bg-[var(--paper-deep)]" />
+                          <div className="h-2 w-full rounded-full bg-[var(--paper-deep)]" />
+                          <div className="grid gap-3 pt-2 sm:grid-cols-2">
+                            <div className="h-14 rounded-xl bg-[var(--paper-deep)]" />
+                            <div className="h-14 rounded-xl bg-[var(--paper-deep)]" />
+                          </div>
+                        </div>
+                      </BezelCard>
                     ))}
                   </div>
                 ) : plansError ? (
-                  <div className="rounded border border-dashed border-[var(--oxblood)] bg-[var(--paper-raised)] p-6" role="alert">
-                    <p className="!text-sm text-[var(--oxblood)]">{plansError}</p>
-                    <button
-                      type="button"
-                      onClick={loadPlans}
-                      className="mt-3 rounded border border-[var(--rule-strong)] px-4 py-2 text-xs font-semibold"
-                    >
-                      Retry
-                    </button>
-                  </div>
+                  <CleanEmptyState
+                    title="Could not load submission plans"
+                    description={plansError}
+                    action={
+                      <PillButton variant="ghost" onClick={loadPlans}>
+                        Retry
+                      </PillButton>
+                    }
+                  />
                 ) : plans.length === 0 ? (
-                  <div className="rounded border border-dashed border-[var(--rule-strong)] bg-[var(--paper-raised)] p-10 text-center">
-                    <CalendarClock className="mx-auto h-8 w-8 text-[var(--ink-faint)]" aria-hidden="true" />
-                    <h3 className="serif mt-3 !text-2xl">No submission plans yet.</h3>
-                    <p className="mx-auto mt-2 max-w-[52ch] !text-sm text-[var(--ink-soft)]">
-                      Match your abstract in Tab I and click “Build Submission Plan” on any journal or conference, or start a custom schedule now.
-                    </p>
-                    <div className="mt-5 flex flex-wrap justify-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setTab("matcher")}
-                        className="rounded bg-[var(--ink)] px-4 py-2.5 text-xs font-semibold text-[var(--paper)]"
-                      >
-                        Match a venue first
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openPlanBuilder(null)}
-                        className="rounded border border-[var(--rule-strong)] px-4 py-2.5 text-xs font-semibold"
-                      >
-                        Create custom plan
-                      </button>
-                    </div>
-                  </div>
+                  <CleanEmptyState
+                    title="No submission plans yet"
+                    description="Choose a venue from Find journals & conferences to build a deadline-backed roadmap, or create a custom plan now."
+                    action={
+                      <div className="flex flex-wrap justify-center gap-3">
+                        <PillButton variant="primary" onClick={() => setTab("matcher")}>
+                          Match a venue first
+                        </PillButton>
+                        <PillButton variant="ghost" onClick={() => openPlanBuilder(null)}>
+                          Create custom plan
+                        </PillButton>
+                      </div>
+                    }
+                  />
                 ) : (
                   <div className="space-y-6">
                     {plans.map((plan) => (
@@ -899,16 +952,20 @@ export default function PublishingHub() {
                 )}
               </div>
             )}
-          </div>
+          </motion.div>
         )}
 
-        {/* ═══════════════════════════════════════════════════════════════════════════
-            TAB 3: RESEARCHER HELPS TOOLKIT
-           ═══════════════════════════════════════════════════════════════════════════ */}
+        {/* TAB 3: WRITING TOOLKIT */}
         {tab === "toolkit" && (
-          <div className="mt-7 space-y-6">
-            {/* 4 mode selector cards */}
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <motion.div
+            key="tab-toolkit"
+            initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: FLUID_EASE }}
+            className="space-y-6"
+          >
+            {/* Clean 4-pill mode selector */}
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Writing toolkit modes">
               {TOOLKIT_MODES.map((m) => {
                 const active = assistMode === m.id;
                 const ToolIcon = m.Icon;
@@ -916,169 +973,186 @@ export default function PublishingHub() {
                   <button
                     key={m.id}
                     type="button"
+                    role="radio"
+                    aria-checked={active}
                     onClick={() => setAssistMode(m.id)}
-                    className="flex flex-col rounded border p-4 text-left transition-colors"
-                    style={{
-                      background: active ? "var(--oxford)" : "var(--paper-raised)",
-                      color: active ? "var(--paper)" : "var(--ink)",
-                      borderColor: active ? "var(--oxford)" : "var(--rule)",
-                    }}
+                    className={`inline-flex min-h-11 items-center gap-2 whitespace-nowrap rounded-full px-5 py-2.5 text-sm font-semibold transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.98] ${
+                      active
+                        ? "bg-[var(--oxford)] text-[var(--primary-foreground)] shadow-sm"
+                        : "bg-[var(--paper-raised)] text-[var(--ink)] ring-1 ring-[var(--rule-strong)] hover:bg-[var(--paper-deep)]"
+                    }`}
                   >
-                    <ToolIcon
-                      className="h-5 w-5 shrink-0"
-                      style={{ color: active ? "var(--paper)" : "var(--gold)" }}
-                      aria-hidden="true"
-                    />
-                    <div className="serif mt-3 text-base font-semibold">{m.title}</div>
-                    <p
-                      className="mt-1 !text-xs leading-relaxed"
-                      style={{ color: active ? "var(--paper)" : "var(--ink-soft)", opacity: active ? 0.9 : 1 }}
-                    >
-                      {m.subtitle}
-                    </p>
+                    <ToolIcon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>{m.label}</span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="grid items-start gap-7 lg:grid-cols-[420px_minmax(0,1fr)]">
-              {/* Input form */}
-              <form
-                onSubmit={runToolkit}
-                className="rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-5 sm:p-6 space-y-4"
-              >
-                <div className="border-b border-[var(--rule)] pb-3">
-                  <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--gold)]">
-                    EDITORIAL ASSISTANT INPUT
+            <div className="grid items-start gap-8 lg:grid-cols-[380px_minmax(0,1fr)]">
+              {/* Input card */}
+              <BezelCard className="sticky-rail" innerClassName="p-6 sm:p-7">
+                <form onSubmit={runToolkit} className="space-y-5">
+                  <div>
+                    <h2 className="!text-xl font-semibold text-[var(--ink)]">{activeToolkit.heading}</h2>
+                    <p className="mt-1.5 !text-sm text-[var(--ink-soft)]">{activeToolkit.helper}</p>
                   </div>
-                  <h2 className="serif mt-1 !text-xl">
-                    {TOOLKIT_MODES.find((m) => m.id === assistMode)?.title}
-                  </h2>
-                </div>
 
-                {!session.signedIn && (
-                  <div className="rounded border border-[var(--gold)] bg-[var(--paper)] p-3 text-xs text-[var(--ink-soft)]">
-                    Sign in to generate editorial audits, cover letters, and critiques.{" "}
-                    <a
-                      href={`#/login?next=${encodeURIComponent("/publishing")}`}
-                      className="font-semibold text-[var(--gold)] underline"
+                  {!session.signedIn && (
+                    <div className="rounded-2xl bg-[color-mix(in_srgb,var(--oxford)_8%,transparent)] p-3.5 text-xs text-[var(--ink)] ring-1 ring-[color-mix(in_srgb,var(--oxford)_22%,transparent)]">
+                      Sign in to run editorial audits, cover letters, and reviewer critiques.{" "}
+                      <a
+                        href={`#/login?next=${encodeURIComponent("/publishing")}`}
+                        className="font-semibold text-[var(--oxford)] underline underline-offset-4"
+                      >
+                        Sign in
+                      </a>
+                    </div>
+                  )}
+
+                  <div>
+                    <label htmlFor="tk-title" className="block text-xs font-semibold text-[var(--ink-soft)]">
+                      Manuscript title
+                    </label>
+                    <input
+                      id="tk-title"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="Enter your working manuscript title"
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="tk-venue" className="block text-xs font-semibold text-[var(--ink-soft)]">
+                      Target venue (optional)
+                    </label>
+                    <input
+                      id="tk-venue"
+                      value={assistVenueName}
+                      onChange={(e) => setAssistVenueName(e.target.value)}
+                      placeholder="e.g. Nature Climate Change, ICML, The Lancet Digital Health"
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="tk-abstract" className="block text-xs font-semibold text-[var(--ink-soft)]">
+                      Abstract or draft summary
+                    </label>
+                    <textarea
+                      id="tk-abstract"
+                      rows={6}
+                      value={abstractText}
+                      onChange={(e) => setAbstractText(e.target.value)}
+                      placeholder="Paste your abstract or research summary..."
+                      className={`${INPUT_CLASS} min-h-[144px] resize-y leading-relaxed`}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="tk-notes" className="block text-xs font-semibold text-[var(--ink-soft)]">
+                      Author notes (optional)
+                    </label>
+                    <textarea
+                      id="tk-notes"
+                      rows={2}
+                      value={assistNotes}
+                      onChange={(e) => setAssistNotes(e.target.value)}
+                      placeholder="e.g. Special issue submission, ethics approval, open dataset..."
+                      className={`${INPUT_CLASS} resize-y`}
+                    />
+                  </div>
+
+                  {assistError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl bg-[color-mix(in_srgb,var(--oxblood)_8%,transparent)] px-3.5 py-2.5 text-xs font-medium text-[var(--oxblood)] ring-1 ring-[color-mix(in_srgb,var(--oxblood)_25%,transparent)]"
                     >
-                      Sign in →
-                    </a>
+                      {assistError}
+                    </div>
+                  )}
+
+                  <PillButton type="submit" disabled={assisting} variant="primary" className="w-full justify-between">
+                    {assisting ? "Preparing feedback..." : activeToolkit.cta}
+                  </PillButton>
+                </form>
+              </BezelCard>
+
+              {/* Serene formatted output panel */}
+              <BezelCard innerClassName="p-6 sm:p-8 min-h-[420px]">
+                {assisting ? (
+                  <div className="space-y-4 py-4 motion-safe:animate-pulse" role="status" aria-label="Generating writing feedback">
+                    <div className="h-5 w-44 rounded-full bg-[var(--paper-deep)]" />
+                    <div className="h-4 w-full rounded-lg bg-[var(--paper-deep)]" />
+                    <div className="h-4 w-11/12 rounded-lg bg-[var(--paper-deep)]" />
+                    <div className="h-4 w-4/5 rounded-lg bg-[var(--paper-deep)]" />
+                    <div className="pt-4 space-y-3">
+                      <div className="h-5 w-36 rounded-full bg-[var(--paper-deep)]" />
+                      <div className="h-4 w-10/12 rounded-lg bg-[var(--paper-deep)]" />
+                      <div className="h-4 w-9/12 rounded-lg bg-[var(--paper-deep)]" />
+                    </div>
                   </div>
-                )}
-
-                <div>
-                  <label htmlFor="tk-title" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                    Manuscript Title
-                  </label>
-                  <input
-                    id="tk-title"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Enter working manuscript title"
-                    className="mt-1.5 min-h-11 w-full rounded border border-[var(--rule-strong)] bg-[var(--paper)] px-3 text-sm outline-none focus:border-[var(--gold)]"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="tk-venue" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                    Target Venue (optional)
-                  </label>
-                  <input
-                    id="tk-venue"
-                    value={assistVenueName}
-                    onChange={(e) => setAssistVenueName(e.target.value)}
-                    placeholder="e.g. Nature Climate Change, ICML, The Lancet Digital Health"
-                    className="mt-1.5 min-h-11 w-full rounded border border-[var(--rule-strong)] bg-[var(--paper)] px-3 text-sm outline-none focus:border-[var(--gold)]"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="tk-abstract" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                    Abstract / Draft Summary
-                  </label>
-                  <textarea
-                    id="tk-abstract"
-                    rows={6}
-                    value={abstractText}
-                    onChange={(e) => setAbstractText(e.target.value)}
-                    placeholder="Paste your abstract or research summary…"
-                    className="mt-1.5 w-full rounded border border-[var(--rule-strong)] bg-[var(--paper)] p-3 text-sm leading-relaxed outline-none focus:border-[var(--gold)]"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="tk-notes" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                    Author Notes (optional)
-                  </label>
-                  <textarea
-                    id="tk-notes"
-                    rows={2}
-                    value={assistNotes}
-                    onChange={(e) => setAssistNotes(e.target.value)}
-                    placeholder="e.g. Special issue submission, IRB approved, code on Zenodo…"
-                    className="mt-1.5 w-full rounded border border-[var(--rule-strong)] bg-[var(--paper)] p-2.5 text-xs outline-none focus:border-[var(--gold)]"
-                  />
-                </div>
-
-                {assistError && (
-                  <div className="rounded border border-[var(--oxblood)] bg-[var(--paper)] p-3 text-xs text-[var(--oxblood)]" role="alert">
-                    {assistError}
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={assisting}
-                  className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded bg-[var(--ink)] px-5 text-sm font-semibold text-[var(--paper)] transition-opacity hover:opacity-90 disabled:opacity-60"
-                >
-                  <Wand2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{assisting ? "Analyzing manuscript…" : "Run Researcher Tool"}</span>
-                </button>
-              </form>
-
-              {/* Output panel */}
-              <div className="min-w-0 rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-5 sm:p-7">
-                {!assistResult ? (
-                  <div className="py-12 text-center">
-                    <FileText className="mx-auto h-8 w-8 text-[var(--ink-faint)]" aria-hidden="true" />
-                    <h3 className="serif mt-3 !text-2xl">Editorial output will appear here.</h3>
-                    <p className="mx-auto mt-2 max-w-[50ch] !text-sm text-[var(--ink-soft)]">
-                      Select one of the four academic tools above, paste your title &amp; abstract (or load a sample in Tab I), and run instant structured guidance.
+                ) : !assistResult ? (
+                  <div className="flex min-h-[340px] flex-col items-center justify-center text-center">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--paper-deep)] text-[var(--ink-soft)]">
+                      <FileText className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+                    </div>
+                    <h3 className="mt-4 !text-xl font-semibold text-[var(--ink)]">
+                      Your editorial draft will appear here
+                    </h3>
+                    <p className="mt-2 max-w-[46ch] !text-sm text-[var(--ink-soft)]">
+                      Choose a tool above, paste your title and abstract, and generate clear, copy-ready feedback.
                     </p>
+                    {!title.trim() && !abstractText.trim() && (
+                      <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs text-[var(--ink-soft)]">
+                        <span>Need an example?</span>
+                        {SAMPLE_MANUSCRIPTS.map((s) => (
+                          <button
+                            key={s.shortLabel}
+                            type="button"
+                            onClick={() => applySample(s)}
+                            className="rounded-full bg-[var(--paper-deep)] px-3 py-1 font-semibold text-[var(--oxford)] transition-colors hover:bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)]"
+                          >
+                            Load {s.shortLabel}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-6">
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-4">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded border border-[var(--moss)] px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--moss)]">
-                          {assistResult.provider === "gemini" ? "Gemini AI" : "Structured Academic Engine"}
+                        <span className="rounded-full bg-[color-mix(in_srgb,var(--moss)_12%,transparent)] px-3 py-1 text-xs font-semibold text-[var(--moss)]">
+                          {assistResult.provider === "gemini" ? "Gemini assistant" : "Editorial assistant"}
                         </span>
-                        <span className="font-mono text-[10px] uppercase text-[var(--ink-faint)]">
-                          {assistResult.mode.replace(/_/g, " ")}
+                        <span className="text-xs font-medium text-[var(--ink-soft)]">
+                          {TOOLKIT_MODES.find((m) => m.id === assistResult.mode)?.label ?? assistResult.mode}
                         </span>
                       </div>
                       <button
                         type="button"
                         onClick={() => copyMarkdown(assistResult.outputMarkdown)}
-                        className="inline-flex min-h-9 items-center gap-1.5 rounded border border-[var(--rule-strong)] px-3 text-xs font-medium hover:bg-[var(--paper)]"
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-[var(--paper-deep)] px-4 text-xs font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)]"
                       >
-                        <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
-                        Copy Markdown
+                        {copiedOutput ? (
+                          <Check className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                        ) : (
+                          <ClipboardCopy className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                        )}
+                        <span>{copiedOutput ? "Copied" : "Copy output"}</span>
                       </button>
                     </div>
 
-                    {/* Safe structured markdown blocks */}
                     <SafeMarkdownView markdown={assistResult.outputMarkdown} />
 
-                    {/* Suggested keywords */}
                     {assistResult.suggestedKeywords.length > 0 && (
-                      <div className="border-t border-[var(--rule)] pt-4">
-                        <div className="font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--gold)]">
-                          SUGGESTED INDEXING KEYWORDS
+                      <div className="border-t border-[var(--rule)] pt-5">
+                        <div className="text-xs font-semibold text-[var(--ink)]">
+                          Suggested indexing keywords
                         </div>
-                        <div className="mt-2.5 flex flex-wrap gap-2">
+                        <div className="mt-3 flex flex-wrap gap-2">
                           {assistResult.suggestedKeywords.map((kw) => (
                             <button
                               key={kw}
@@ -1091,9 +1165,9 @@ export default function PublishingHub() {
                                     ? `${prev.trim()}, ${kw}`
                                     : kw
                                 );
-                                toast(`Added "${kw}" to Matcher keywords`, "ok");
+                                toast(`Added "${kw}" to matcher keywords.`, "ok");
                               }}
-                              className="rounded border border-[var(--rule-strong)] bg-[var(--paper)] px-2.5 py-1 font-mono text-xs text-[var(--ink)] hover:border-[var(--gold)]"
+                              className="rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)] hover:text-[var(--oxford)]"
                             >
                               + {kw}
                             </button>
@@ -1102,17 +1176,16 @@ export default function PublishingHub() {
                       </div>
                     )}
 
-                    {/* Actionable checklist */}
                     {assistResult.checklistItems.length > 0 && (
-                      <div className="rounded border border-[var(--rule)] bg-[var(--paper)] p-4">
-                        <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--oxford)]">
-                          <ListChecks className="h-4 w-4 shrink-0" aria-hidden="true" />
-                          PRE-FLIGHT ACTION CHECKLIST
+                      <div className="rounded-2xl bg-[var(--paper-deep)]/70 p-4 sm:p-5">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ink)]">
+                          <ListChecks className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Recommended next checks</span>
                         </div>
                         <ul className="mt-3 space-y-2">
                           {assistResult.checklistItems.map((item, idx) => (
-                            <li key={idx} className="flex items-start gap-2 text-xs text-[var(--ink-soft)]">
-                              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--moss)]" aria-hidden="true" />
+                            <li key={idx} className="flex items-start gap-2.5 text-xs leading-relaxed text-[var(--ink-soft)]">
+                              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--moss)]" strokeWidth={1.75} aria-hidden="true" />
                               <span>{item}</span>
                             </li>
                           ))}
@@ -1121,9 +1194,9 @@ export default function PublishingHub() {
                     )}
                   </div>
                 )}
-              </div>
+              </BezelCard>
             </div>
-          </div>
+          </motion.div>
         )}
       </section>
 
@@ -1131,68 +1204,59 @@ export default function PublishingHub() {
       <ActionDrawer
         open={planDrawerOpen}
         onClose={() => setPlanDrawerOpen(false)}
-        kicker="BACKWARD SCHEDULE GENERATOR"
-        title="Build 7-Milestone Submission Plan"
+        kicker="Submission roadmap"
+        title="Build 7-milestone plan"
         footer={
           <>
-            <button
-              type="button"
-              onClick={() => setPlanDrawerOpen(false)}
-              className="btn-ink btn-ghost"
-            >
-              <span>Cancel</span>
-            </button>
-            <button
-              type="button"
-              disabled={creatingPlan}
-              onClick={submitNewPlan}
-              className="btn-ink btn-gold"
-            >
-              <span>{creatingPlan ? "Generating…" : "Generate 7 Milestones"}</span>
-            </button>
+            <PillButton variant="ghost" onClick={() => setPlanDrawerOpen(false)}>
+              Cancel
+            </PillButton>
+            <PillButton variant="accent" disabled={creatingPlan} onClick={submitNewPlan}>
+              {creatingPlan ? "Creating plan..." : "Create submission plan"}
+            </PillButton>
           </>
         }
       >
         <div className="space-y-5">
           <p className="!text-sm text-[var(--ink-soft)]">
-            We will automatically compute 7 backward-scheduled milestones from your target deadline plus a venue-tailored pre-submission checklist.
+            We will generate 7 backward-scheduled milestones from your target deadline along with a pre-submission checklist.
           </p>
 
           <div>
             <label htmlFor="dp-title" className="block text-xs font-semibold text-[var(--ink-soft)]">
-              Manuscript Title *
+              Manuscript title
             </label>
             <input
               id="dp-title"
               value={draftManuscriptTitle}
               onChange={(e) => setDraftManuscriptTitle(e.target.value)}
-              className="mt-1.5 min-h-11 w-full rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 text-sm"
+              className={INPUT_CLASS}
             />
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="dp-venue" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                Target Venue Name
+                Target venue
               </label>
               <input
                 id="dp-venue"
                 value={draftVenueName}
                 onChange={(e) => setDraftVenueName(e.target.value)}
                 placeholder="e.g. ICML 2027"
-                className="mt-1.5 min-h-11 w-full rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 text-sm"
+                className={INPUT_CLASS}
               />
             </div>
 
             <div>
               <label htmlFor="dp-type" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                Venue Type
+                Venue type
               </label>
               <select
                 id="dp-type"
                 value={draftVenueType}
                 onChange={(e) => setDraftVenueType(e.target.value as VenueType)}
-                className="mt-1.5 min-h-11 w-full rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 text-sm text-[var(--ink)]"
+                className={INPUT_CLASS}
               >
                 <option value="JOURNAL">Journal</option>
                 <option value="CONFERENCE">Conference</option>
@@ -1202,27 +1266,27 @@ export default function PublishingHub() {
 
           <div>
             <label htmlFor="dp-deadline" className="block text-xs font-semibold text-[var(--ink-soft)]">
-              Target Submission Deadline
+              Target submission deadline
             </label>
             <input
               id="dp-deadline"
               type="date"
               value={draftDeadline}
               onChange={(e) => setDraftDeadline(e.target.value)}
-              className="mt-1.5 min-h-11 w-full rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 text-sm"
+              className={INPUT_CLASS}
             />
           </div>
 
           <div>
             <label htmlFor="dp-abstract" className="block text-xs font-semibold text-[var(--ink-soft)]">
-              Abstract Snapshot (optional)
+              Abstract snapshot (optional)
             </label>
             <textarea
               id="dp-abstract"
               rows={4}
               value={draftAbstract}
               onChange={(e) => setDraftAbstract(e.target.value)}
-              className="mt-1.5 w-full rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-3 text-sm"
+              className={`${INPUT_CLASS} resize-y`}
             />
           </div>
         </div>
@@ -1239,7 +1303,7 @@ export default function PublishingHub() {
             Remove <strong>{deleteTarget?.manuscriptTitle}</strong> ({deleteTarget?.venueName}) and all milestone progress? This cannot be undone.
           </p>
         }
-        confirmLabel="Delete Plan"
+        confirmLabel="Delete plan"
         danger
       />
     </main>
@@ -1247,139 +1311,156 @@ export default function PublishingHub() {
 }
 
 function VenueMatchCard({
-  rank,
   match,
   onBuildPlan,
-  onOpenToolkit,
+  onDraftCoverLetter,
 }: {
-  rank: number;
   match: VenueMatchResultDto;
   onBuildPlan: () => void;
-  onOpenToolkit: () => void;
+  onDraftCoverLetter: () => void;
 }) {
   const { venue } = match;
-  const fitColor =
-    match.fitScore >= 78 ? "var(--moss)" : match.fitScore >= 56 ? "var(--gold)" : "var(--oxford)";
+  const strongFit = match.fitScore >= 78;
+  const hasSecondaryDetails =
+    Boolean(venue.formattingNotes) ||
+    Boolean(match.scopeAdvice) ||
+    Boolean(venue.impactMetric) ||
+    venue.acceptanceRatePct != null ||
+    match.matchedKeywords.length > 0;
 
   return (
-    <article className="rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-xs font-bold tabular text-[var(--gold)]">
-              #{String(rank).padStart(2, "0")}
-            </span>
-            <span className="rounded border border-[var(--rule-strong)] px-2 py-0.5 font-mono text-[10px] uppercase text-[var(--ink-soft)]">
-              {venue.venueType}
-            </span>
-            {venue.quartileOrTier && (
-              <span className="rounded border border-[var(--gold)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--gold)]">
-                {venue.quartileOrTier}
-              </span>
-            )}
-            {venue.impactMetric && (
-              <span className="font-mono text-[11px] text-[var(--ink-soft)]">{venue.impactMetric}</span>
-            )}
-          </div>
-          <h3 className="serif mt-2 !text-xl leading-snug">
-            {venue.name}{" "}
-            <span className="font-mono text-xs font-normal text-[var(--ink-faint)]">({venue.shortName})</span>
-          </h3>
-          <div className="mt-1 text-xs text-[var(--ink-soft)]">
-            {[venue.publisher, venue.field].filter(Boolean).join(" · ")}
-          </div>
-        </div>
-
-        <div className="text-right">
-          <div
-            className="inline-flex items-center rounded border px-3 py-1 font-mono text-sm font-bold tabular"
-            style={{ borderColor: fitColor, color: fitColor }}
-          >
-            {match.fitScore}% Fit
-          </div>
-        </div>
-      </div>
-
-      {/* Metrics grid */}
-      <div className="mt-4 grid grid-cols-2 gap-px border border-[var(--rule)] bg-[var(--rule)] sm:grid-cols-4">
-        {[
-          { label: "Access / APC", value: formatApc(venue) },
-          {
-            label: "Avg Review",
-            value: venue.avgReviewWeeks != null ? `~${venue.avgReviewWeeks} weeks` : "Varies",
-          },
-          {
-            label: "Acceptance",
-            value: venue.acceptanceRatePct != null ? `${venue.acceptanceRatePct}%` : "Selective",
-          },
-          {
-            label: "Next CFP",
-            value: venue.nextDeadline ? fmtDate(venue.nextDeadline) : "Rolling",
-          },
-        ].map((metric) => (
-          <div key={metric.label} className="bg-[var(--paper)] p-2.5">
-            <div className="font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--ink-faint)]">
-              {metric.label}
+    <BezelCard interactive innerClassName="p-6">
+      <article className="space-y-4">
+        {/* 1. Header: Venue name + short code + subtle tier pill + crisp Fit % pill */}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="!text-lg font-semibold leading-snug text-[var(--ink)]">
+                {venue.name}
+              </h3>
+              <span className="text-xs font-medium text-[var(--ink-faint)]">({venue.shortName})</span>
+              {venue.quartileOrTier && (
+                <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink-soft)]">
+                  {venue.quartileOrTier}
+                </span>
+              )}
             </div>
-            <div className="mt-1 text-xs font-semibold tabular text-[var(--ink)]">{metric.value}</div>
+            {(venue.publisher || venue.field) && (
+              <div className="mt-1 text-xs text-[var(--ink-soft)]">
+                {[venue.publisher, venue.field].filter(Boolean).join(" · ")}
+              </div>
+            )}
           </div>
-        ))}
-      </div>
 
-      {/* Fit explanation */}
-      <p className="mt-3.5 !text-sm text-[var(--ink)]">{match.whyItFits}</p>
-      <p className="mt-1.5 !text-xs text-[var(--ink-soft)]">{match.scopeAdvice}</p>
-
-      {venue.formattingNotes && (
-        <div className="mt-2.5 rounded border border-[var(--rule)] bg-[var(--paper)] px-3 py-2 text-xs text-[var(--ink-soft)]">
-          <span className="font-mono text-[10px] uppercase text-[var(--gold)]">Formatting: </span>
-          {venue.formattingNotes}
-        </div>
-      )}
-
-      {match.matchedKeywords.length > 0 && (
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {match.matchedKeywords.map((kw) => (
-            <span
-              key={kw}
-              className="rounded border border-[var(--gold)] bg-[var(--paper)] px-2 py-0.5 font-mono text-[10px] text-[var(--gold)]"
-            >
-              {kw}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {/* Actions */}
-      <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-[var(--rule)] pt-4">
-        <button
-          type="button"
-          onClick={onBuildPlan}
-          className="inline-flex min-h-10 items-center gap-2 rounded bg-[var(--oxford)] px-4 text-xs font-semibold text-[var(--paper)] hover:opacity-90"
-        >
-          <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          Build Submission Plan
-        </button>
-        <button
-          type="button"
-          onClick={onOpenToolkit}
-          className="inline-flex min-h-10 items-center gap-1.5 rounded border border-[var(--rule-strong)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--paper)]"
-        >
-          <Mail className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          Draft Cover Letter
-        </button>
-        {venue.submissionUrl && (
-          <a
-            href={venue.submissionUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="ml-auto inline-flex min-h-10 items-center gap-1 text-xs font-medium text-[var(--oxford)] hover:underline"
+          <span
+            className="shrink-0 rounded-full px-3 py-1 text-xs font-semibold tabular"
+            style={{
+              background: strongFit
+                ? "color-mix(in srgb, var(--moss) 12%, transparent)"
+                : "color-mix(in srgb, var(--oxford) 10%, transparent)",
+              color: strongFit ? "var(--moss)" : "var(--oxford)",
+            }}
           >
-            Author Guidelines <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </a>
+            {match.fitScore}% fit
+          </span>
+        </div>
+
+        {/* 2. Clean 3-stat inline strip */}
+        <dl className="flex flex-wrap items-center gap-x-6 gap-y-2 border-y border-[var(--rule)] py-3 text-xs">
+          <div className="flex items-baseline gap-1.5">
+            <dt className="text-[var(--ink-faint)]">Access:</dt>
+            <dd className="font-semibold text-[var(--ink)]">{formatApc(venue)}</dd>
+          </div>
+          <div className="flex items-baseline gap-1.5">
+            <dt className="text-[var(--ink-faint)]">Avg review:</dt>
+            <dd className="font-semibold tabular text-[var(--ink)]">
+              {venue.avgReviewWeeks != null ? `~${venue.avgReviewWeeks} weeks` : "Varies"}
+            </dd>
+          </div>
+          <div className="flex items-baseline gap-1.5">
+            <dt className="text-[var(--ink-faint)]">Next deadline:</dt>
+            <dd className="font-semibold tabular text-[var(--ink)]">
+              {venue.nextDeadline ? fmtDate(venue.nextDeadline) : "Rolling"}
+            </dd>
+          </div>
+        </dl>
+
+        {/* 3. One concise plain sentence explaining why it fits */}
+        <p className="max-w-[66ch] !text-sm leading-relaxed text-[var(--ink-soft)]">
+          {match.whyItFits}
+        </p>
+
+        {/* 4. Collapsible secondary details */}
+        {hasSecondaryDetails && (
+          <details className="group rounded-xl bg-[var(--paper-deep)]/60 px-4 py-2.5 text-xs">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold text-[var(--ink-soft)] transition-colors hover:text-[var(--ink)]">
+              <span>Formatting notes &amp; matched keywords</span>
+              <ChevronDown
+                className="h-4 w-4 text-[var(--ink-faint)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] group-open:rotate-180"
+                aria-hidden="true"
+              />
+            </summary>
+            <div className="mt-3 space-y-3 border-t border-[var(--rule)] pt-3 text-xs text-[var(--ink-soft)]">
+              {match.scopeAdvice && <p className="!text-xs leading-relaxed text-[var(--ink-soft)]">{match.scopeAdvice}</p>}
+              {(venue.impactMetric || venue.acceptanceRatePct != null) && (
+                <div className="flex flex-wrap gap-x-5 gap-y-1 text-[var(--ink)]">
+                  {venue.impactMetric && <span>Impact: <strong>{venue.impactMetric}</strong></span>}
+                  {venue.acceptanceRatePct != null && (
+                    <span>Acceptance rate: <strong className="tabular">{venue.acceptanceRatePct}%</strong></span>
+                  )}
+                </div>
+              )}
+              {venue.formattingNotes && (
+                <p className="!text-xs leading-relaxed text-[var(--ink-soft)]">
+                  <strong className="text-[var(--ink)]">Formatting:</strong> {venue.formattingNotes}
+                </p>
+              )}
+              {match.matchedKeywords.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {match.matchedKeywords.map((kw) => (
+                    <span
+                      key={kw}
+                      className="rounded-full bg-[var(--paper-raised)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--oxford)] ring-1 ring-[var(--rule)]"
+                    >
+                      {kw}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </details>
         )}
-      </div>
-    </article>
+
+        {/* 5. Clean action row */}
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <PillButton variant="accent" onClick={onBuildPlan} withIcon={false} className="!py-2.5 !px-4 !text-xs">
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarClock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              Build submission plan
+            </span>
+          </PillButton>
+          <button
+            type="button"
+            onClick={onDraftCoverLetter}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--paper-deep)]"
+          >
+            <Mail className="h-3.5 w-3.5 text-[var(--ink-soft)]" strokeWidth={1.75} aria-hidden="true" />
+            Draft cover letter
+          </button>
+          {venue.submissionUrl && (
+            <a
+              href={venue.submissionUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ml-auto inline-flex min-h-10 items-center gap-1 text-xs font-semibold text-[var(--oxford)] transition-opacity hover:underline"
+            >
+              Guidelines
+              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </a>
+          )}
+        </div>
+      </article>
+    </BezelCard>
   );
 }
 
@@ -1404,105 +1485,108 @@ function SubmissionPlanCard({
       : plan.daysRemaining === 0
       ? "Due today"
       : `${Math.abs(plan.daysRemaining)} days past target`;
-  const daysColor =
+
+  const daysTone =
     plan.daysRemaining < 0
       ? "var(--oxblood)"
       : plan.daysRemaining <= 14
-      ? "var(--gold)"
+      ? "var(--oxford)"
       : "var(--moss)";
 
   const checkedCount = plan.checklist.filter((c) => c.checked).length;
 
   return (
-    <article className="rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-5 sm:p-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--rule)] pb-4">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded border border-[var(--rule-strong)] px-2 py-0.5 font-mono text-[10px] uppercase text-[var(--ink-soft)]">
-              {plan.venueType ?? "VENUE"}
-            </span>
-            <span className="font-mono text-xs text-[var(--gold)]">{plan.venueName}</span>
-            <span
-              className="rounded border px-2 py-0.5 font-mono text-[10px] font-semibold tabular"
-              style={{ borderColor: daysColor, color: daysColor }}
-            >
-              {daysText}
-            </span>
-          </div>
-          <h3 className="serif mt-2 !text-xl sm:!text-2xl">{plan.manuscriptTitle}</h3>
-          <div className="mt-1 font-mono text-xs text-[var(--ink-faint)]">
-            Target deadline: {fmtDate(plan.targetDeadline)} · {plan.completedMilestones}/{plan.totalMilestones} milestones ({plan.progressPct}%)
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label={`Status for ${plan.manuscriptTitle}`}
-            value={plan.status}
-            disabled={saving}
-            onChange={(e) => onChangeStatus(e.target.value as SubmissionPlanStatus)}
-            className="min-h-10 rounded border border-[var(--rule-strong)] bg-[var(--paper)] px-3 text-xs font-semibold text-[var(--ink)]"
-          >
-            {(Object.keys(PLAN_STATUS_LABELS) as SubmissionPlanStatus[]).map((st) => (
-              <option key={st} value={st}>
-                {PLAN_STATUS_LABELS[st]}
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            onClick={onDelete}
-            aria-label={`Delete plan ${plan.manuscriptTitle}`}
-            className="inline-flex h-10 w-10 items-center justify-center rounded border border-[var(--rule)] text-[var(--ink-faint)] hover:border-[var(--oxblood)] hover:text-[var(--oxblood)]"
-          >
-            <Trash2 className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
-      {/* Progress Bar */}
-      <div className="mt-4 h-2 w-full overflow-hidden rounded bg-[var(--paper-deep)]">
-        <div
-          className="h-full transition-all duration-300"
-          style={{ width: `${plan.progressPct}%`, background: "var(--moss)" }}
-        />
-      </div>
-
-      {/* Two-column Milestones + Checklist */}
-      <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-        {/* 7 Milestones */}
-        <div>
-          <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--gold)]">
-            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-            7-MILESTONE BACKWARD SCHEDULE
-          </div>
-          <ol className="mt-3 space-y-2.5">
-            {plan.milestones.map((m) => (
-              <li
-                key={m.id}
-                className="rounded border border-[var(--rule)] bg-[var(--paper)] p-3"
+    <BezelCard innerClassName="p-6 sm:p-7">
+      <article className="space-y-6">
+        {/* Header */}
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-soft)]">
+                {plan.venueName}
+              </span>
+              <span
+                className="rounded-full px-2.5 py-0.5 text-xs font-semibold tabular"
+                style={{
+                  background: `color-mix(in srgb, ${daysTone} 12%, transparent)`,
+                  color: daysTone,
+                }}
               >
+                {daysText}
+              </span>
+            </div>
+            <h3 className="mt-2.5 !text-xl font-semibold text-[var(--ink)]">{plan.manuscriptTitle}</h3>
+            <p className="mt-1 !text-xs text-[var(--ink-soft)] tabular">
+              Target deadline {fmtDate(plan.targetDeadline)} · {plan.completedMilestones} of {plan.totalMilestones} milestones complete ({plan.progressPct}%)
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <select
+              aria-label={`Status for ${plan.manuscriptTitle}`}
+              value={plan.status}
+              disabled={saving}
+              onChange={(e) => onChangeStatus(e.target.value as SubmissionPlanStatus)}
+              className="min-h-10 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-4 text-xs font-semibold text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
+            >
+              {(Object.keys(PLAN_STATUS_LABELS) as SubmissionPlanStatus[]).map((st) => (
+                <option key={st} value={st}>
+                  {PLAN_STATUS_LABELS[st]}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={onDelete}
+              aria-label={`Delete plan ${plan.manuscriptTitle}`}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--rule)] text-[var(--ink-faint)] transition-colors hover:border-[var(--oxblood)] hover:bg-[color-mix(in_srgb,var(--oxblood)_8%,transparent)] hover:text-[var(--oxblood)]"
+            >
+              <Trash2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {/* Subtle progress track */}
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--paper-deep)]">
+          <div
+            className="h-full rounded-full transition-[width] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)]"
+            style={{ width: `${plan.progressPct}%`, background: "var(--oxford)" }}
+          />
+        </div>
+
+        {/* Interactive 7-milestone roadmap */}
+        <div>
+          <h4 className="!text-sm font-semibold text-[var(--ink)]">7-milestone roadmap</h4>
+          <ol className="mt-3 space-y-2">
+            {plan.milestones.map((m) => (
+              <li key={m.id}>
                 <button
                   type="button"
                   disabled={saving}
                   onClick={() => onToggleMilestone(m.id)}
-                  className="flex w-full items-start gap-3 text-left"
+                  className={`flex w-full items-start gap-3.5 rounded-2xl p-3.5 text-left transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+                    m.completed
+                      ? "bg-[var(--paper-deep)]/50 opacity-75"
+                      : "bg-[var(--paper)] ring-1 ring-[var(--rule)] hover:ring-[var(--rule-strong)]"
+                  }`}
                 >
-                  {m.completed ? (
-                    <CheckSquare className="mt-0.5 h-4 w-4 shrink-0 text-[var(--moss)]" aria-hidden="true" />
-                  ) : (
-                    <Square className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ink-faint)]" aria-hidden="true" />
-                  )}
+                  <span
+                    className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors duration-300 ${
+                      m.completed
+                        ? "border-[var(--moss)] bg-[var(--moss)] text-[var(--paper)]"
+                        : "border-[var(--rule-strong)] bg-[var(--paper-raised)]"
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {m.completed && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                  </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span
-                        className={`text-sm font-semibold ${m.completed ? "line-through opacity-65" : ""}`}
-                      >
+                      <span className={`text-sm font-semibold text-[var(--ink)] ${m.completed ? "line-through" : ""}`}>
                         {m.title}
                       </span>
-                      <span className="font-mono text-[10px] tabular text-[var(--gold)]">
+                      <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium tabular text-[var(--ink-soft)]">
                         {m.phase} · {fmtDate(m.dueDate)}
                       </span>
                     </div>
@@ -1514,73 +1598,82 @@ function SubmissionPlanCard({
           </ol>
         </div>
 
-        {/* Pre-Submission Checklist */}
-        <div>
-          <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--oxford)]">
-            <span className="inline-flex items-center gap-1.5">
-              <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
-              PRE-SUBMISSION CHECKLIST
-            </span>
-            <span className="tabular">
-              {checkedCount}/{plan.checklist.length}
-            </span>
-          </div>
-          <ul className="mt-3 space-y-2">
-            {plan.checklist.map((item) => (
-              <li
-                key={item.id}
-                className="rounded border border-[var(--rule)] bg-[var(--paper)] p-3"
-              >
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => onToggleChecklist(item.id)}
-                  className="flex w-full items-start gap-2.5 text-left"
-                >
-                  {item.checked ? (
-                    <CheckSquare className="mt-0.5 h-4 w-4 shrink-0 text-[var(--moss)]" aria-hidden="true" />
-                  ) : (
-                    <Square className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ink-faint)]" aria-hidden="true" />
-                  )}
-                  <span className={`text-xs leading-relaxed ${item.checked ? "line-through opacity-65" : "text-[var(--ink)]"}`}>
-                    {item.label}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
-    </article>
+        {/* Collapsible pre-submission checklist */}
+        {plan.checklist.length > 0 && (
+          <details className="group rounded-2xl bg-[var(--paper-deep)]/55 px-4 py-3.5 ring-1 ring-[var(--rule)]">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-[var(--ink)]">
+              <span className="inline-flex items-center gap-2">
+                <ListChecks className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                <span>Pre-submission checklist</span>
+                <span className="rounded-full bg-[var(--paper-raised)] px-2.5 py-0.5 text-[11px] font-semibold tabular text-[var(--ink-soft)]">
+                  {checkedCount} of {plan.checklist.length} checked
+                </span>
+              </span>
+              <ChevronDown
+                className="h-4 w-4 text-[var(--ink-faint)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] group-open:rotate-180"
+                aria-hidden="true"
+              />
+            </summary>
+
+            <ul className="mt-3.5 space-y-2 border-t border-[var(--rule)] pt-3.5">
+              {plan.checklist.map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => onToggleChecklist(item.id)}
+                    className="flex w-full items-start gap-3 rounded-xl bg-[var(--paper-raised)] p-3 text-left transition-colors hover:bg-[var(--paper)]"
+                  >
+                    <span
+                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                        item.checked
+                          ? "border-[var(--moss)] bg-[var(--moss)] text-[var(--paper)]"
+                          : "border-[var(--rule-strong)] bg-[var(--paper)]"
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {item.checked && <Check className="h-2.5 w-2.5" strokeWidth={2.5} />}
+                    </span>
+                    <span className={`text-xs leading-relaxed ${item.checked ? "text-[var(--ink-faint)] line-through" : "text-[var(--ink)]"}`}>
+                      {item.label}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </article>
+    </BezelCard>
   );
 }
 
-/** Safe, lightweight Markdown block renderer (no innerHTML) for Researcher Toolkit output. */
+/** Safe, lightweight Markdown block renderer (no innerHTML) for Writing Toolkit output. */
 function SafeMarkdownView({ markdown }: { markdown: string }) {
   const lines = markdown.split(/\r?\n/);
   return (
-    <div className="space-y-2.5 text-sm leading-relaxed text-[var(--ink)]">
+    <div className="space-y-3 text-sm leading-relaxed text-[var(--ink)]">
       {lines.map((rawLine, idx) => {
         const line = rawLine.trim();
         if (!line) return <div key={idx} className="h-1" />;
         if (line.startsWith("## ")) {
           return (
-            <h3 key={idx} className="serif pt-2 !text-xl text-[var(--ink)]">
+            <h3 key={idx} className="pt-2 !text-lg font-semibold text-[var(--ink)]">
               {renderInlineBold(line.slice(3))}
             </h3>
           );
         }
         if (line.startsWith("### ")) {
           return (
-            <h4 key={idx} className="serif pt-2 !text-base text-[var(--gold)]">
+            <h4 key={idx} className="pt-2 !text-base font-semibold text-[var(--oxford)]">
               {renderInlineBold(line.slice(4))}
             </h4>
           );
         }
         if (line.startsWith("- ") || line.startsWith("* ")) {
           return (
-            <div key={idx} className="flex items-start gap-2 pl-2 text-sm text-[var(--ink-soft)]">
-              <span className="mt-1 text-[var(--gold)]">•</span>
+            <div key={idx} className="flex items-start gap-2.5 pl-1 text-sm text-[var(--ink-soft)]">
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--oxford)]" aria-hidden="true" />
               <span>{renderInlineBold(line.slice(2))}</span>
             </div>
           );
@@ -1588,14 +1681,14 @@ function SafeMarkdownView({ markdown }: { markdown: string }) {
         if (/^\d+\.\s+/.test(line)) {
           const match = line.match(/^(\d+\.)\s+(.*)$/);
           return (
-            <div key={idx} className="flex items-start gap-2 pl-2 text-sm text-[var(--ink-soft)]">
-              <span className="font-mono text-xs font-semibold text-[var(--gold)]">{match?.[1]}</span>
+            <div key={idx} className="flex items-start gap-2.5 pl-1 text-sm text-[var(--ink-soft)]">
+              <span className="text-xs font-semibold tabular text-[var(--oxford)]">{match?.[1]}</span>
               <span>{renderInlineBold(match?.[2] ?? line)}</span>
             </div>
           );
         }
         return (
-          <p key={idx} className="!text-sm text-[var(--ink-soft)]">
+          <p key={idx} className="!text-sm leading-relaxed text-[var(--ink-soft)]">
             {renderInlineBold(line)}
           </p>
         );

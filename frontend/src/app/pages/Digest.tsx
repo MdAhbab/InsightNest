@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { PageIntro } from "../components/PageIntro";
-import { AcademicToolNav } from "../components/AcademicInsights";
-import { useSession } from "../providers/SessionProvider";
-import { useToast } from "../components/Toast";
+import { motion, useReducedMotion } from "motion/react";
+import { ArrowUpRight, Bell, CalendarClock, Clock, EyeOff } from "lucide-react";
 import { ApiError } from "../api/client";
-import { fmtDate } from "../api/format";
 import { agentDigest, agentSentinelRun, DigestItem, DigestResponse } from "../api/endpoints";
+import { fmtDate } from "../api/format";
+import { AcademicToolNav } from "../components/AcademicInsights";
+import { BezelCard, CleanEmptyState, PillButton, PillLink } from "../components/DesignPrimitives";
+import { PageIntro } from "../components/PageIntro";
+import { useToast } from "../components/Toast";
+import { useSession } from "../providers/SessionProvider";
 
-// ─── Snooze / remove helpers (UI-local, localStorage) ────────────────────────
-// Per INTEGRATION_AUDIT §2: "digest snooze (localStorage)" stays UI-local.
+const FLUID_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
+// UI-local snooze / dismiss helpers (localStorage)
 function getISOWeek(): string {
   const d = new Date();
   const day = d.getDay() || 7;
@@ -23,76 +26,103 @@ const HIDDEN_KEY = "insightnest.digest.hidden";
 const SNOOZED_KEY = "insightnest.digest.snoozed";
 
 function getHiddenIds(): Set<string> {
-  try { return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? "[]")); } catch { return new Set(); }
+  try {
+    return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? "[]"));
+  } catch {
+    return new Set();
+  }
 }
+
 function addHiddenId(key: string) {
-  const s = getHiddenIds(); s.add(key);
+  const s = getHiddenIds();
+  s.add(key);
   localStorage.setItem(HIDDEN_KEY, JSON.stringify([...s]));
 }
 
-type SnoozedEntry = { key: string; until: string }; // until = ISO date
+type SnoozedEntry = { key: string; until: string };
+
 function getSnoozedEntries(): SnoozedEntry[] {
-  try { return JSON.parse(localStorage.getItem(SNOOZED_KEY) ?? "[]"); } catch { return []; }
+  try {
+    return JSON.parse(localStorage.getItem(SNOOZED_KEY) ?? "[]");
+  } catch {
+    return [];
+  }
 }
+
 function addSnoozed(key: string) {
-  const d = new Date(); d.setDate(d.getDate() + 7);
-  const entries = getSnoozedEntries().filter(e => e.key !== key);
+  const d = new Date();
+  d.setDate(d.getDate() + 7);
+  const entries = getSnoozedEntries().filter((e) => e.key !== key);
   entries.push({ key, until: d.toISOString().split("T")[0] });
   localStorage.setItem(SNOOZED_KEY, JSON.stringify(entries));
 }
+
 function isSnoozedNow(key: string): boolean {
   const today = new Date().toISOString().split("T")[0];
-  return getSnoozedEntries().some(e => e.key === key && e.until > today);
-}
-function itemKey(item: DigestItem): string { return `${item.type}-${item.id}`; }
-
-// ─── Skeleton ─────────────────────────────────────────────────────────────────
-
-function Skeleton() {
-  return (
-    <div className="py-4">
-      {[80, 68, 55, 72, 60].map((w, i) => (
-        <div key={i} className="my-4 h-5 rounded" style={{ background: "var(--rule-strong)", width: `${w}%`, opacity: 0.55 }} />
-      ))}
-    </div>
-  );
+  return getSnoozedEntries().some((e) => e.key === key && e.until > today);
 }
 
-// ─── Main ─────────────────────────────────────────────────────────────────────
+function itemKey(item: DigestItem): string {
+  return `${item.type}-${item.id}`;
+}
+
+function itemTypeLabel(type: string): string {
+  switch (type.toUpperCase()) {
+    case "PROGRAM":
+      return "Programme";
+    case "SCHOLARSHIP":
+      return "Scholarship";
+    case "WEBINAR":
+      return "Webinar";
+    case "RESEARCH_PROJECT":
+      return "Research";
+    case "SUBMISSION_PLAN":
+      return "Submission plan";
+    default:
+      return "Opportunity";
+  }
+}
 
 export default function Digest() {
   const { session } = useSession();
   const toast = useToast();
+  const reduceMotion = useReducedMotion();
   const [digest, setDigest] = useState<DigestResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [delivering, setDelivering] = useState(false);
-  // UI-local hidden tracking
   const [hiddenKeys, setHiddenKeys] = useState<Set<string>>(getHiddenIds);
 
   const load = useCallback(async () => {
+    if (!session.signedIn) {
+      setDigest(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError("");
     try {
       const data = await agentDigest();
       setDigest(data);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Failed to load digest.");
+      setError(e instanceof ApiError ? e.message : "Could not load your weekly digest.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [session.signedIn]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const deliver = async () => {
     setDelivering(true);
     try {
       const data = await agentSentinelRun();
       setDigest(data);
-      toast("Bulletin delivered to your notifications.", "ok");
+      toast("Digest delivered to your notifications.", "ok");
     } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Could not deliver the bulletin.", "err");
+      toast(e instanceof ApiError ? e.message : "Could not deliver the digest.", "err");
     } finally {
       setDelivering(false);
     }
@@ -101,16 +131,15 @@ export default function Digest() {
   const handleRemove = (item: DigestItem) => {
     const k = itemKey(item);
     addHiddenId(k);
-    setHiddenKeys(prev => new Set([...prev, k]));
-    // UI-local with toast — per §2 stays local
-    toast("Item removed from this bulletin (stored on this device)", "info");
+    setHiddenKeys((prev) => new Set([...prev, k]));
+    toast("Item dismissed from this digest on this device.", "info");
   };
 
   const handleSnooze = (item: DigestItem) => {
     const k = itemKey(item);
     addSnoozed(k);
-    setHiddenKeys(prev => new Set([...prev, k]));
-    toast("Snoozed for 7 days (stored on this device)", "info");
+    setHiddenKeys((prev) => new Set([...prev, k]));
+    toast("Snoozed for 7 days on this device.", "info");
   };
 
   const isHidden = (item: DigestItem) => {
@@ -120,146 +149,277 @@ export default function Digest() {
 
   const applyRoute = (item: DigestItem): string => {
     switch (item.type.toUpperCase()) {
-      case "PROGRAM": return `#/programs/${item.id}`;
-      case "SCHOLARSHIP": return `#/scholarships/${item.id}`;
-      case "WEBINAR": return `#/webinars/${item.id}`;
-      case "RESEARCH_PROJECT": return `#/research/${item.id}`;
-      case "SUBMISSION_PLAN": return "#/publishing";
-      default: return "#/";
+      case "PROGRAM":
+        return `#/programs/${item.id}`;
+      case "SCHOLARSHIP":
+        return `#/scholarships/${item.id}`;
+      case "WEBINAR":
+        return `#/webinars/${item.id}`;
+      case "RESEARCH_PROJECT":
+        return `#/research/${item.id}`;
+      case "SUBMISSION_PLAN":
+        return "#/publishing";
+      default:
+        return "#/";
     }
   };
 
-  const displayName = session.name.split(" ")[0] || "Reader";
+  const displayName = session.name.split(" ")[0] || "Researcher";
   const firstName = displayName.charAt(0).toUpperCase() + displayName.slice(1);
   const dateline = digest?.generatedAt
     ? fmtDate(digest.generatedAt)
-    : new Date().toISOString().split("T")[0].replace(/-/g, ".");
+    : new Date().toISOString().split("T")[0];
 
-  const urgentFiltered = (digest?.urgent ?? []).filter(i => !isHidden(i));
-  const approachingFiltered = (digest?.approaching ?? []).filter(i => !isHidden(i));
-  const webinarsFiltered = (digest?.webinars ?? []).filter(i => !isHidden(i));
+  const urgentFiltered = (digest?.urgent ?? []).filter((i) => !isHidden(i));
+  const approachingFiltered = (digest?.approaching ?? []).filter((i) => !isHidden(i));
+  const webinarsFiltered = (digest?.webinars ?? []).filter((i) => !isHidden(i));
+  const allEmpty =
+    urgentFiltered.length === 0 &&
+    approachingFiltered.length === 0 &&
+    webinarsFiltered.length === 0;
 
   return (
-    <>
+    <main className="pb-28">
       <PageIntro
-        index="δ"
-        kicker="DEADLINE SENTINEL · WEEKLY BULLETIN"
-        title={<>What arrives next.</>}
-        lede="A printed bulletin of the deadlines closing soonest among your saved and matched items."
-        meta={`DATELINE · ${dateline}`}
+        index="Deadlines"
+        kicker="Deadline Sentinel"
+        title="Upcoming deadlines at a glance."
+        lede="Closing programmes, scholarships, webinars, and manuscript submission plans gathered in one calm view."
+        meta={`Updated ${dateline}`}
       />
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32">
+
+      <section className="mx-auto max-w-[1280px] px-4 sm:px-6 md:px-10 space-y-8">
         <AcademicToolNav />
-        <div className="border-t-2 border-b border-[var(--ink)] py-6 grid grid-cols-12 gap-6 mono" style={{ color: "var(--ink-soft)" }}>
-          <div className="col-span-12 md:col-span-3"><span style={{ color: "var(--gold)" }}>EDITOR</span> · The Sentinel</div>
-          <div className="col-span-12 md:col-span-3"><span style={{ color: "var(--gold)" }}>DATELINE</span> · {dateline}</div>
-          <div className="col-span-12 md:col-span-3"><span style={{ color: "var(--gold)" }}>FOR THE ATTENTION OF</span> · {firstName} S.</div>
-          <div className="col-span-12 md:col-span-3"><span style={{ color: "var(--gold)" }}>WEEK</span> · {getISOWeek()}</div>
-        </div>
 
-        {!loading && !error && (
-          <div className="flex justify-end mt-4">
-            <button onClick={deliver} disabled={delivering} className="btn-ink btn-ghost self-end">
-              <span>{delivering ? "Delivering…" : "Deliver this bulletin to my notifications"}</span>
-            </button>
-          </div>
-        )}
-
-        {loading && <Skeleton />}
-
-        {!loading && error && (
-          <div className="py-10 flex flex-col gap-4">
-            <div className="mono" style={{ color: "var(--oxblood)", fontSize: 11 }}>{error}</div>
-            <button onClick={load} className="btn-ink btn-ghost self-start"><span>Retry</span></button>
-          </div>
-        )}
-
-        {!loading && !error && digest && (
-          <div className="mt-10 grid grid-cols-12 gap-10">
-            {/* Column I — Most urgent */}
-            <div className="col-span-12 md:col-span-6 border-r-0 md:border-r border-[var(--rule)] pr-0 md:pr-10">
-              <h2 className="serif pb-3 border-b border-[var(--ink)]" style={{ fontSize: "1.875rem", fontWeight: 300 }}>Most urgent</h2>
-              {urgentFiltered.length === 0 && (
-                <div className="py-8 mono" style={{ color: "var(--ink-faint)" }}>
-                  No urgent items — all deadlines are more than 30 days away.
-                </div>
-              )}
-              <ul>
-                {urgentFiltered.map((item, i) => (
-                  <li key={itemKey(item)} className="py-6 border-b border-[var(--rule)]">
-                    <div className="mono mb-1" style={{ color: "var(--gold)" }}>
-                      {String(i + 1).padStart(2, "0")} · CLOSES {item.deadline ? fmtDate(item.deadline) : "—"}
-                    </div>
-                    <div className="serif" style={{ fontSize: "1.5rem", fontWeight: 300, lineHeight: 1.15 }}>{item.title}</div>
-                    {item.subtitle && (
-                      <div className="mono mt-1" style={{ color: "var(--ink-soft)" }}>{item.subtitle}</div>
-                    )}
-                    <div className="mt-3 flex gap-3 mono" style={{ fontSize: 11 }}>
-                      <a href={applyRoute(item)} className="hover:text-[var(--gold)]">APPLY →</a>
-                      {/* SNOOZE and REMOVE are UI-local (per audit §2) */}
-                      <button onClick={() => handleSnooze(item)} className="hover:text-[var(--gold)]">SNOOZE 7d</button>
-                      <button onClick={() => handleRemove(item)} className="hover:text-[var(--gold)]">REMOVE</button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+        {/* Summary & delivery bar */}
+        <BezelCard innerClassName="px-6 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-[var(--ink-soft)]">
+              <span>
+                Prepared for <strong className="text-[var(--ink)]">{firstName}</strong>
+              </span>
+              <span className="tabular">
+                Week <strong className="text-[var(--ink)]">{getISOWeek()}</strong>
+              </span>
+              <span className="tabular">
+                Updated <strong className="text-[var(--ink)]">{dateline}</strong>
+              </span>
             </div>
 
-            {/* Column II — Approaching + webinars */}
-            <div className="col-span-12 md:col-span-6">
-              <h2 className="serif pb-3 border-b border-[var(--ink)]" style={{ fontSize: "1.875rem", fontWeight: 300 }}>Approaching, with notice</h2>
-              {approachingFiltered.length === 0 && (
-                <div className="py-5 mono" style={{ color: "var(--ink-faint)" }}>
-                  No approaching deadlines within 90 days.
-                </div>
-              )}
-              <ul>
-                {approachingFiltered.map((item, i) => (
-                  <li key={itemKey(item)} className="py-5 border-b border-[var(--rule)] grid grid-cols-12 gap-3">
-                    <div className="col-span-2 mono tabular" style={{ color: "var(--gold)" }}>
-                      {String(i + 1).padStart(2, "0")}
-                    </div>
-                    <div className="col-span-7">
-                      <a href={applyRoute(item)} className="serif hover:text-[var(--gold)]" style={{ fontSize: "1.0625rem" }}>
-                        {item.title}
-                      </a>
-                      {item.subtitle && <div className="mono" style={{ color: "var(--ink-soft)" }}>{item.subtitle}</div>}
-                    </div>
-                    <div className="col-span-3 text-right mono" style={{ color: "var(--gold)" }}>
-                      {item.deadline ? fmtDate(item.deadline) : "—"}
-                    </div>
-                  </li>
-                ))}
-              </ul>
+            {!loading && !error && (
+              <PillButton
+                variant="accent"
+                onClick={deliver}
+                disabled={delivering}
+                withIcon={false}
+                className="!px-4 !py-2.5 !text-xs"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Bell className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{delivering ? "Delivering..." : "Send to notifications"}</span>
+                </span>
+              </PillButton>
+            )}
+          </div>
+        </BezelCard>
 
-              {webinarsFiltered.length > 0 && (
-                <>
-                  <h2 className="serif pb-3 mt-10 border-b border-[var(--ink)]" style={{ fontSize: "1.875rem", fontWeight: 300 }}>And the standing programme</h2>
-                  <ul>
-                    {webinarsFiltered.map((item) => (
-                      <li key={itemKey(item)} className="py-4 border-b border-[var(--rule)] flex items-baseline justify-between gap-3">
-                        <a href={`#/webinars/${item.id}`} className="serif hover:text-[var(--gold)]" style={{ fontSize: "1.0625rem" }}>
-                          {item.title}
+        {loading && (
+          <div className="grid gap-8 lg:grid-cols-2" role="status" aria-label="Loading deadline digest">
+            {[0, 1].map((i) => (
+              <BezelCard key={i} innerClassName="p-6">
+                <div className="space-y-4 motion-safe:animate-pulse">
+                  <div className="h-6 w-40 rounded-lg bg-[var(--paper-deep)]" />
+                  <div className="h-24 rounded-2xl bg-[var(--paper-deep)]" />
+                  <div className="h-24 rounded-2xl bg-[var(--paper-deep)]" />
+                </div>
+              </BezelCard>
+            ))}
+          </div>
+        )}
+
+        {!loading && error && (
+          <CleanEmptyState
+            title="Could not load your digest"
+            description={error}
+            action={
+              <PillButton variant="ghost" onClick={load}>
+                Retry
+              </PillButton>
+            }
+          />
+        )}
+
+        {!loading && !error && digest && allEmpty && (
+          <CleanEmptyState
+            title="Your deadline calendar is clear"
+            description="Save programmes, scholarships, webinars, or create a manuscript submission plan to track upcoming dates here."
+            action={
+              <div className="flex flex-wrap justify-center gap-3">
+                <PillLink href="#/programs" variant="primary">
+                  Browse programmes
+                </PillLink>
+                <PillLink href="#/publishing" variant="ghost">
+                  Open Publishing Studio
+                </PillLink>
+              </div>
+            }
+          />
+        )}
+
+        {!loading && !error && digest && !allEmpty && (
+          <motion.div
+            initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: FLUID_EASE }}
+            className="grid items-start gap-8 lg:grid-cols-2"
+          >
+            {/* Column 1: Closing soon */}
+            <BezelCard innerClassName="p-6 sm:p-7">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="!text-xl font-semibold text-[var(--ink)]">Closing soon</h2>
+                <span
+                  className="rounded-full px-3 py-1 text-xs font-semibold tabular"
+                  style={{
+                    background:
+                      urgentFiltered.length > 0
+                        ? "color-mix(in srgb, var(--oxblood) 10%, transparent)"
+                        : "color-mix(in srgb, var(--moss) 12%, transparent)",
+                    color: urgentFiltered.length > 0 ? "var(--oxblood)" : "var(--moss)",
+                  }}
+                >
+                  {urgentFiltered.length} urgent
+                </span>
+              </div>
+
+              {urgentFiltered.length === 0 ? (
+                <p className="mt-5 !text-sm text-[var(--ink-soft)]">
+                  No urgent items right now. All tracked deadlines are more than 30 days away.
+                </p>
+              ) : (
+                <ul className="mt-5 space-y-3.5">
+                  {urgentFiltered.map((item) => (
+                    <li
+                      key={itemKey(item)}
+                      className="rounded-2xl bg-[var(--paper)] p-4 sm:p-5 ring-1 ring-[var(--rule)]"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink-soft)]">
+                          {itemTypeLabel(item.type)}
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--oxblood)_10%,transparent)] px-2.5 py-0.5 text-[11px] font-semibold tabular text-[var(--oxblood)]">
+                          <CalendarClock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Closes {item.deadline ? fmtDate(item.deadline) : "TBD"}</span>
+                        </span>
+                      </div>
+
+                      <h3 className="mt-3 !text-base font-semibold leading-snug text-[var(--ink)]">
+                        {item.title}
+                      </h3>
+                      {item.subtitle && (
+                        <p className="mt-1 !text-xs text-[var(--ink-soft)]">{item.subtitle}</p>
+                      )}
+
+                      <div className="mt-4 flex flex-wrap items-center gap-2">
+                        <a
+                          href={applyRoute(item)}
+                          className="inline-flex min-h-8 items-center gap-1 rounded-full bg-[var(--ink)] px-3.5 text-xs font-semibold text-[var(--paper)] transition-colors hover:bg-[var(--oxford)] hover:text-[var(--primary-foreground)]"
+                        >
+                          <span>{item.type.toUpperCase() === "SUBMISSION_PLAN" ? "Open plan" : "View & apply"}</span>
+                          <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                         </a>
-                        <div className="mono whitespace-nowrap" style={{ color: "var(--gold)" }}>
-                          {item.deadline ? fmtDate(item.deadline) : ""}
+                        <button
+                          type="button"
+                          onClick={() => handleSnooze(item)}
+                          className="inline-flex min-h-8 items-center gap-1 rounded-full bg-[var(--paper-raised)] px-3 text-xs font-medium text-[var(--ink-soft)] ring-1 ring-[var(--rule)] transition-colors hover:text-[var(--ink)]"
+                        >
+                          <Clock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Snooze 7d</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemove(item)}
+                          className="inline-flex min-h-8 items-center gap-1 rounded-full px-3 text-xs font-medium text-[var(--ink-faint)] transition-colors hover:text-[var(--oxblood)]"
+                        >
+                          <EyeOff className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Dismiss</span>
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </BezelCard>
+
+            {/* Column 2: Approaching + Standing webinars */}
+            <div className="space-y-6">
+              <BezelCard innerClassName="p-6 sm:p-7">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="!text-xl font-semibold text-[var(--ink)]">Approaching deadlines</h2>
+                  <span className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-3 py-1 text-xs font-semibold tabular text-[var(--oxford)]">
+                    {approachingFiltered.length} upcoming
+                  </span>
+                </div>
+
+                {approachingFiltered.length === 0 ? (
+                  <p className="mt-5 !text-sm text-[var(--ink-soft)]">
+                    No additional deadlines within the next 90 days.
+                  </p>
+                ) : (
+                  <ul className="mt-4 divide-y divide-[var(--rule)]">
+                    {approachingFiltered.map((item) => (
+                      <li key={itemKey(item)} className="flex items-start justify-between gap-4 py-4">
+                        <div className="min-w-0 flex-1">
+                          <a
+                            href={applyRoute(item)}
+                            className="inline-flex items-baseline gap-1 text-sm font-semibold text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                          >
+                            <span>{item.title}</span>
+                            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[var(--ink-faint)]" strokeWidth={1.75} aria-hidden="true" />
+                          </a>
+                          <div className="mt-1 text-xs text-[var(--ink-soft)]">
+                            {[itemTypeLabel(item.type), item.subtitle].filter(Boolean).join(" · ")}
+                          </div>
                         </div>
+                        <span className="shrink-0 rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-semibold tabular text-[var(--ink)]">
+                          {item.deadline ? fmtDate(item.deadline) : "TBD"}
+                        </span>
                       </li>
                     ))}
                   </ul>
-                </>
+                )}
+              </BezelCard>
+
+              {webinarsFiltered.length > 0 && (
+                <BezelCard innerClassName="p-6 sm:p-7">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="!text-xl font-semibold text-[var(--ink)]">Upcoming webinars</h2>
+                    <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-semibold tabular text-[var(--ink-soft)]">
+                      {webinarsFiltered.length}
+                    </span>
+                  </div>
+                  <ul className="mt-4 divide-y divide-[var(--rule)]">
+                    {webinarsFiltered.map((item) => (
+                      <li key={itemKey(item)} className="flex items-center justify-between gap-4 py-3.5">
+                        <a
+                          href={`#/webinars/${item.id}`}
+                          className="text-sm font-semibold text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                        >
+                          {item.title}
+                        </a>
+                        {item.deadline && (
+                          <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-3 py-1 text-xs font-semibold tabular text-[var(--oxford)]">
+                            {fmtDate(item.deadline)}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </BezelCard>
               )}
             </div>
-          </div>
-        )}
-
-        {!loading && !error && digest && urgentFiltered.length === 0 && approachingFiltered.length === 0 && webinarsFiltered.length === 0 && (
-          <div className="mt-10 py-8 mono text-center" style={{ color: "var(--ink-faint)" }}>
-            Save programmes, scholarships or register for webinars to see your digest here.{" "}
-            <a href="#/programs" style={{ color: "var(--gold)" }}>Browse programmes →</a>
-          </div>
+          </motion.div>
         )}
       </section>
-    </>
+    </main>
   );
 }
