@@ -484,7 +484,7 @@ export default function FacultyHub() {
             <div className="flex flex-wrap gap-4 pt-1 mono" style={{ fontSize: 10 }}>
               {hub.profile.website && (
                 <a
-                  href={hub.profile.website}
+                  href={/^https?:\/\//i.test(hub.profile.website) ? hub.profile.website : `https://${hub.profile.website}`}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 hover:text-[var(--gold)]"
@@ -495,7 +495,7 @@ export default function FacultyHub() {
               )}
               {hub.profile.linkedIn && (
                 <a
-                  href={hub.profile.linkedIn}
+                  href={/^https?:\/\//i.test(hub.profile.linkedIn) ? hub.profile.linkedIn : `https://${hub.profile.linkedIn}`}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 hover:text-[var(--gold)]"

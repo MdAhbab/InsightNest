@@ -112,7 +112,7 @@ export default function FacultyDirectory() {
   );
 
   return (
-    <>
+    <main>
       <PageIntro
         index="02"
         kicker="FACULTY HUB · READING PROTOCOL & AI INTERVIEW"
@@ -304,7 +304,7 @@ export default function FacultyDirectory() {
           </div>
         )}
       </section>
-    </>
+    </main>
   );
 }
 

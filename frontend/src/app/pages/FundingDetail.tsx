@@ -880,6 +880,9 @@ export default function FundingDetail() {
           onClick={() => setFundModalOpen(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Fund ${campaign.title}`}
             className="w-full max-w-lg max-h-[90vh] overflow-y-auto border border-[var(--rule-strong)] bg-[var(--paper)]"
             onClick={(e) => e.stopPropagation()}
           >
