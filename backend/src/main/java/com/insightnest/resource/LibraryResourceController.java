@@ -33,7 +33,7 @@ public class LibraryResourceController {
 
     @GetMapping("/{id}")
     public ResourceResponse get(@PathVariable Long id) {
-        return ResourceResponse.from(resourceService.getDownloadable(id));
+        return ResourceResponse.from(resourceService.getById(id));
     }
 
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

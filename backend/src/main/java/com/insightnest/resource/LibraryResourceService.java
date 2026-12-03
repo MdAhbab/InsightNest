@@ -49,6 +49,11 @@ public class LibraryResourceService {
         return resourceRepository.findAll(pageable);
     }
 
+    public LibraryResource getById(Long id) {
+        return resourceRepository.findById(id)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Resource not found"));
+    }
+
     public LibraryResource upload(String title, String description, boolean publicAccess,
                                   String author, Integer year, Integer pages, String field,
                                   MultipartFile file) {
