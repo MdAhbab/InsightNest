@@ -112,7 +112,7 @@ export default function AIWorkspace() {
         lede="Prepare for interviews, match manuscripts to venues, track deadlines, and explore cited sources."
       />
 
-      <section className="mx-auto max-w-[1280px] px-4 sm:px-6 md:px-10 space-y-12">
+      <section className="mx-auto max-w-[1280px] px-5 sm:px-8 space-y-12">
         {/* Spacious 2-column Double-Bezel grid for all 6 live AI tools */}
         <motion.div
           initial={reduceMotion ? false : { opacity: 0, y: 12 }}

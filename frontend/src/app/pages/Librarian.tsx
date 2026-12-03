@@ -66,7 +66,7 @@ export default function Librarian() {
         lede="Ask a research question and review cited explanations alongside downloadable archive materials."
       />
 
-      <section className="mx-auto max-w-[1280px] px-4 sm:px-6 md:px-10 space-y-8">
+      <section className="mx-auto max-w-[1280px] px-5 sm:px-8 space-y-8">
         <AcademicToolNav />
 
         {/* Calm query composer */}

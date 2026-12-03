@@ -132,7 +132,7 @@ export default function Counsellor() {
         lede="Discuss your interests and study goals to receive advice linked directly to live programmes and scholarships."
       />
 
-      <section className="mx-auto max-w-[1280px] px-4 sm:px-6 md:px-10">
+      <section className="mx-auto max-w-[1280px] px-5 sm:px-8">
         <AcademicToolNav />
 
         <motion.div

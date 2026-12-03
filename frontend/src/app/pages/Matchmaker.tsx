@@ -59,7 +59,7 @@ export default function Matchmaker() {
         meta={session.signedIn ? (loading ? "Loading..." : `${matches.length} matches`) : undefined}
       />
 
-      <section className="mx-auto max-w-[1280px] px-4 sm:px-6 md:px-10">
+      <section className="mx-auto max-w-[1280px] px-5 sm:px-8">
         <AcademicToolNav />
 
         {!session.signedIn ? (
@@ -365,8 +365,8 @@ function JoinModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="join-modal-title"
-      className="fixed inset-0 z-[80] flex items-center justify-center p-4 sm:p-6"
-      style={{ background: "color-mix(in srgb, var(--ink) 62%, transparent)" }}
+      className="fixed inset-0 z-[80] flex items-center justify-center p-4 sm:p-6 backdrop-blur-sm"
+      style={{ background: "rgba(9, 13, 22, 0.65)" }}
       onClick={onClose}
     >
       <div className="w-full max-w-2xl" onClick={(e) => e.stopPropagation()}>
