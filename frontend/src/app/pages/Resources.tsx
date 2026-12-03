@@ -348,25 +348,27 @@ export default function Resources() {
                   </p>
                 )}
 
-                <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-[var(--rule)] pt-4 mt-5">
-                  <a
-                    href={`#/resources/${r.id}`}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)] hover:underline"
-                  >
-                    <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    Details &amp; citation
-                    <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  </a>
+                <div className="mt-auto pt-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--rule)] pt-4">
+                    <a
+                      href={`#/resources/${r.id}`}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)] hover:underline"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      Details &amp; citation
+                      <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </a>
 
-                  <button
-                    type="button"
-                    disabled={downloadingId === r.id}
-                    onClick={() => handleDownload(r)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)] disabled:opacity-50"
-                  >
-                    <Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    <span>{downloadingId === r.id ? "Downloading..." : fmtSize(r.fileSize)}</span>
-                  </button>
+                    <button
+                      type="button"
+                      disabled={downloadingId === r.id}
+                      onClick={() => handleDownload(r)}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)] disabled:opacity-50"
+                    >
+                      <Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span>{downloadingId === r.id ? "Downloading..." : fmtSize(r.fileSize)}</span>
+                    </button>
+                  </div>
                 </div>
               </BezelCard>
             ))}
