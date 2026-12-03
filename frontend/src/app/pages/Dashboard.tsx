@@ -42,6 +42,7 @@ const TABS = [
 
 type AppRow = {
   id: number;
+  targetId: number;
   ref: string;
   kind: "program" | "scholarship";
   title: string;
@@ -59,6 +60,7 @@ function buildRows(
   for (const a of progApps) {
     rows.push({
       id: a.id,
+      targetId: a.program.id,
       ref: `AP-${String(a.id).padStart(3, "0")}`,
       kind: "program",
       title: a.program.name,
@@ -71,6 +73,7 @@ function buildRows(
   for (const a of scholApps) {
     rows.push({
       id: a.id,
+      targetId: a.scholarship.id,
       ref: `SC-${String(a.id).padStart(3, "0")}`,
       kind: "scholarship",
       title: a.scholarship.title,
@@ -336,10 +339,14 @@ export default function Dashboard() {
                 <InsightChart
                   title="Your opportunity shortlist"
                   description="Saved items grouped by opportunity type."
-                  data={["UNIVERSITY", "PROGRAM", "SCHOLARSHIP", "RESEARCH_PROJECT", "WEBINAR"].map(type => ({
-                    label: type === "UNIVERSITY" ? "Universities" : type === "RESEARCH_PROJECT" ? "Research projects" : `${type.charAt(0)}${type.slice(1).toLowerCase()}s`,
-                    value: saved.filter(s => s.itemType === type).length,
-                  }))}
+                  data={[
+                    { label: "Universities", value: saved.filter(s => s.itemType === "UNIVERSITY").length },
+                    { label: "Programs", value: saved.filter(s => s.itemType === "PROGRAM").length },
+                    { label: "Scholarships", value: saved.filter(s => s.itemType === "SCHOLARSHIP").length },
+                    { label: "Research projects", value: saved.filter(s => s.itemType === "RESEARCH_PROJECT").length },
+                    { label: "Funding & venues", value: saved.filter(s => s.itemType === "FUNDING_CAMPAIGN" || s.itemType === "VENUE").length },
+                    { label: "Blogs & webinars", value: saved.filter(s => s.itemType === "BLOG_POST" || s.itemType === "WEBINAR" || s.itemType === "RESOURCE").length },
+                  ]}
                   loading={savedLoading} error={savedError} onRetry={loadSaved}
                 />
               </div>
@@ -348,11 +355,18 @@ export default function Dashboard() {
                 <AcademicTools />
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-px" style={{ background: "var(--rule)" }}>
-                {[
-                  { label: "Find a programme", to: "#/programs", desc: "Browse the catalogue." },
-                  { label: "Open Counsellor", to: "#/counsellor", desc: "Ask the agent for the next move." },
-                  { label: "Sentinel digest", to: "#/digest", desc: "Read this week's bulletin." },
-                ].map((c) => (
+                {(session.role === "Funder"
+                  ? [
+                      { label: "Disclosed funding", to: "#/funding", desc: "Review disclosure-scored campaigns and manage pledges." },
+                      { label: "Explore labs & faculty", to: "#/explore", desc: "Search universities, labs, and principal investigators." },
+                      { label: "Academic blogs", to: "#/blogs", desc: "Read lab notes and follow research teams." },
+                    ]
+                  : [
+                      { label: "Unified ML Explorer", to: "#/explore", desc: "Search universities, labs, professors, and research." },
+                      { label: "Faculty & Interviews", to: "#/faculty", desc: "Complete required readings and prep with Gemini." },
+                      { label: "Publishing & Funding", to: "#/publishing", desc: "Match Q1/A* venues or explore research funding." },
+                    ]
+                ).map((c) => (
                   <a key={c.label} href={c.to} className="block p-6 bg-[var(--paper-raised)] hover:bg-[var(--paper-deep)] transition-colors">
                     <div className="mono" style={{ color: "var(--gold)", fontSize: 10 }}>QUICK ACTION</div>
                     <div className="serif mt-2" style={{ fontSize: "1.25rem", fontWeight: 300 }}>{c.label}</div>
@@ -476,7 +490,7 @@ export default function Dashboard() {
 
               <ul>
                 {saved.map((s) => {
-                  const typeLabel = s.itemType.replace("_", " ").toLowerCase();
+                  const typeLabel = s.itemType.replace(/_/g, " ").toLowerCase();
                   const href = (() => {
                     switch (s.itemType) {
                       case "UNIVERSITY": return `#/universities/${s.itemId}`;
@@ -484,6 +498,10 @@ export default function Dashboard() {
                       case "SCHOLARSHIP": return `#/scholarships/${s.itemId}`;
                       case "RESEARCH_PROJECT": return `#/research/${s.itemId}`;
                       case "WEBINAR": return `#/webinars/${s.itemId}`;
+                      case "RESOURCE": return `#/resources/${s.itemId}`;
+                      case "BLOG_POST": return `#/blogs/${s.itemId}`;
+                      case "FUNDING_CAMPAIGN": return `#/funding/${s.itemId}`;
+                      case "VENUE": return "#/publishing";
                       default: return "#/";
                     }
                   })();
@@ -656,7 +674,10 @@ export default function Dashboard() {
                     <div className="flex items-baseline gap-4"><span className="section-index">06</span><h2 className="serif" style={{ fontWeight: 300 }}>Profile</h2></div>
                   </header>
                   <p style={{ color: "var(--ink-soft)" }}>
-                    For Faculty and Rep profiles, visit <a href="#/settings" style={{ color: "var(--gold)" }}>Settings →</a>
+                    For Faculty, Funder, and University Rep settings, visit <a href="#/settings" style={{ color: "var(--gold)" }}>Settings →</a>
+                    {session.role === "Funder" && (
+                      <> · Manage backed campaigns in <a href="#/funding" style={{ color: "var(--gold)" }}>Research Funding →</a></>
+                    )}
                   </p>
                 </section>
               )
@@ -695,7 +716,7 @@ function ApplicationView({ app, onClose }: { app: AppRow | null; onClose: () => 
       title={app.title}
       footer={
         <>
-          <a href={app.kind === "program" ? `#/programs/${app.id}` : `#/scholarships/${app.id}`} className="btn-ink btn-ghost"><span>Open {app.kind}</span></a>
+          <a href={app.kind === "program" ? `#/programs/${app.targetId}` : `#/scholarships/${app.targetId}`} className="btn-ink btn-ghost"><span>Open {app.kind}</span></a>
           <a href="#/messages" className="btn-ink"><span>Message admissions</span></a>
           <button onClick={onClose} className="btn-ink btn-gold"><span>Done</span></button>
         </>

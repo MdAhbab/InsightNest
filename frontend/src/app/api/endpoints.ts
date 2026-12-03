@@ -27,7 +27,7 @@ export interface AuthUser {
   id: number;
   fullName: string;
   email: string;
-  roles: string[]; // e.g. ["LEARNER"] | ["FACULTY"] | ["UNIVERSITY_REP"] | ["ADMIN"]
+  roles: string[]; // e.g. ["LEARNER"] | ["FACULTY"] | ["UNIVERSITY_REP"] | ["FUNDER"] | ["ADMIN"]
 }
 
 export interface AuthResponse {
@@ -40,7 +40,7 @@ export function authRegister(payload: {
   fullName: string;
   email: string;
   password: string;
-  role: "LEARNER" | "FACULTY" | "UNIVERSITY_REP";
+  role: "LEARNER" | "FACULTY" | "UNIVERSITY_REP" | "FUNDER";
 }): Promise<AuthResponse> {
   return apiAuthPost<AuthResponse>("/auth/register", payload);
 }
@@ -760,7 +760,10 @@ export type SavedItemType =
   | "SCHOLARSHIP"
   | "RESEARCH_PROJECT"
   | "WEBINAR"
-  | "RESOURCE";
+  | "RESOURCE"
+  | "BLOG_POST"
+  | "FUNDING_CAMPAIGN"
+  | "VENUE";
 
 export interface SavedItemDto {
   id: number;
