@@ -143,7 +143,7 @@ export default function FacultyDirectory() {
         meta={loading ? "Loading..." : `${filtered.length} of ${items.length} professors`}
       />
 
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-28 space-y-8">
+      <section className="max-w-[1280px] mx-auto px-5 sm:px-8 pb-28 space-y-8">
         {/* Single-Row Search & Filter Toolbar */}
         <BezelCard innerClassName="p-3 sm:p-4">
           <div className="flex flex-col lg:flex-row lg:items-center gap-3">

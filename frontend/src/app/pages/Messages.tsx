@@ -145,7 +145,7 @@ export default function Messages() {
         meta={totalUnread > 0 ? `${totalUnread} unread` : "All caught up"}
       />
 
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-28">
+      <section className="max-w-[1280px] mx-auto px-5 sm:px-8 pb-28">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Pane: Conversation List */}
           <aside className="lg:col-span-4">
