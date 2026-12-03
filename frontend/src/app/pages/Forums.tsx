@@ -1,38 +1,31 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowUp, CheckCircle2, MessageSquare, Search, Tag } from "lucide-react";
-import { PageIntro } from "../components/PageIntro";
+import { motion, useReducedMotion } from "motion/react";
+import { ArrowUp, CheckCircle2, MessageSquare, Search, X } from "lucide-react";
 import { ApiError } from "../api/client";
 import { fmtDate } from "../api/format";
-import { useSession } from "../providers/SessionProvider";
-import { useToast } from "../components/Toast";
 import {
-  forumThreadsListQa,
-  forumThreadsCreateQa,
-  forumThreadToggleUpvote,
-  parseThreadTags,
   ForumQaThreadDto,
+  forumThreadToggleUpvote,
+  forumThreadsCreateQa,
+  forumThreadsListQa,
+  parseThreadTags,
 } from "../api/forumQaApi";
+import { ActionDrawer } from "../components/ActionDrawer";
+import { BezelCard, CleanEmptyState, PillButton, PillLink } from "../components/DesignPrimitives";
+import { useToast } from "../components/Toast";
+import { useSession } from "../providers/SessionProvider";
+import { useRouter } from "../router";
 
 type StatusFilter = "all" | "answered" | "open";
 type SortMode = "recent" | "upvoted";
 
-function Skeleton() {
-  return (
-    <div className="py-4 space-y-6" aria-busy="true">
-      {Array.from({ length: 5 }).map((_, i) => (
-        <div key={i} className="py-6 border-b border-[var(--rule)] space-y-3">
-          <div className="h-3 rounded" style={{ background: "var(--rule-strong)", width: "22%", opacity: 0.55 }} />
-          <div className="h-6 rounded" style={{ background: "var(--rule-strong)", width: `${78 - i * 7}%`, opacity: 0.45 }} />
-          <div className="h-3 rounded" style={{ background: "var(--rule-strong)", width: "54%", opacity: 0.35 }} />
-        </div>
-      ))}
-    </div>
-  );
-}
+const FLUID_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
 export default function Forums() {
+  const { query: routeQuery } = useRouter();
   const { session } = useSession();
   const toast = useToast();
+  const reduceMotion = useReducedMotion();
 
   const [items, setItems] = useState<ForumQaThreadDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -41,8 +34,8 @@ export default function Forums() {
 
   // Filtering & sorting state
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [activeTag, setActiveTag] = useState<string>("");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [activeTag, setActiveTag] = useState<string>(routeQuery.get("tag") ?? "");
+  const [searchQuery, setSearchQuery] = useState(routeQuery.get("q") ?? "");
   const [sortMode, setSortMode] = useState<SortMode>("recent");
 
   // Compose drawer state
@@ -61,7 +54,7 @@ export default function Forums() {
       const data = await forumThreadsListQa({ page: 0, size: 50 });
       setItems(data.content);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Failed to load threads.");
+      setError(e instanceof ApiError ? e.message : "Failed to load forum threads.");
     } finally {
       setLoading(false);
     }
@@ -76,7 +69,7 @@ export default function Forums() {
     [items]
   );
 
-  const allTags = useMemo(() => {
+  const topTags = useMemo(() => {
     const counts = new Map<string, { label: string; count: number }>();
     for (const thread of items) {
       for (const tag of parseThreadTags(thread.tags)) {
@@ -91,7 +84,7 @@ export default function Forums() {
     }
     return Array.from(counts.values())
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
-      .slice(0, 14);
+      .slice(0, 10);
   }, [items]);
 
   const filteredItems = useMemo(() => {
@@ -120,16 +113,13 @@ export default function Forums() {
     });
     if (sortMode === "upvoted") {
       return [...list].sort(
-        (a, b) => (b.upvoteCount ?? 0) - (a.upvoteCount ?? 0) || (b.replyCount ?? 0) - (a.replyCount ?? 0)
+        (a, b) =>
+          (b.upvoteCount ?? 0) - (a.upvoteCount ?? 0) ||
+          (b.replyCount ?? 0) - (a.replyCount ?? 0)
       );
     }
     return list;
   }, [items, statusFilter, activeTag, searchQuery, sortMode]);
-
-  const scrollToThread = (id: number) => {
-    const el = document.getElementById(`thread-${id}`);
-    if (el) el.scrollIntoView({ behavior: "smooth" });
-  };
 
   const handleUpvote = async (threadId: number) => {
     if (!session.signedIn) {
@@ -155,470 +145,499 @@ export default function Forums() {
     }
   };
 
-  const handleCompose = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCompose = async () => {
     if (!composeTitle.trim() || !composeBody.trim()) {
-      setComposeError("Title and body are required.");
+      setComposeError("Title and question body are required.");
       return;
     }
     setComposePending(true);
     setComposeError("");
     try {
-      await forumThreadsCreateQa({
+      const created = await forumThreadsCreateQa({
         title: composeTitle.trim(),
         body: composeBody.trim(),
         category: composeCategory.trim() || undefined,
         tags: composeTags.trim() || undefined,
       });
-      toast("Thread posted.", "ok");
+      toast("Question posted.", "ok");
       setComposing(false);
       setComposeTitle("");
       setComposeCategory("");
       setComposeTags("");
       setComposeBody("");
       load();
+      if (created?.id) {
+        window.location.hash = `#/forums/${created.id}`;
+      }
     } catch (e) {
-      setComposeError(e instanceof ApiError ? e.message : "Failed to post thread.");
+      setComposeError(e instanceof ApiError ? e.message : "Failed to post question.");
     } finally {
       setComposePending(false);
     }
   };
 
+  const resetFilters = () => {
+    setStatusFilter("all");
+    setActiveTag("");
+    setSearchQuery("");
+  };
+
   const hasFilters = statusFilter !== "all" || activeTag !== "" || searchQuery.trim() !== "";
 
   return (
-    <>
-      <PageIntro
-        index="06"
-        kicker="THE CORRESPONDENCE · ACADEMIC Q&A"
-        title={<>Letters &amp; peer answers.</>}
-        lede="A structured scholarly forum kept in the manner of a printed letters page — topic-tagged, peer-upvoted, and marked with verified faculty and author solutions."
-        meta={
-          loading
-            ? "LOADING…"
-            : `${items.length} THREADS · ${answeredCount} VERIFIED SOLUTIONS`
-        }
-      />
+    <main className="min-h-[100dvh] pt-28 sm:pt-32 pb-24">
+      <div className="max-w-[1040px] mx-auto px-5 sm:px-8">
+        {/* Clean Editorial Q&A Header */}
+        <motion.header
+          initial={reduceMotion ? false : { opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, ease: FLUID_EASE }}
+          className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-[var(--rule)]"
+        >
+          <div className="max-w-[60ch]">
+            <h1 className="text-3xl sm:text-5xl font-bold tracking-tight leading-[1.08] text-[var(--ink)]">
+              Academic Q&amp;A
+            </h1>
+            <p className="mt-3 text-base text-[var(--ink-soft)] leading-relaxed">
+              Ask methodology questions, compare experimental setups, and find verified answers from faculty and peers.
+            </p>
+          </div>
 
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32 grid grid-cols-12 gap-6 md:gap-10">
-        <aside className="col-span-12 md:col-span-3 md:sticky md:top-28 self-start space-y-8">
-          <div>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <a
+              href="#/blogs"
+              className="rounded-full px-4 py-2.5 text-sm font-medium text-[var(--ink-soft)] hover:text-[var(--ink)] hover:bg-[var(--paper-deep)] transition-colors"
+            >
+              Academic blogs
+            </a>
             {session.signedIn ? (
-              <button
-                type="button"
-                onClick={() => setComposing((c) => !c)}
-                className="btn-ink btn-gold w-full justify-center"
-              >
-                <span>{composing ? "Close compose" : "Ask or compose letter"}</span>
-              </button>
+              <PillButton variant="accent" onClick={() => setComposing(true)}>
+                Ask a question
+              </PillButton>
             ) : (
-              <a href="#/login?next=/forums" className="btn-ink w-full justify-center">
-                <span>Sign in to compose</span>
-              </a>
+              <PillLink href="#/login?next=/forums" variant="accent">
+                Ask a question
+              </PillLink>
             )}
           </div>
+        </motion.header>
 
-          <div className="border-t border-[var(--rule)] pt-5">
-            <div className="mono" style={{ color: "var(--ink-faint)" }}>RESOLUTION</div>
-            <div className="mt-3 flex flex-col gap-1.5">
-              {(
-                [
-                  { id: "all", label: "All discussions", count: items.length },
-                  { id: "answered", label: "Verified solution", count: answeredCount },
-                  { id: "open", label: "Open questions", count: items.length - answeredCount },
-                ] as const
-              ).map((opt) => {
-                const active = statusFilter === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setStatusFilter(opt.id)}
-                    className="flex items-center justify-between px-3 py-2 text-left text-xs border transition-colors"
-                    style={{
-                      background: active ? "var(--paper-raised)" : "transparent",
-                      borderColor: active ? "var(--gold)" : "var(--rule)",
-                      color: active ? "var(--ink)" : "var(--ink-soft)",
-                    }}
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      {opt.id === "answered" && (
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--moss)" }} aria-hidden="true" />
-                      )}
-                      {opt.label}
-                    </span>
-                    <span className="mono tabular" style={{ color: active ? "var(--gold)" : "var(--ink-faint)" }}>
-                      {opt.count}
-                    </span>
-                  </button>
-                );
-              })}
+        {/* Decluttered Filter & Search Bar */}
+        <div className="mt-7 space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            {/* Search Input */}
+            <div className="relative flex-1 min-w-0 md:max-w-md">
+              <Search
+                className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--ink-faint)]"
+                strokeWidth={1.65}
+                aria-hidden="true"
+              />
+              <input
+                aria-label="Search forum questions"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search questions, methods, or authors..."
+                className="w-full h-11 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] pl-11 pr-10 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none transition-colors focus:border-[var(--oxford)]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-[var(--ink-faint)] hover:text-[var(--ink)]"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.65} />
+                </button>
+              )}
             </div>
-          </div>
 
-          {allTags.length > 0 && (
-            <div className="border-t border-[var(--rule)] pt-5">
-              <div className="flex items-center justify-between">
-                <span className="mono inline-flex items-center gap-1.5" style={{ color: "var(--ink-faint)" }}>
-                  <Tag className="h-3 w-3" aria-hidden="true" /> TOPIC TAGS
-                </span>
-                {activeTag && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTag("")}
-                    className="mono hover:underline"
-                    style={{ color: "var(--gold)", fontSize: 10 }}
-                  >
-                    CLEAR
-                  </button>
-                )}
-              </div>
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {allTags.map((tag) => {
-                  const selected = activeTag.toLowerCase() === tag.label.toLowerCase();
+            {/* Resolution + Sort Controls */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div
+                role="group"
+                aria-label="Filter by status"
+                className="inline-flex items-center rounded-full p-1 bg-[var(--paper-deep)]"
+              >
+                {(
+                  [
+                    { id: "all", label: "All", count: items.length },
+                    { id: "answered", label: "Solved", count: answeredCount },
+                    { id: "open", label: "Open", count: Math.max(0, items.length - answeredCount) },
+                  ] as const
+                ).map((opt) => {
+                  const active = statusFilter === opt.id;
                   return (
                     <button
-                      key={tag.label}
+                      key={opt.id}
                       type="button"
-                      onClick={() => setActiveTag(selected ? "" : tag.label)}
-                      className="px-2.5 py-1 text-xs border transition-colors"
+                      onClick={() => setStatusFilter(opt.id)}
+                      aria-pressed={active}
+                      className="rounded-full px-3.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 transition-all"
                       style={{
-                        background: selected ? "var(--oxford)" : "var(--paper-raised)",
-                        borderColor: selected ? "var(--oxford)" : "var(--rule-strong)",
-                        color: selected ? "var(--paper)" : "var(--ink-soft)",
+                        background: active ? "var(--paper-raised)" : "transparent",
+                        color: active ? "var(--ink)" : "var(--ink-soft)",
+                        boxShadow: active ? "var(--bezel-shadow)" : "none",
                       }}
                     >
-                      #{tag.label}
+                      <span>{opt.label}</span>
+                      <span className="text-[11px] text-[var(--ink-faint)] tabular">{opt.count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                role="group"
+                aria-label="Sort questions"
+                className="inline-flex items-center rounded-full p-1 bg-[var(--paper-deep)]"
+              >
+                {(
+                  [
+                    { id: "recent", label: "Recent" },
+                    { id: "upvoted", label: "Top upvoted" },
+                  ] as const
+                ).map((mode) => {
+                  const active = sortMode === mode.id;
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setSortMode(mode.id)}
+                      aria-pressed={active}
+                      className="rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all"
+                      style={{
+                        background: active ? "var(--paper-raised)" : "transparent",
+                        color: active ? "var(--ink)" : "var(--ink-soft)",
+                        boxShadow: active ? "var(--bezel-shadow)" : "none",
+                      }}
+                    >
+                      {mode.label}
                     </button>
                   );
                 })}
               </div>
             </div>
-          )}
-
-          <div className="border-t border-[var(--rule)] pt-5 hidden md:block">
-            <div className="mono" style={{ color: "var(--ink-faint)" }}>INDEX</div>
-            <ul className="mt-3 space-y-2">
-              {filteredItems.slice(0, 12).map((t, i) => (
-                <li key={t.id} className="text-sm">
-                  <button
-                    type="button"
-                    className="flex gap-3 hover:text-[var(--gold)] w-full text-left"
-                    onClick={() => scrollToThread(t.id)}
-                  >
-                    <span className="mono tabular" style={{ color: "var(--gold)" }}>
-                      {String(i + 1).padStart(2, "0")}
-                    </span>
-                    <span className="truncate">{t.title}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </aside>
-
-        <div className="col-span-12 md:col-span-9">
-          {/* Compose drawer — signed-in only */}
-          {composing && session.signedIn && (
-            <div
-              className="mb-8 p-6 border border-[var(--rule-strong)]"
-              style={{ background: "var(--paper-raised)" }}
-            >
-              <div className="mono mb-4" style={{ color: "var(--gold)" }}>NEW ACADEMIC THREAD</div>
-              <form className="space-y-4" onSubmit={handleCompose}>
-                <ComposeField label="Title" value={composeTitle} onChange={setComposeTitle} />
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <ComposeField
-                    label="Category (e.g. Methodology, Admissions)"
-                    value={composeCategory}
-                    onChange={setComposeCategory}
-                  />
-                  <ComposeField
-                    label="Academic tags (comma-separated, e.g. Machine Learning, Climate)"
-                    value={composeTags}
-                    onChange={setComposeTags}
-                  />
-                </div>
-                <ComposeField label="Question or letter body" value={composeBody} onChange={setComposeBody} textarea />
-                {composeError && (
-                  <div className="mono" style={{ color: "var(--oxblood)", fontSize: 10 }}>
-                    {composeError}
-                  </div>
-                )}
-                <div className="flex gap-3 justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setComposing(false)}
-                    className="btn-ink btn-ghost"
-                  >
-                    <span>Cancel</span>
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={composePending}
-                    className="btn-ink btn-gold"
-                    style={{ opacity: composePending ? 0.65 : 1 }}
-                  >
-                    <span>{composePending ? "Posting…" : "Post thread"}</span>
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* Filter & sort bar */}
-          <div
-            className="mb-6 p-4 border border-[var(--rule)] flex flex-col sm:flex-row gap-3 sm:items-center justify-between"
-            style={{ background: "var(--paper-raised)" }}
-          >
-            <div className="flex items-center gap-2.5 flex-1 min-w-0 border border-[var(--rule-strong)] px-3 py-2" style={{ background: "var(--paper)" }}>
-              <Search className="h-4 w-4 shrink-0" style={{ color: "var(--ink-faint)" }} aria-hidden="true" />
-              <input
-                aria-label="Filter forum threads"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search questions, tags, methodology, authors…"
-                className="w-full text-sm outline-none bg-transparent"
-              />
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="mono" style={{ color: "var(--ink-faint)", fontSize: 10 }}>SORT</span>
-              <button
-                type="button"
-                onClick={() => setSortMode("recent")}
-                className="px-3 py-1.5 text-xs border transition-colors"
-                style={{
-                  background: sortMode === "recent" ? "var(--ink)" : "transparent",
-                  borderColor: sortMode === "recent" ? "var(--ink)" : "var(--rule-strong)",
-                  color: sortMode === "recent" ? "var(--paper)" : "var(--ink-soft)",
-                }}
-              >
-                Recent
-              </button>
-              <button
-                type="button"
-                onClick={() => setSortMode("upvoted")}
-                className="px-3 py-1.5 text-xs border transition-colors"
-                style={{
-                  background: sortMode === "upvoted" ? "var(--ink)" : "transparent",
-                  borderColor: sortMode === "upvoted" ? "var(--ink)" : "var(--rule-strong)",
-                  color: sortMode === "upvoted" ? "var(--paper)" : "var(--ink-soft)",
-                }}
-              >
-                Top upvoted
-              </button>
-            </div>
           </div>
 
-          {loading && <Skeleton />}
+          {/* Topic Tag Pills */}
+          {topTags.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {topTags.map((tag) => {
+                const selected = activeTag.toLowerCase() === tag.label.toLowerCase();
+                return (
+                  <button
+                    key={tag.label}
+                    type="button"
+                    onClick={() => setActiveTag(selected ? "" : tag.label)}
+                    aria-pressed={selected}
+                    className="rounded-full px-3 py-1.5 text-xs font-medium transition-all active:scale-[0.98]"
+                    style={{
+                      background: selected ? "var(--oxford)" : "var(--paper-raised)",
+                      color: selected ? "var(--primary-foreground)" : "var(--ink-soft)",
+                      boxShadow: selected ? "none" : "inset 0 0 0 1px var(--rule-strong)",
+                    }}
+                  >
+                    #{tag.label}
+                  </button>
+                );
+              })}
 
-          {!loading && error && (
-            <div className="py-10 flex flex-col items-center gap-4">
-              <div className="mono" style={{ color: "var(--oxblood)", fontSize: 11 }}>{error}</div>
-              <button type="button" onClick={load} className="btn-ink btn-ghost">
-                <span>Retry</span>
-              </button>
-            </div>
-          )}
-
-          {!loading && !error && filteredItems.length === 0 && (
-            <div className="py-14 px-6 border border-[var(--rule)] text-center space-y-4" style={{ background: "var(--paper-raised)" }}>
-              <div className="mono" style={{ color: "var(--ink-faint)" }}>
-                {hasFilters
-                  ? "No threads match the active filters."
-                  : "No threads yet. Be the first to write in."}
-              </div>
               {hasFilters && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setStatusFilter("all");
-                    setActiveTag("");
-                    setSearchQuery("");
-                  }}
-                  className="btn-ink btn-ghost"
+                  onClick={resetFilters}
+                  className="rounded-full px-3 py-1.5 text-xs font-medium text-[var(--ink-soft)] hover:text-[var(--oxford)] transition-colors"
                 >
-                  <span>Clear filters</span>
+                  Clear filters
                 </button>
               )}
             </div>
           )}
+        </div>
 
-          {!loading && !error && filteredItems.length > 0 && (
-            <ul>
-              {filteredItems.map((t, i) => {
-                const tags = parseThreadTags(t.tags);
-                const isAnswered = t.acceptedCommentId != null;
-                const upvoted = Boolean(t.upvotedByMe);
-                const upvoteCount = t.upvoteCount ?? 0;
-                const upvotePending = Boolean(upvotingIds[t.id]);
+        {/* Q&A Double-Bezel List */}
+        <div className="mt-8 space-y-4">
+          {loading ? (
+            <div className="space-y-4" aria-busy="true">
+              {[0, 1, 2, 3].map((i) => (
+                <BezelCard key={i} innerClassName="p-5 sm:p-6">
+                  <div className="flex items-start gap-4 sm:gap-5 motion-safe:animate-pulse">
+                    <div className="h-14 w-13 shrink-0 rounded-2xl bg-[var(--paper-deep)]" />
+                    <div className="flex-1 space-y-3">
+                      <div className="h-3.5 w-32 rounded-full bg-[var(--paper-deep)]" />
+                      <div className="h-6 w-3/4 rounded-lg bg-[var(--paper-deep)]" />
+                      <div className="flex gap-2 pt-1">
+                        <div className="h-6 w-16 rounded-full bg-[var(--paper-deep)]" />
+                        <div className="h-6 w-20 rounded-full bg-[var(--paper-deep)]" />
+                      </div>
+                    </div>
+                  </div>
+                </BezelCard>
+              ))}
+            </div>
+          ) : error ? (
+            <CleanEmptyState
+              title="Unable to load discussions"
+              description={error}
+              action={
+                <PillButton variant="primary" withIcon={false} onClick={load}>
+                  Try again
+                </PillButton>
+              }
+            />
+          ) : filteredItems.length === 0 ? (
+            <CleanEmptyState
+              title={hasFilters ? "No questions match your filters" : "No questions yet"}
+              description={
+                hasFilters
+                  ? "Try adjusting your search query or clearing the status and tag filters."
+                  : "Start the first academic discussion by asking a research or methodology question."
+              }
+              action={
+                hasFilters ? (
+                  <PillButton variant="primary" withIcon={false} onClick={resetFilters}>
+                    Clear filters
+                  </PillButton>
+                ) : session.signedIn ? (
+                  <PillButton variant="accent" onClick={() => setComposing(true)}>
+                    Ask a question
+                  </PillButton>
+                ) : undefined
+              }
+            />
+          ) : (
+            filteredItems.map((thread, idx) => {
+              const tags = parseThreadTags(thread.tags).slice(0, 3);
+              const isSolved = thread.acceptedCommentId != null;
+              const upvoted = Boolean(thread.upvotedByMe);
+              const upvoteCount = thread.upvoteCount ?? 0;
+              const upvotePending = Boolean(upvotingIds[thread.id]);
+              const replyCount = thread.replyCount ?? 0;
+              const authorName = thread.author?.fullName ?? "Scholar";
 
-                return (
-                  <li
-                    id={`thread-${t.id}`}
-                    key={t.id}
-                    className="py-7 border-b border-[var(--rule)] grid grid-cols-12 gap-4 sm:gap-6 items-start"
-                  >
-                    {/* Live Upvote Column */}
-                    <div className="col-span-3 sm:col-span-2 md:col-span-1 flex flex-col items-center gap-2">
+              return (
+                <motion.article
+                  key={thread.id}
+                  id={`thread-${thread.id}`}
+                  initial={reduceMotion ? false : { opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.38, delay: Math.min(idx * 0.035, 0.2), ease: FLUID_EASE }}
+                >
+                  <BezelCard interactive innerClassName="p-5 sm:p-6">
+                    <div className="flex items-start gap-4 sm:gap-5">
+                      {/* Compact Left Upvote Pill */}
                       <button
                         type="button"
-                        onClick={() => handleUpvote(t.id)}
+                        onClick={() => handleUpvote(thread.id)}
                         disabled={upvotePending}
                         aria-pressed={upvoted}
-                        aria-label={upvoted ? `Remove upvote (${upvoteCount})` : `Upvote thread (${upvoteCount})`}
-                        className="w-12 py-2.5 flex flex-col items-center justify-center gap-1 border transition-colors"
+                        aria-label={
+                          upvoted
+                            ? `Remove upvote (${upvoteCount})`
+                            : `Upvote question (${upvoteCount})`
+                        }
+                        className="shrink-0 w-13 py-2.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-all active:scale-[0.96]"
                         style={{
                           background: upvoted
-                            ? "color-mix(in srgb, var(--gold) 14%, var(--paper-raised))"
-                            : "var(--paper-raised)",
-                          borderColor: upvoted ? "var(--gold)" : "var(--rule-strong)",
-                          color: upvoted ? "var(--gold)" : "var(--ink-soft)",
-                          opacity: upvotePending ? 0.65 : 1,
+                            ? "color-mix(in srgb, var(--oxford) 12%, var(--paper-raised))"
+                            : "var(--paper-deep)",
+                          color: upvoted ? "var(--oxford)" : "var(--ink-soft)",
+                          boxShadow: upvoted
+                            ? "inset 0 0 0 1px color-mix(in srgb, var(--oxford) 35%, transparent)"
+                            : "inset 0 0 0 1px var(--rule)",
+                          opacity: upvotePending ? 0.6 : 1,
                         }}
                       >
-                        <ArrowUp className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span className="mono tabular" style={{ color: upvoted ? "var(--gold)" : "var(--ink)", fontSize: 11 }}>
+                        <ArrowUp className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                        <span
+                          className="text-xs font-bold tabular"
+                          style={{ color: upvoted ? "var(--oxford)" : "var(--ink)" }}
+                        >
                           {upvoteCount}
                         </span>
                       </button>
-                      <span className="mono tabular hidden sm:inline" style={{ color: "var(--ink-faint)", fontSize: 10 }}>
-                        {String(i + 1).padStart(2, "0")}
-                      </span>
-                    </div>
 
-                    {/* Thread Content Column */}
-                    <div className="col-span-9 sm:col-span-10 md:col-span-8 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {t.category && (
-                          <span
-                            className="mono px-2 py-0.5 border"
-                            style={{
-                              borderColor: "var(--rule-strong)",
-                              color: "var(--ink-soft)",
-                              fontSize: 10,
-                            }}
-                          >
-                            {t.category}
+                      {/* Main Question Content */}
+                      <div className="flex-1 min-w-0">
+                        {/* Metadata + Solved Emerald Pill */}
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          {isSolved && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold"
+                              style={{
+                                background: "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
+                                color: "var(--moss)",
+                                boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--moss) 32%, transparent)",
+                              }}
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                              Solved
+                            </span>
+                          )}
+                          {thread.category && (
+                            <span className="font-medium text-[var(--oxford)]">{thread.category}</span>
+                          )}
+                          {thread.category && (
+                            <span className="text-[var(--ink-faint)]" aria-hidden="true">
+                              ·
+                            </span>
+                          )}
+                          <span className="text-[var(--ink-soft)]">{authorName}</span>
+                          <span className="text-[var(--ink-faint)]" aria-hidden="true">
+                            ·
                           </span>
-                        )}
-                        {isAnswered && (
-                          <span
-                            className="mono inline-flex items-center gap-1 px-2 py-0.5 border"
-                            style={{
-                              borderColor: "color-mix(in srgb, var(--moss) 55%, var(--rule))",
-                              background: "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
-                              color: "var(--moss)",
-                              fontSize: 10,
-                            }}
-                          >
-                            <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                            VERIFIED SOLUTION
+                          <span className="text-[var(--ink-faint)]">
+                            {fmtDate(thread.lastReplyAt ?? thread.createdAt)}
                           </span>
-                        )}
-                      </div>
-
-                      <a href={`#/forums/${t.id}`} className="block group mt-2">
-                        <h3
-                          className="serif group-hover:text-[var(--gold)] transition-colors"
-                          style={{
-                            fontSize: "clamp(1.25rem, 2.1vw, 1.7rem)",
-                            fontWeight: 400,
-                            lineHeight: 1.2,
-                          }}
-                        >
-                          {t.title}
-                        </h3>
-                      </a>
-
-                      <p className="mt-2.5 text-sm max-w-[64ch]" style={{ color: "var(--ink-soft)" }}>
-                        Opened by <em style={{ color: "var(--ink)" }}>{t.author?.fullName ?? "—"}</em> · Last activity{" "}
-                        {fmtDate(t.lastReplyAt ?? t.createdAt)}.
-                      </p>
-
-                      {tags.length > 0 && (
-                        <div className="mt-3 flex flex-wrap gap-1.5">
-                          {tags.map((tag) => {
-                            const selected = activeTag.toLowerCase() === tag.toLowerCase();
-                            return (
-                              <button
-                                key={tag}
-                                type="button"
-                                onClick={() => setActiveTag(selected ? "" : tag)}
-                                className="px-2 py-0.5 text-xs border transition-colors"
-                                style={{
-                                  background: selected ? "var(--oxford)" : "var(--paper-raised)",
-                                  borderColor: selected ? "var(--oxford)" : "var(--rule)",
-                                  color: selected ? "var(--paper)" : "var(--oxford)",
-                                }}
-                              >
-                                #{tag}
-                              </button>
-                            );
-                          })}
                         </div>
-                      )}
-                    </div>
 
-                    {/* Metrics & Link Column */}
-                    <div
-                      className="col-span-12 md:col-span-3 md:text-right flex md:flex-col items-center md:items-end justify-between gap-2 mono"
-                      style={{ color: "var(--ink-soft)", fontSize: 11 }}
-                    >
-                      <div className="inline-flex items-center gap-1.5 tabular" style={{ color: "var(--ink)" }}>
-                        <MessageSquare className="h-3.5 w-3.5" style={{ color: "var(--gold)" }} aria-hidden="true" />
-                        {t.replyCount ?? 0} REPLIES
+                        {/* Bold Question Title */}
+                        <h2 className="mt-2 text-lg sm:text-xl font-bold tracking-tight leading-snug text-[var(--ink)]">
+                          <a
+                            href={`#/forums/${thread.id}`}
+                            className="hover:text-[var(--oxford)] transition-colors"
+                          >
+                            {thread.title}
+                          </a>
+                        </h2>
+
+                        {/* Up to 3 Topic Tags + Reply Count */}
+                        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {tags.map((tag) => {
+                              const selected = activeTag.toLowerCase() === tag.toLowerCase();
+                              return (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  onClick={() => setActiveTag(selected ? "" : tag)}
+                                  className="rounded-full px-3 py-1 text-xs font-medium transition-colors"
+                                  style={{
+                                    background: selected
+                                      ? "color-mix(in srgb, var(--oxford) 12%, var(--paper-raised))"
+                                      : "var(--paper-deep)",
+                                    color: selected ? "var(--oxford)" : "var(--ink-soft)",
+                                  }}
+                                >
+                                  #{tag}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <a
+                            href={`#/forums/${thread.id}`}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-soft)] hover:text-[var(--oxford)] tabular transition-colors"
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
+                            <span>
+                              {replyCount} {replyCount === 1 ? "reply" : "replies"}
+                            </span>
+                          </a>
+                        </div>
                       </div>
-                      <div style={{ color: "var(--ink-faint)", fontSize: 10 }}>
-                        {fmtDate(t.lastReplyAt ?? t.createdAt)}
-                      </div>
-                      <a
-                        href={`#/forums/${t.id}`}
-                        className="hover:text-[var(--gold)] transition-colors"
-                        style={{ color: "var(--oxford)", fontSize: 10 }}
-                      >
-                        OPEN THREAD →
-                      </a>
                     </div>
-                  </li>
-                );
-              })}
-            </ul>
+                  </BezelCard>
+                </motion.article>
+              );
+            })
           )}
         </div>
-      </section>
-    </>
-  );
-}
+      </div>
 
-function ComposeField({
-  label,
-  value,
-  onChange,
-  textarea = false,
-}: {
-  label: string;
-  value: string;
-  onChange: (s: string) => void;
-  textarea?: boolean;
-}) {
-  return (
-    <div className={"field-underline " + (value ? "has-value" : "")}>
-      <label>{label}</label>
-      {textarea ? (
-        <textarea
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          rows={6}
-          style={{
-            resize: "vertical",
-            fontFamily: "var(--font-serif)",
-            fontSize: "1.0625rem",
-          }}
-        />
-      ) : (
-        <input value={value} onChange={(e) => onChange(e.target.value)} />
-      )}
-    </div>
+      {/* Ask a Question ActionDrawer */}
+      <ActionDrawer
+        open={composing}
+        onClose={() => setComposing(false)}
+        kicker="Academic Q&A"
+        title="Ask a question"
+        footer={
+          <>
+            <PillButton variant="ghost" onClick={() => setComposing(false)}>
+              Cancel
+            </PillButton>
+            <PillButton
+              variant="accent"
+              withIcon={false}
+              disabled={composePending}
+              onClick={handleCompose}
+            >
+              {composePending ? "Posting..." : "Post question"}
+            </PillButton>
+          </>
+        }
+      >
+        <div className="space-y-6">
+          {composeError && (
+            <div
+              role="alert"
+              className="rounded-xl px-4 py-3 text-sm font-medium"
+              style={{
+                background: "color-mix(in srgb, var(--oxblood) 10%, var(--paper-raised))",
+                color: "var(--oxblood)",
+                boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--oxblood) 30%, transparent)",
+              }}
+            >
+              {composeError}
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <label htmlFor="forum-title" className="block text-sm font-medium text-[var(--ink)]">
+              Question title
+            </label>
+            <input
+              id="forum-title"
+              value={composeTitle}
+              onChange={(e) => setComposeTitle(e.target.value)}
+              placeholder="How do you validate out-of-distribution climate time series?"
+              className="w-full h-11 rounded-xl border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none focus:border-[var(--oxford)]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <label htmlFor="forum-category" className="block text-sm font-medium text-[var(--ink)]">
+                Category
+              </label>
+              <input
+                id="forum-category"
+                value={composeCategory}
+                onChange={(e) => setComposeCategory(e.target.value)}
+                placeholder="e.g. Methodology, Admissions"
+                className="w-full h-11 rounded-xl border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none focus:border-[var(--oxford)]"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label htmlFor="forum-tags" className="block text-sm font-medium text-[var(--ink)]">
+                Topic tags
+              </label>
+              <input
+                id="forum-tags"
+                value={composeTags}
+                onChange={(e) => setComposeTags(e.target.value)}
+                placeholder="Comma-separated, e.g. ml, statistics"
+                className="w-full h-11 rounded-xl border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none focus:border-[var(--oxford)]"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="forum-body" className="block text-sm font-medium text-[var(--ink)]">
+              Question details
+            </label>
+            <textarea
+              id="forum-body"
+              rows={7}
+              value={composeBody}
+              onChange={(e) => setComposeBody(e.target.value)}
+              placeholder="Include your experimental context, assumptions, and what you have tried so far..."
+              className="w-full rounded-xl border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-3.5 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none focus:border-[var(--oxford)]"
+            />
+          </div>
+        </div>
+      </ActionDrawer>
+    </main>
   );
 }
