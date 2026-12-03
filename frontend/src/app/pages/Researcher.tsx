@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { PageIntro } from "../components/PageIntro";
 import { InsightChart } from "../components/AcademicInsights";
+import { FacultyMaterialsManager } from "../components/FacultyMaterialsManager";
 import { SplitFlap } from "../components/SplitFlap";
 import { ActionDrawer, Confirm, DField, DGrid, DSection } from "../components/ActionDrawer";
 import { useToast } from "../components/Toast";
@@ -42,9 +43,10 @@ function saveExam(e: ExamSection[]) {
 const TABS = [
   { k: "openings",   label: "Research projects", idx: "01" },
   { k: "applicants", label: "Collaboration requests", idx: "02" },
-  { k: "exam",       label: "Screening template (local)", idx: "03" },
-  { k: "inbox",      label: "Messages", idx: "04" },
-  { k: "profile",    label: "Academic profile", idx: "05" },
+  { k: "works",      label: "Uploaded works & gate", idx: "03" },
+  { k: "exam",       label: "Screening template (local)", idx: "04" },
+  { k: "inbox",      label: "Messages", idx: "05" },
+  { k: "profile",    label: "Academic profile", idx: "06" },
 ] as const;
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -206,6 +208,19 @@ export default function Researcher() {
               </li>
             ))}
           </ul>
+
+          <div className="border border-[var(--rule)] bg-[var(--paper-raised)] p-4 space-y-2.5">
+            <div className="mono" style={{ color: "var(--gold)", fontSize: 10 }}>RESEARCHER TOOLS</div>
+            <a href={session.user?.id ? `#/faculty/${session.user.id}` : "#/faculty"} className="flex items-center justify-between py-1.5 text-sm border-b border-[var(--rule)] hover:text-[var(--gold)]">
+              <span>Public Faculty Hub</span><span>→</span>
+            </a>
+            <a href="#/publishing" className="flex items-center justify-between py-1.5 text-sm border-b border-[var(--rule)] hover:text-[var(--gold)]">
+              <span>Publishing &amp; Venue Studio</span><span>→</span>
+            </a>
+            <a href="#/funding" className="flex items-center justify-between py-1.5 text-sm hover:text-[var(--gold)]">
+              <span>Pitch Research Funding</span><span>→</span>
+            </a>
+          </div>
         </aside>
 
         <div className="col-span-12 md:col-span-9 space-y-8">
@@ -238,8 +253,13 @@ export default function Researcher() {
                   loading={applicantsLoading} error={applicantsError} onRetry={loadApplicants} />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 border border-[var(--rule)] bg-[var(--paper-raised)] p-5">
-                <div><h2 className="!text-xl">The next step for your research</h2><p className="mt-2 !text-sm text-[var(--ink-soft)]">Review interested collaborators or discover projects across the academic community.</p></div>
-                <div className="flex flex-wrap gap-3"><button onClick={() => setTab("applicants")} className="min-h-11 border border-[var(--rule-strong)] px-4 text-sm focus-visible:ring-2">Review requests ({applicantsLoading || applicantsError ? "—" : pendingApplicants})</button><a href="#/research" className="inline-flex min-h-11 items-center border border-[var(--rule-strong)] px-4 text-sm focus-visible:ring-2">Discover research →</a></div>
+                <div><h2 className="!text-xl">The next step for your research</h2><p className="mt-2 !text-sm text-[var(--ink-soft)]">Upload prerequisite readings, match target journals, pitch funded labs, or review incoming collaborator requests.</p></div>
+                <div className="flex flex-wrap gap-2.5">
+                  <button onClick={() => setTab("works")} className="min-h-11 border border-[var(--gold)] px-4 text-sm font-semibold text-[var(--gold)] focus-visible:ring-2">Required readings &amp; works</button>
+                  <button onClick={() => setTab("applicants")} className="min-h-11 border border-[var(--rule-strong)] px-4 text-sm focus-visible:ring-2">Review requests ({applicantsLoading || applicantsError ? "—" : pendingApplicants})</button>
+                  <a href="#/publishing" className="inline-flex min-h-11 items-center border border-[var(--rule-strong)] px-4 text-sm focus-visible:ring-2">Publishing Studio →</a>
+                  <a href="#/funding" className="inline-flex min-h-11 items-center border border-[var(--rule-strong)] px-4 text-sm focus-visible:ring-2">Funding Hub →</a>
+                </div>
               </div>
               <header className="flex items-end justify-between pb-4 border-b border-[var(--rule)] gap-3 flex-wrap">
                 <div className="flex items-baseline gap-4"><span className="section-index">01</span><h2 className="serif" style={{ fontWeight: 300 }}>Open positions</h2></div>
@@ -323,7 +343,7 @@ export default function Researcher() {
                         <button onClick={() => setConfirmReview({ req: a, status: "APPROVED" })} className="px-2 py-1 border border-[var(--rule-strong)] hover:border-[var(--gold)] hover:text-[var(--gold)]">SHORTLIST</button>
                         <button onClick={() => setConfirmReview({ req: a, status: "REJECTED" })} className="px-2 py-1 border border-[var(--rule-strong)] hover:border-[var(--oxblood)] hover:text-[var(--oxblood)]">DECLINE</button>
                       </div>
-                      <a href="#/messages" className="mono" style={{ color: "var(--gold)", fontSize: 10 }}>SEND LETTER →</a>
+                      <a href={a.requester?.id ? `#/messages/new?recipientId=${a.requester.id}` : "#/messages"} className="mono" style={{ color: "var(--gold)", fontSize: 10 }}>SEND LETTER →</a>
                     </div>
                   </li>
                 ))}
@@ -331,11 +351,32 @@ export default function Researcher() {
             </section>
           )}
 
+          {/* ── REQUIRED READINGS & UPLOADED WORKS TAB ── */}
+          {tab === "works" && (
+            <section className="space-y-6">
+              <header className="flex items-end justify-between pb-4 border-b border-[var(--rule)] gap-3 flex-wrap">
+                <div className="flex items-baseline gap-4">
+                  <span className="section-index">03</span>
+                  <h2 className="serif" style={{ fontWeight: 300 }}>Required readings &amp; uploaded works</h2>
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  <a href={session.user?.id ? `#/faculty/${session.user.id}` : "#/faculty"} className="mono hover:underline" style={{ color: "var(--gold)" }}>
+                    PREVIEW PUBLIC HUB →
+                  </a>
+                </div>
+              </header>
+              <p className="!text-sm" style={{ color: "var(--ink-soft)" }}>
+                Upload papers, preprints, and lab reading guides. Materials marked <strong>required for contact</strong> must be read by prospective learners before they can send you a direct message — and also ground the Gemini AI Faculty Interview Simulator.
+              </p>
+              <FacultyMaterialsManager />
+            </section>
+          )}
+
           {/* ── EXAM TAB — local ── */}
           {tab === "exam" && (
             <section>
               <header className="flex items-end justify-between pb-4 border-b border-[var(--rule)] gap-3 flex-wrap">
-                <div className="flex items-baseline gap-4"><span className="section-index">03</span><h2 className="serif" style={{ fontWeight: 300 }}>Written examination — template</h2></div>
+                <div className="flex items-baseline gap-4"><span className="section-index">04</span><h2 className="serif" style={{ fontWeight: 300 }}>Written examination — template</h2></div>
                 <div className="flex gap-2">
                   <button onClick={() => toast("Preview opened in new pane")} className="btn-ink btn-ghost"><span>Preview</span></button>
                   <button onClick={() => setAddSection(true)} className="btn-ink btn-gold"><span>+ New section</span></button>
@@ -380,7 +421,7 @@ export default function Researcher() {
           {tab === "inbox" && (
             <section>
               <header className="flex items-end justify-between pb-4 border-b border-[var(--rule)]">
-                <div className="flex items-baseline gap-4"><span className="section-index">04</span><h2 className="serif" style={{ fontWeight: 300 }}>Recent letters</h2></div>
+                <div className="flex items-baseline gap-4"><span className="section-index">05</span><h2 className="serif" style={{ fontWeight: 300 }}>Recent letters</h2></div>
                 <a href="#/messages" className="mono" style={{ color: "var(--gold)" }}>OPEN INBOX →</a>
               </header>
               {inboxLoading && <Skeleton lines={3} />}
@@ -464,7 +505,7 @@ export default function Researcher() {
           title={applicantDrawer.requester?.fullName ?? `Applicant #${applicantDrawer.id}`}
           footer={
             <>
-              <a href="#/messages" className="btn-ink btn-ghost"><span>Write</span></a>
+              <a href={applicantDrawer.requester?.id ? `#/messages/new?recipientId=${applicantDrawer.requester.id}` : "#/messages"} className="btn-ink btn-ghost"><span>Write</span></a>
               <button onClick={() => { setConfirmReview({ req: applicantDrawer, status: "REJECTED" }); setApplicantDrawer(null); }} className="btn-ink" style={{ borderColor: "var(--oxblood)", color: "var(--oxblood)" }}><span>Decline</span></button>
               <button onClick={() => { setConfirmReview({ req: applicantDrawer, status: "APPROVED" }); setApplicantDrawer(null); }} className="btn-ink btn-gold"><span>Shortlist</span></button>
             </>
@@ -682,7 +723,7 @@ function FacultyProfileSection() {
   return (
     <section className="space-y-6">
       <header className="flex items-end justify-between pb-4 border-b border-[var(--rule)]">
-        <div className="flex items-baseline gap-4"><span className="section-index">05</span><h2 className="serif" style={{ fontWeight: 300 }}>Public profile</h2></div>
+        <div className="flex items-baseline gap-4"><span className="section-index">06</span><h2 className="serif" style={{ fontWeight: 300 }}>Public profile</h2></div>
         <button onClick={handleSave} disabled={saving || loading} className="btn-ink btn-gold" style={{ opacity: saving ? 0.65 : 1 }}>
           <span>{saving ? "Saving…" : "Save profile"}</span>
         </button>

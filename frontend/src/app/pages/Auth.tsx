@@ -1,17 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Seal, CornerMark } from "../components/Seal";
-import { useSession, roleHome } from "../providers/SessionProvider";
+import { useSession, roleHome, mapRoles } from "../providers/SessionProvider";
 import { useRouter } from "../router";
-import { ApiError } from "../api/client";
+import { ApiError, AUTH_KEY } from "../api/client";
 import { PROTOTYPE_MODE } from "../api/prototype";
-import { ArrowLeft, ArrowRight, Building2, GraduationCap, Microscope, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, Building2, Coins, GraduationCap, Microscope, ShieldCheck } from "lucide-react";
 
 export function Login() { return PROTOTYPE_MODE ? <PrototypeAuth /> : <AuthPanel mode="login" />; }
 export function Register() { return PROTOTYPE_MODE ? <PrototypeAuth /> : <AuthPanel mode="register" />; }
 
 const PROTOTYPE_ROLES = [
   { role: "Learner", title: "Learner", detail: "Discover opportunities, save research, and track applications.", Icon: GraduationCap },
-  { role: "Faculty", title: "Faculty & researcher", detail: "Lead projects, review interest, and grow your research network.", Icon: Microscope },
+  { role: "Faculty", title: "Faculty & researcher", detail: "Lead projects, upload required readings, and build research teams.", Icon: Microscope },
+  { role: "Funder", title: "Research funder", detail: "Review disclosure-scored projects, unlock dossiers, and back milestones.", Icon: Coins },
   { role: "Rep", title: "University representative", detail: "Manage institutional opportunities, programmes, and enquiries.", Icon: Building2 },
   { role: "Admin", title: "Administrator", detail: "Monitor platform activity, users, content, and governance.", Icon: ShieldCheck },
 ] as const;
@@ -20,10 +21,13 @@ function PrototypeAuth() {
   const { session, setRole } = useSession();
   const [selected, setSelected] = useState<(typeof PROTOTYPE_ROLES)[number]["role"]>("Learner");
 
-  if (session.signedIn) {
-    window.location.hash = roleHome(session.role);
-    return null;
-  }
+  useEffect(() => {
+    if (session.signedIn) {
+      window.location.hash = roleHome(session.role);
+    }
+  }, [session.signedIn, session.role]);
+
+  if (session.signedIn) return null;
 
   const active = PROTOTYPE_ROLES.find(item => item.role === selected)!;
   return (
@@ -33,17 +37,17 @@ function PrototypeAuth() {
           <ArrowLeft className="h-4 w-4" /> Back to home
         </a>
         <div className="mt-5 grid overflow-hidden rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] lg:grid-cols-[.78fr_1.22fr]">
-          <section className="flex flex-col justify-between bg-[var(--ink)] p-7 text-[var(--paper)] sm:p-10">
+          <section className="flex flex-col justify-between bg-[#101722] p-7 text-[#F2F5F8] sm:p-10">
             <div>
-              <div className="text-[11px] font-medium tracking-[.16em] text-[var(--gold-soft)]">INSIGHTNEST · ROLE ACCESS</div>
-              <h1 className="mt-5 !text-[clamp(2.5rem,5vw,4.25rem)] !font-normal !leading-[1.04] !text-[var(--paper)]">
+              <div className="text-[11px] font-medium tracking-[.16em] text-[#E3B341]">INSIGHTNEST · ROLE ACCESS</div>
+              <h1 className="mt-5 !text-[clamp(2.5rem,5vw,4.25rem)] !font-normal !leading-[1.04] !text-[#F2F5F8]">
                 Choose your research workspace.
               </h1>
-              <p className="mt-5 max-w-[38ch] !text-sm leading-6 text-[color-mix(in_srgb,var(--paper)_72%,transparent)]">
+              <p className="mt-5 max-w-[38ch] !text-sm leading-6 !text-[#B8C2CF]">
                 Each role opens a focused portal with realistic dummy data and tools for that workflow.
               </p>
             </div>
-            <div className="mt-12 border-t border-white/15 pt-5 text-xs leading-5 text-[color-mix(in_srgb,var(--paper)_65%,transparent)]">
+            <div className="mt-12 border-t border-white/15 pt-5 text-xs leading-5 text-[#9DA7B3]">
               Demo environment · No password or personal information required.
             </div>
           </section>
@@ -99,11 +103,19 @@ function PrototypeAuth() {
 
 const PLATE = "https://images.unsplash.com/photo-1521587760476-6c12a4b040da?auto=format&fit=crop&w=2000&q=80";
 
-type RegRole = "Learner" | "Faculty" | "Rep";
-const ROLE_MAP: Record<RegRole, "LEARNER" | "FACULTY" | "UNIVERSITY_REP"> = {
+type RegRole = "Learner" | "Faculty" | "Funder" | "Rep";
+const ROLE_MAP: Record<RegRole, "LEARNER" | "FACULTY" | "FUNDER" | "UNIVERSITY_REP"> = {
   Learner: "LEARNER",
   Faculty: "FACULTY",
+  Funder: "FUNDER",
   Rep: "UNIVERSITY_REP",
+};
+
+const ROLE_HINTS: Record<RegRole, string> = {
+  Learner: "Discover universities, complete faculty readings, apply to programmes & prep with Gemini.",
+  Faculty: "Publish open research, upload prerequisite readings & manage submission plans.",
+  Funder: "Browse disclosure-scored research campaigns, unlock NDA dossiers & fund milestones.",
+  Rep: "Maintain your institution's programmes, scholarships, webinars & admissions enquiries.",
 };
 
 function validate(isReg: boolean, values: {
@@ -147,10 +159,13 @@ function AuthPanel({ mode }: { mode: "login" | "register" }) {
   const [pending, setPending] = useState(false);
 
   // Already signed in
-  if (session.signedIn) {
-    window.location.hash = next ? `#${next}` : roleHome(session.role);
-    return null;
-  }
+  useEffect(() => {
+    if (session.signedIn) {
+      window.location.hash = next ? `#${next}` : roleHome(session.role);
+    }
+  }, [session.signedIn, session.role, next]);
+
+  if (session.signedIn) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -173,17 +188,12 @@ function AuthPanel({ mode }: { mode: "login" | "register" }) {
       }
       // session is now set; redirect
       // We need the new role — read from context happens async,
-      // so re-read the stored value directly
-      const stored = localStorage.getItem("insightnest.auth.v2");
+      // so re-read the stored value directly via AUTH_KEY
+      const stored = localStorage.getItem(AUTH_KEY);
       if (stored) {
         const parsed = JSON.parse(stored) as { user: { roles: string[] } };
-        const roles = parsed.user?.roles ?? [];
-        const role =
-          roles.includes("ADMIN") ? "Admin" :
-          roles.includes("UNIVERSITY_REP") ? "Rep" :
-          roles.includes("FACULTY") ? "Faculty" :
-          "Learner";
-        window.location.hash = next ? `#${next}` : roleHome(role as "Learner" | "Faculty" | "Rep" | "Admin");
+        const role = mapRoles(parsed.user?.roles ?? []);
+        window.location.hash = next ? `#${next}` : roleHome(role);
       } else {
         window.location.hash = next ? `#${next}` : "#/dashboard";
       }
@@ -207,14 +217,14 @@ function AuthPanel({ mode }: { mode: "login" | "register" }) {
   return (
     <main className="grid grid-cols-12 md:min-h-screen" style={{ background: "var(--paper)" }}>
       {/* LEFT — editorial plate */}
-      <aside className="relative col-span-12 md:col-span-7 overflow-hidden" style={{ background: "var(--paper-deep)", minHeight: 280 }}>
+      <aside className="relative col-span-12 md:col-span-7 overflow-hidden pt-20 md:pt-0" style={{ background: "#0B111B", minHeight: 300 }}>
         <div
           className="absolute inset-0 duotone"
           style={{ backgroundImage: `url(${PLATE})`, backgroundSize: "cover", backgroundPosition: "center" }}
         />
-        {/* gradient wash so text reads */}
+        {/* fixed dark wash so text stays crisp in both light and dark modes */}
         <div className="absolute inset-0" style={{
-          background: "linear-gradient(180deg, color-mix(in srgb, var(--ink) 60%, transparent), color-mix(in srgb, var(--ink) 88%, transparent))"
+          background: "linear-gradient(180deg, rgba(11, 17, 27, 0.72), rgba(11, 17, 27, 0.92))"
         }} />
 
         {/* corner marks */}
@@ -223,32 +233,32 @@ function AuthPanel({ mode }: { mode: "login" | "register" }) {
         <div className="absolute bottom-6 left-6"><CornerMark rotate={-90} /></div>
         <div className="absolute bottom-6 right-6"><CornerMark rotate={180} /></div>
 
-        <div className="relative h-full p-6 md:p-12 flex flex-col justify-between gap-8 md:gap-0" style={{ color: "var(--paper)", minHeight: 280 }}>
-          <div className="flex items-center justify-between mono" style={{ color: "var(--gold-soft)", fontSize: 11 }}>
+        <div className="relative h-full p-6 md:p-12 md:pt-28 flex flex-col justify-between gap-8 md:gap-0" style={{ color: "#F4EFE6", minHeight: 300 }}>
+          <div className="flex items-center justify-between mono" style={{ color: "#E3B341", fontSize: 11 }}>
             <span>EST. MMXXVI · INSIGHTNEST</span>
-            <span>VOLUME I · {isReg ? "II — JOIN" : "I — RETURN"}</span>
+            <span>VOLUME II · {isReg ? "II — JOIN" : "I — RETURN"}</span>
           </div>
 
           <div className="grid grid-cols-12 gap-6 items-end">
             <div className="col-span-12 md:col-span-8">
-              <div className="mono mb-4" style={{ color: "var(--gold-soft)" }}>
-                <span style={{ display: "inline-block", width: 32, height: 1, background: "var(--gold)", verticalAlign: "middle", marginRight: 12 }} />
+              <div className="mono mb-4" style={{ color: "#E3B341" }}>
+                <span style={{ display: "inline-block", width: 32, height: 1, background: "#D5AD64", verticalAlign: "middle", marginRight: 12 }} />
                 A QUIET ENTRANCE
               </div>
-              <h1 className="serif" style={{ color: "var(--paper)", fontSize: "clamp(2.75rem, 6vw, 5.5rem)", fontWeight: 300, lineHeight: 0.95 }}>
-                The reading<br/><em style={{ color: "var(--gold-soft)" }}>room</em> awaits.
+              <h1 className="serif" style={{ color: "#F4EFE6", fontSize: "clamp(2.5rem, 5.5vw, 5rem)", fontWeight: 700, lineHeight: 0.98 }}>
+                The reading<br/><em style={{ color: "#E3B341" }}>room</em> awaits.
               </h1>
-              <blockquote className="serif mt-8 max-w-[42ch]" style={{ color: "color-mix(in srgb, var(--paper) 80%, transparent)", fontSize: "clamp(1.0625rem, 1.4vw, 1.25rem)", fontWeight: 300, lineHeight: 1.6, borderLeft: "2px solid var(--gold)", paddingLeft: 18 }}>
+              <blockquote className="serif mt-8 max-w-[42ch]" style={{ color: "rgba(244, 239, 230, 0.86)", fontSize: "clamp(1rem, 1.35vw, 1.18rem)", fontWeight: 500, lineHeight: 1.6, borderLeft: "2px solid #D5AD64", paddingLeft: 18 }}>
                 "The university is, before anything else, a place to read carefully — and to be read carefully in return."
               </blockquote>
-              <div className="mono mt-3 ml-[20px]" style={{ color: "var(--gold-soft)", fontSize: 10 }}>— EDITORIAL, VOL. I №1</div>
+              <div className="mono mt-3 ml-[20px]" style={{ color: "#E3B341", fontSize: 10 }}>— EDITORIAL, VOL. II №1</div>
             </div>
             <div className="col-span-12 md:col-span-4 hidden md:flex justify-end">
               <Seal size={180} />
             </div>
           </div>
 
-          <div className="mono flex items-center justify-between" style={{ color: "color-mix(in srgb, var(--paper) 50%, transparent)", fontSize: 10 }}>
+          <div className="mono flex items-center justify-between" style={{ color: "rgba(244, 239, 230, 0.62)", fontSize: 10 }}>
             <span>PLATE 014 · INTERIOR, BODLEIAN LIBRARY</span>
             <span>FOLIO {isReg ? "002" : "001"} / IV</span>
           </div>
@@ -256,7 +266,7 @@ function AuthPanel({ mode }: { mode: "login" | "register" }) {
       </aside>
 
       {/* RIGHT — form panel */}
-      <section className="col-span-12 md:col-span-5 flex items-center justify-center p-4 sm:p-6 md:p-10 py-10">
+      <section className="col-span-12 md:col-span-5 flex items-center justify-center p-4 sm:p-6 md:p-10 pt-10 md:pt-28 pb-12">
         <div className="relative w-full max-w-md p-6 sm:p-8 md:p-10" style={{ background: "var(--paper-raised)", border: "1px solid var(--rule-strong)" }}>
           {/* SVG border that draws on mount */}
           <svg className="absolute inset-0 pointer-events-none" width="100%" height="100%" preserveAspectRatio="none">
@@ -304,10 +314,11 @@ function AuthPanel({ mode }: { mode: "login" | "register" }) {
 
                 <div>
                   <div className="mono mb-3" style={{ color: "var(--ink-faint)", fontSize: 10 }}>I AM JOINING AS</div>
-                  <div className="grid grid-cols-3 gap-px" style={{ background: "var(--rule)" }}>
-                    {(["Learner", "Faculty", "Rep"] as RegRole[]).map(r => (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-px" style={{ background: "var(--rule)" }}>
+                    {(["Learner", "Faculty", "Funder", "Rep"] as RegRole[]).map(r => (
                       <button type="button" key={r} onClick={() => setV({ ...v, regRole: r })}
-                        className="py-3 mono"
+                        aria-pressed={v.regRole === r}
+                        className="py-3 px-2 mono transition-colors"
                         style={{
                           background: v.regRole === r ? "var(--ink)" : "var(--paper-raised)",
                           color: v.regRole === r ? "var(--paper)" : "var(--ink-soft)",
@@ -315,6 +326,9 @@ function AuthPanel({ mode }: { mode: "login" | "register" }) {
                         }}>{r}</button>
                     ))}
                   </div>
+                  <p className="mt-2 !text-xs leading-relaxed" style={{ color: "var(--ink-soft)" }}>
+                    {ROLE_HINTS[v.regRole]}
+                  </p>
                 </div>
               </>
             )}

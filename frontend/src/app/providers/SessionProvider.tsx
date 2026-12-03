@@ -37,15 +37,16 @@ function persistAuth(data: AuthResponse) {
 }
 
 // FE display role
-export type Role = "Learner" | "Faculty" | "Rep" | "Admin";
+export type Role = "Learner" | "Faculty" | "Rep" | "Funder" | "Admin";
 
 /** Map backend role strings to FE Role label.
- * Picks highest-privilege if multiple: Admin > Rep > Faculty > Learner
+ * Picks highest-privilege if multiple: Admin > Rep > Faculty > Funder > Learner
  */
 export function mapRoles(roles: string[]): Role {
   if (roles.includes("ADMIN")) return "Admin";
   if (roles.includes("UNIVERSITY_REP")) return "Rep";
   if (roles.includes("FACULTY")) return "Faculty";
+  if (roles.includes("FUNDER")) return "Funder";
   return "Learner";
 }
 
@@ -54,6 +55,7 @@ export function roleHome(role: Role): string {
     case "Admin":   return "#/admin";
     case "Rep":     return "#/rep";
     case "Faculty": return "#/researcher";
+    case "Funder":  return "#/funding";
     default:        return "#/dashboard";
   }
 }
@@ -114,7 +116,7 @@ type SessionCtx = {
     fullName: string,
     email: string,
     password: string,
-    role: "LEARNER" | "FACULTY" | "UNIVERSITY_REP"
+    role: "LEARNER" | "FACULTY" | "UNIVERSITY_REP" | "FUNDER"
   ) => Promise<void>;
   /** Sign out — calls POST /auth/logout, clears storage */
   logout: () => Promise<void>;
@@ -178,7 +180,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       fullName: string,
       email: string,
       password: string,
-      role: "LEARNER" | "FACULTY" | "UNIVERSITY_REP"
+      role: "LEARNER" | "FACULTY" | "UNIVERSITY_REP" | "FUNDER"
     ) => {
       const data = await authRegister({ fullName, email, password, role });
       persistAuth(data);
@@ -223,7 +225,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const setRole = useCallback(async (role: Role) => {
     if (PROTOTYPE_MODE) {
-      const backendRole = { Learner: "LEARNER", Faculty: "FACULTY", Rep: "UNIVERSITY_REP", Admin: "ADMIN" }[role];
+      const backendRole = {
+        Learner: "LEARNER",
+        Faculty: "FACULTY",
+        Rep: "UNIVERSITY_REP",
+        Funder: "FUNDER",
+        Admin: "ADMIN",
+      }[role];
       const data = prototypeAuth(backendRole) as AuthResponse;
       persistAuth(data);
       setSession(sessionFromAuth(data));

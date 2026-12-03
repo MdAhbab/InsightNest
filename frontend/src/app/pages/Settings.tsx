@@ -45,6 +45,7 @@ const ROLE_EXTRAS: Record<Role, Cat[]> = {
     { k: "brand",       label: "Brand assets",         idx: "12", group: "Role" },
     { k: "team",        label: "Team",                 idx: "13", group: "Role" },
   ],
+  Funder: [],
   Admin: [
     { k: "editor",      label: "Editor profile",       idx: "10", group: "Role" },
     { k: "audit",       label: "Audit subscriptions",  idx: "11", group: "Role" },

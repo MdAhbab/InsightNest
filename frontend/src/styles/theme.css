@@ -58,6 +58,26 @@
   --oxblood: #F08B8B;
   --rule: #29374A;
   --rule-strong: #405168;
+
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --card: var(--paper-raised);
+  --card-foreground: var(--ink);
+  --popover: var(--paper-raised);
+  --popover-foreground: var(--ink);
+  --primary: var(--oxford);
+  --primary-foreground: var(--paper);
+  --secondary: var(--paper-deep);
+  --secondary-foreground: var(--ink);
+  --muted: var(--paper-deep);
+  --muted-foreground: var(--ink-soft);
+  --accent: var(--gold);
+  --accent-foreground: var(--paper);
+  --destructive: var(--oxblood);
+  --destructive-foreground: var(--paper);
+  --border: var(--rule);
+  --switch-background: var(--rule-strong);
+  --ring: var(--gold);
 }
 
 @theme inline {
@@ -157,17 +177,22 @@
 
   ::selection { background: var(--gold); color: var(--paper); }
 
-  h1, h2, h3, h4, h5, h6, .serif {
+  h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-serif);
-    font-weight: 700 !important;
+    font-weight: 700;
     letter-spacing: -0.024em;
     line-height: 1.08;
     color: var(--ink);
   }
-  h1 { font-size: clamp(2.75rem, 7.5vw, 6.5rem); font-weight: 800 !important; }
-  h2 { font-size: clamp(1.875rem, 4vw, 3.25rem); font-weight: 700 !important; }
-  h3 { font-size: clamp(1.375rem, 2.4vw, 1.875rem); font-weight: 700 !important; line-height: 1.2; }
-  h4 { font-size: 1.125rem; font-weight: 700 !important; line-height: 1.3; letter-spacing: -0.005em; }
+  .serif {
+    font-family: var(--font-serif);
+    letter-spacing: -0.018em;
+    color: var(--ink);
+  }
+  h1 { font-size: clamp(2.5rem, 6.5vw, 5.75rem); font-weight: 800; }
+  h2 { font-size: clamp(1.8rem, 3.6vw, 3rem); font-weight: 700; }
+  h3 { font-size: clamp(1.3rem, 2.2vw, 1.75rem); font-weight: 700; line-height: 1.2; }
+  h4 { font-size: 1.125rem; font-weight: 700; line-height: 1.3; letter-spacing: -0.005em; }
   p  { font-size: 0.98rem; line-height: 1.6; color: var(--ink); }
   small, .mono, .label {
     font-family: var(--font-mono);
@@ -176,8 +201,9 @@
     text-transform: uppercase;
     color: var(--ink-soft);
   }
-  button, input, textarea, select { font-family: inherit; font-weight: 600; }
-  input, textarea, select { background: transparent; color: var(--ink); }
+  button { font-family: inherit; font-weight: 600; }
+  input, textarea, select { font-family: inherit; font-weight: 500; background: transparent; color: var(--ink); }
+  option { background: var(--paper-raised); color: var(--ink); }
   a { color: inherit; text-decoration: none; }
   *:focus-visible {
     outline: 2px solid var(--gold);
@@ -230,6 +256,7 @@
   --landing-image-overlay: rgba(13, 17, 23, 0.76);
   --landing-action: #1F2D50;
   --landing-action-hover: #2E3F66;
+  --landing-action-fg: #F4EFE6;
   position: relative;
   isolation: isolate;
   background: var(--landing-bg);
@@ -241,7 +268,7 @@
   --paper-deep: #0b1016;
   --ink: #f0f6fc;
   --ink-soft: #9da7b3;
-  --ink-faint: #7d8590;
+  --ink-faint: #848d97;
   --oxford: #58a6ff;
   --oxford-soft: #79c0ff;
   --gold: #d29922;
@@ -249,9 +276,16 @@
   --moss: #3fb950;
   --rule: #21262d;
   --rule-strong: #30363d;
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --card: var(--paper-raised);
+  --card-foreground: var(--ink);
+  --border: var(--rule);
+  --muted: var(--paper-deep);
+  --muted-foreground: var(--ink-soft);
   --landing-bg: #0d1117;
   --landing-deep: #010409;
-  --landing-muted: rgba(240, 246, 252, 0.05);
+  --landing-muted: rgba(240, 246, 252, 0.055);
   --landing-grid: rgba(240, 246, 252, 0.06);
   --landing-blue-glow: rgba(56, 139, 253, 0.16);
   --landing-green-glow: rgba(46, 160, 67, 0.10);
@@ -259,12 +293,13 @@
   --landing-image-overlay: rgba(13, 17, 23, 0.86);
   --landing-action: #238636;
   --landing-action-hover: #2ea043;
+  --landing-action-fg: #ffffff;
 }
 .github-landing::before {
   content: none;
 }
 .github-landing .github-glow {
-  box-shadow: none;
+  box-shadow: 0 1px 2px var(--landing-shadow);
 }
 .github-landing .landing-muted {
   background: var(--landing-muted);
@@ -280,7 +315,7 @@
 }
 .github-landing .landing-primary {
   background: var(--landing-action);
-  color: #ffffff;
+  color: var(--landing-action-fg);
 }
 .github-landing .landing-primary:hover {
   background: var(--landing-action-hover);

@@ -64,7 +64,22 @@ export default function Scholarships() {
                 <div className="mt-auto border-t border-[var(--rule)] pt-4"><div className="text-xs text-[var(--ink-soft)]">{s.deadline ? `Application deadline · ${fmtDate(s.deadline)}` : "Deadline not provided"}</div><a href={`#/scholarships/${s.id}`} className="mt-3 flex min-h-11 items-center justify-between text-sm focus-visible:ring-2">Review eligibility & apply<ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" /></a></div>
               </article>)}</div>}
         {!loading && !error && pages > 1 && <nav aria-label="Scholarship pagination" className="mt-7 flex items-center justify-between"><button disabled={page === 0} onClick={() => setPage(p => p - 1)} className="min-h-11 border border-[var(--rule)] px-4 text-sm disabled:cursor-not-allowed">Previous</button><span className="text-sm">Page {page + 1} of {pages}</span><button disabled={page + 1 >= pages} onClick={() => setPage(p => p + 1)} className="min-h-11 border border-[var(--rule)] px-4 text-sm disabled:cursor-not-allowed">Next</button></nav>}
-        <aside className="mt-10 border-t border-[var(--rule)] pt-5"><h2 className="!text-xl">Looking ahead: Funding Navigator</h2><p className="mt-3 max-w-[80ch] !text-sm text-[var(--ink-soft)]">Research grants, faculty funding, and personalized funding navigation are future concepts. The current catalogue supports scholarships and their existing application workflows.</p></aside>
+        <aside className="mt-10 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-6">
+          <div>
+            <div className="mono text-[10px] text-[var(--gold)]">DISCLOSURE-DRIVEN RESEARCH FUNDING · LIVE</div>
+            <h2 className="mt-2 !text-xl">Looking for research project funding or want to sponsor a lab?</h2>
+            <p className="mt-2 max-w-[74ch] !text-sm text-[var(--ink-soft)]">
+              Explore InsightNest&apos;s Disclosure-Driven Research Funding hub to compare transparency scores,
+              itemized budgets, NDA technical dossiers, and milestone-backed pledges alongside degree scholarships.
+            </p>
+          </div>
+          <a
+            href="#/funding"
+            className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded bg-[var(--oxford)] px-5 text-sm font-semibold text-[var(--paper)] transition-opacity hover:opacity-90"
+          >
+            Explore Research Funding <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+          </a>
+        </aside>
       </section>
     </main>
   );

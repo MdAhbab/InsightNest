@@ -9,6 +9,14 @@ import { PROTOTYPE_MODE } from "./api/prototype";
 
 import Home from "./pages/Home";
 import PrototypeHome from "./pages/PrototypeHome";
+import Explore from "./pages/Explore";
+import FacultyDirectory from "./pages/FacultyDirectory";
+import FacultyHub from "./pages/FacultyHub";
+import Funding from "./pages/Funding";
+import FundingDetail from "./pages/FundingDetail";
+import Blogs from "./pages/Blogs";
+import BlogDetail from "./pages/BlogDetail";
+import PublishingHub from "./pages/PublishingHub";
 import AIWorkspace from "./pages/AIWorkspace";
 import Universities from "./pages/Universities";
 import UniversityDetail from "./pages/UniversityDetail";
@@ -43,6 +51,14 @@ import NotFound from "./pages/NotFound";
 const ROUTES = [
   { pattern: "/", Component: Home },
   { pattern: "/workspace", Component: PrototypeHome },
+  { pattern: "/explore", Component: Explore },
+  { pattern: "/faculty", Component: FacultyDirectory },
+  { pattern: "/faculty/:id", Component: FacultyHub },
+  { pattern: "/funding", Component: Funding },
+  { pattern: "/funding/:id", Component: FundingDetail },
+  { pattern: "/blogs", Component: Blogs },
+  { pattern: "/blogs/:id", Component: BlogDetail },
+  { pattern: "/publishing", Component: PublishingHub },
   { pattern: "/ai", Component: AIWorkspace },
   { pattern: "/universities", Component: Universities },
   { pattern: "/universities/:id", Component: UniversityDetail },

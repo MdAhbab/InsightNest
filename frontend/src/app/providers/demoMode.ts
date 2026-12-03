@@ -17,6 +17,7 @@ const DEMO_ACCOUNTS: Record<Role, string> = {
   Learner: "nusrat.jahan@insightnest.com",
   Faculty: "farhan.rahman@insightnest.com",
   Rep: "rep.demo@insightnest.com",
+  Funder: "funder.demo@insightnest.com",
   Admin: "admin@insightnest.com",
 };
 

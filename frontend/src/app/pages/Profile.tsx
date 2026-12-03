@@ -22,6 +22,7 @@ const COVERS: Record<Role, string> = {
   Learner: "https://images.unsplash.com/photo-1521587760476-6c12a4b040da?auto=format&fit=crop&w=2000&q=80",
   Faculty: "https://images.unsplash.com/photo-1607237138185-eedd9c632b0b?auto=format&fit=crop&w=2000&q=80",
   Rep:     "https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=2000&q=80",
+  Funder:  "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=2000&q=80",
   Admin:   "https://images.unsplash.com/photo-1498243691581-b145c3f54a5a?auto=format&fit=crop&w=2000&q=80",
 };
 
@@ -43,6 +44,7 @@ function roleFromRoles(roles: string[]): Role {
   if (roles.includes("ADMIN")) return "Admin";
   if (roles.includes("UNIVERSITY_REP")) return "Rep";
   if (roles.includes("FACULTY")) return "Faculty";
+  if (roles.includes("FUNDER")) return "Funder";
   return "Learner";
 }
 
@@ -52,6 +54,7 @@ function refLabel(role: Role, id: number | string): string {
     case "Learner": return `LRN-${pad}`;
     case "Faculty": return `FAC-${pad}`;
     case "Rep":     return `REP-${pad}`;
+    case "Funder":  return `FND-${pad}`;
     default:        return `ADM-${pad}`;
   }
 }
@@ -97,7 +100,7 @@ function MyProfile() {
       if (user.roles.includes("FACULTY") || user.roles.includes("ADMIN")) {
         try { setFaculty(await facultyProfileGet()); } catch { /* optional */ }
       }
-      if (user.roles.includes("LEARNER") || (!user.roles.includes("FACULTY") && !user.roles.includes("ADMIN") && !user.roles.includes("UNIVERSITY_REP"))) {
+      if (user.roles.includes("LEARNER") || (!user.roles.includes("FACULTY") && !user.roles.includes("ADMIN") && !user.roles.includes("UNIVERSITY_REP") && !user.roles.includes("FUNDER"))) {
         try { setLearner(await learnerProfileGet()); } catch { /* optional */ }
       }
     } catch (e) {
@@ -135,25 +138,25 @@ function MyProfile() {
       {/* HERO */}
       <section className="relative overflow-hidden" style={{ background: "var(--paper-deep)", minHeight: "60vh" }}>
         <div className="absolute inset-0 duotone" style={{ backgroundImage: `url(${cover})`, backgroundSize: "cover", backgroundPosition: "center" }} />
-        <div className="absolute inset-0" style={{ background: "linear-gradient(180deg, color-mix(in srgb, var(--ink) 30%, transparent), color-mix(in srgb, var(--ink) 88%, transparent))" }} />
+        <div className="absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(11, 17, 27, 0.55), rgba(11, 17, 27, 0.9))" }} />
         <div className="absolute top-6 left-6"><CornerMark /></div>
         <div className="absolute top-6 right-6"><CornerMark rotate={90} /></div>
         <div className="absolute bottom-6 left-6"><CornerMark rotate={-90} /></div>
         <div className="absolute bottom-6 right-6"><CornerMark rotate={180} /></div>
 
-        <div className="relative max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-32 md:pt-40 pb-12 md:pb-16 grid grid-cols-12 gap-6 md:gap-10 items-end" style={{ color: "var(--paper)" }}>
+        <div className="relative max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-32 md:pt-40 pb-12 md:pb-16 grid grid-cols-12 gap-6 md:gap-10 items-end" style={{ color: "#F4EFE6" }}>
           <div className="col-span-12 md:col-span-9">
-            <div className="mono flex flex-wrap items-center gap-3" style={{ color: "var(--gold-soft)", fontSize: 11 }}>
-              <span style={{ display: "inline-block", width: 32, height: 1, background: "var(--gold)" }} />
-              <span>{role === "Learner" ? "FOLIO · LEARNER" : role === "Faculty" ? "FOLIO · FACULTY" : role === "Rep" ? "FOLIO · UNIVERSITY REP" : "FOLIO · EDITOR"}</span>
+            <div className="mono flex flex-wrap items-center gap-3" style={{ color: "#E3B341", fontSize: 11 }}>
+              <span style={{ display: "inline-block", width: 32, height: 1, background: "#D5AD64" }} />
+              <span>{role === "Learner" ? "FOLIO · LEARNER" : role === "Faculty" ? "FOLIO · FACULTY" : role === "Funder" ? "FOLIO · RESEARCH FUNDER" : role === "Rep" ? "FOLIO · UNIVERSITY REP" : "FOLIO · EDITOR"}</span>
               <span>·</span>
               <span>REF {ref}</span>
             </div>
-            <h1 className="serif mt-5" style={{ color: "var(--paper)", fontSize: "clamp(2.5rem, 7vw, 5.75rem)", fontWeight: 300, lineHeight: 0.98, letterSpacing: "-0.02em" }}>
+            <h1 className="serif mt-5" style={{ color: "#F4EFE6", fontSize: "clamp(2.5rem, 7vw, 5.75rem)", fontWeight: 700, lineHeight: 0.98, letterSpacing: "-0.02em" }}>
               {name}
             </h1>
             {bio && (
-              <p className="serif mt-6 max-w-[55ch]" style={{ color: "color-mix(in srgb, var(--paper) 78%, transparent)", fontSize: "clamp(1.0625rem, 1.4vw, 1.25rem)", fontWeight: 300, lineHeight: 1.55 }}>
+              <p className="serif mt-6 max-w-[55ch]" style={{ color: "rgba(244, 239, 230, 0.85)", fontSize: "clamp(1.0625rem, 1.4vw, 1.25rem)", fontWeight: 400, lineHeight: 1.55 }}>
                 {bio}
               </p>
             )}
@@ -173,6 +176,16 @@ function MyProfile() {
         <article className="col-span-12 md:col-span-8 space-y-12">
           {role === "Learner" && <LearnerBody learner={learner} isMe />}
           {role === "Faculty" && <FacultyBody faculty={faculty} isMe />}
+          {role === "Funder"  && (
+            <section className="border border-[var(--rule-strong)] p-6 space-y-4">
+              <div className="mono" style={{ color: "var(--gold)", fontSize: 10 }}>RESEARCH FUNDER FOLIO</div>
+              <h2 className="serif" style={{ fontSize: "1.5rem" }}>Backed research &amp; disclosure reviews</h2>
+              <p style={{ color: "var(--ink-soft)" }}>
+                Browse disclosure-scored research campaigns, unlock NDA technical dossiers, and manage your funded milestones.
+              </p>
+              <a href="#/funding" className="btn-ink btn-gold inline-flex"><span>Open Research Funding →</span></a>
+            </section>
+          )}
           {role === "Rep"     && <RepBodyLive isMe />}
           {role === "Admin"   && <AdminBodyLive me={me} isMe />}
         </article>
@@ -265,31 +278,36 @@ function PublicProfile({ userId }: { userId: number }) {
       {/* HERO */}
       <section className="relative overflow-hidden" style={{ background: "var(--paper-deep)", minHeight: "60vh" }}>
         <div className="absolute inset-0 duotone" style={{ backgroundImage: `url(${cover})`, backgroundSize: "cover", backgroundPosition: "center" }} />
-        <div className="absolute inset-0" style={{ background: "linear-gradient(180deg, color-mix(in srgb, var(--ink) 30%, transparent), color-mix(in srgb, var(--ink) 88%, transparent))" }} />
+        <div className="absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(11, 17, 27, 0.55), rgba(11, 17, 27, 0.9))" }} />
         <div className="absolute top-6 left-6"><CornerMark /></div>
         <div className="absolute top-6 right-6"><CornerMark rotate={90} /></div>
         <div className="absolute bottom-6 left-6"><CornerMark rotate={-90} /></div>
         <div className="absolute bottom-6 right-6"><CornerMark rotate={180} /></div>
 
-        <div className="relative max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-32 md:pt-40 pb-12 md:pb-16 grid grid-cols-12 gap-6 md:gap-10 items-end" style={{ color: "var(--paper)" }}>
+        <div className="relative max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-32 md:pt-40 pb-12 md:pb-16 grid grid-cols-12 gap-6 md:gap-10 items-end" style={{ color: "#F4EFE6" }}>
           <div className="col-span-12 md:col-span-9">
-            <div className="mono flex flex-wrap items-center gap-3" style={{ color: "var(--gold-soft)", fontSize: 11 }}>
-              <span style={{ display: "inline-block", width: 32, height: 1, background: "var(--gold)" }} />
-              <span>{role === "Learner" ? "FOLIO · LEARNER" : role === "Faculty" ? "FOLIO · FACULTY" : role === "Rep" ? "FOLIO · UNIVERSITY REP" : "FOLIO · EDITOR"}</span>
+            <div className="mono flex flex-wrap items-center gap-3" style={{ color: "#E3B341", fontSize: 11 }}>
+              <span style={{ display: "inline-block", width: 32, height: 1, background: "#D5AD64" }} />
+              <span>{role === "Learner" ? "FOLIO · LEARNER" : role === "Faculty" ? "FOLIO · FACULTY" : role === "Funder" ? "FOLIO · RESEARCH FUNDER" : role === "Rep" ? "FOLIO · UNIVERSITY REP" : "FOLIO · EDITOR"}</span>
               <span>·</span>
               <span>REF {ref}</span>
             </div>
-            <h1 className="serif mt-5" style={{ color: "var(--paper)", fontSize: "clamp(2.5rem, 7vw, 5.75rem)", fontWeight: 300, lineHeight: 0.98, letterSpacing: "-0.02em" }}>
+            <h1 className="serif mt-5" style={{ color: "#F4EFE6", fontSize: "clamp(2.5rem, 7vw, 5.75rem)", fontWeight: 700, lineHeight: 0.98, letterSpacing: "-0.02em" }}>
               {pub.fullName}
             </h1>
             {bio && (
-              <p className="serif mt-6 max-w-[55ch]" style={{ color: "color-mix(in srgb, var(--paper) 78%, transparent)", fontSize: "clamp(1.0625rem, 1.4vw, 1.25rem)", fontWeight: 300, lineHeight: 1.55 }}>
+              <p className="serif mt-6 max-w-[55ch]" style={{ color: "rgba(244, 239, 230, 0.85)", fontSize: "clamp(1.0625rem, 1.4vw, 1.25rem)", fontWeight: 400, lineHeight: 1.55 }}>
                 {bio}
               </p>
             )}
             <div className="mt-8 flex flex-wrap gap-3">
-              <a href={`#/messages/new`} className="btn-ink btn-gold"><span>Write a letter</span></a>
-              <button onClick={() => toast("Added to your contacts (UI-local)")} className="btn-ink" style={{ color: "var(--paper)", borderColor: "color-mix(in srgb, var(--paper) 60%, transparent)" }}><span>Add to contacts</span></button>
+              <a href={`#/messages/new?recipientId=${userId}`} className="btn-ink btn-gold"><span>Write a letter</span></a>
+              {role === "Faculty" && (
+                <a href={`#/faculty/${userId}`} className="btn-ink" style={{ color: "#F4EFE6", borderColor: "rgba(244, 239, 230, 0.6)" }}>
+                  <span>Faculty Hub &amp; Readings →</span>
+                </a>
+              )}
+              <button onClick={() => toast("Added to your contacts (UI-local)")} className="btn-ink" style={{ color: "#F4EFE6", borderColor: "rgba(244, 239, 230, 0.45)" }}><span>Add to contacts</span></button>
             </div>
           </div>
           <div className="hidden md:col-span-3 md:flex justify-end">
