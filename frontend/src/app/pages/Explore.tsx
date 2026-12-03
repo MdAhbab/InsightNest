@@ -1,41 +1,58 @@
 import { useCallback, useEffect, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { ArrowRight, MapPin, Search, X } from "lucide-react";
+import { ArrowRight, Bookmark, MapPin, Search, Sparkles, X } from "lucide-react";
 import { ApiError } from "../api/client";
 import {
-  DiscoveryEntityType,
+  type DiscoveryEntityType,
   discoverySearch,
-  DiscoverySearchResponseDto,
-  DiscoverySearchResultDto,
+  type DiscoverySearchResponseDto,
+  type DiscoverySearchResultDto,
 } from "../api/discoveryApi";
+import type { SavedItemType } from "../api/endpoints";
 import {
   BezelCard,
   CleanEmptyState,
   PillButton,
 } from "../components/DesignPrimitives";
+import { ScrollableTabRow } from "../components/AcademicPrimitives";
+import { useSavedItems } from "../hooks/useSavedItems";
 import { useRouter } from "../router";
 
 type FilterType = "ALL" | DiscoveryEntityType;
 
+const PAGE_LIMIT = 24;
+
 const FILTER_OPTIONS: { id: FilterType; label: string }[] = [
   { id: "ALL", label: "All" },
   { id: "UNIVERSITY", label: "Universities" },
+  { id: "PROGRAM", label: "Programmes" },
   { id: "LAB", label: "Labs" },
-  { id: "PERSON", label: "People" },
+  { id: "PERSON", label: "Faculty" },
   { id: "RESEARCH", label: "Research" },
+  { id: "SCHOLARSHIP", label: "Scholarships" },
+  { id: "FUNDING", label: "Funding" },
 ];
 
 const SUGGESTED_QUERIES = [
-  "University of Cambridge",
+  "University of Dhaka",
   "machine learning climate",
-  "public health equity",
+  "PhD fellowships",
+  "arsenic filtration",
 ] as const;
 
 const EASE_FLUID = [0.32, 0.72, 0, 1] as const;
 
 function parseFilterType(raw: string | null): FilterType {
   const upper = (raw ?? "ALL").toUpperCase();
-  if (upper === "UNIVERSITY" || upper === "LAB" || upper === "PERSON" || upper === "RESEARCH") {
+  if (
+    upper === "UNIVERSITY" ||
+    upper === "PROGRAM" ||
+    upper === "LAB" ||
+    upper === "PERSON" ||
+    upper === "RESEARCH" ||
+    upper === "SCHOLARSHIP" ||
+    upper === "FUNDING"
+  ) {
     return upper;
   }
   return "ALL";
@@ -48,32 +65,54 @@ function entityLabel(entityType: DiscoveryEntityType): string {
     case "PROGRAM":
       return "Programme";
     case "LAB":
-      return "Lab";
+      return "Laboratory";
     case "PERSON":
       return "Faculty";
     case "RESEARCH":
-      return "Research";
+      return "Research Project";
     case "SCHOLARSHIP":
       return "Scholarship";
     case "FUNDING":
-      return "Funding";
+      return "Research Grant";
+  }
+}
+
+function toSaveableType(entityType: DiscoveryEntityType): SavedItemType | null {
+  switch (entityType) {
+    case "UNIVERSITY":
+      return "UNIVERSITY";
+    case "PROGRAM":
+      return "PROGRAM";
+    case "RESEARCH":
+      return "RESEARCH_PROJECT";
+    case "SCHOLARSHIP":
+      return "SCHOLARSHIP";
+    case "FUNDING":
+      return "FUNDING_CAMPAIGN";
+    default:
+      return null;
   }
 }
 
 function cleanLine(item: DiscoverySearchResultDto): string {
   if (item.subtitle) {
-    // Limit middle dots to at most one concise pair for scannability
     const parts = item.subtitle
+      .replace(/[\u2013\u2014]/g, "-")
       .split("·")
       .map((p) => p.trim())
       .filter(Boolean);
     if (parts.length > 0) {
-      return parts.slice(0, 2).join(" · ");
+      return parts.join(" · ");
     }
   }
   if (item.location) return item.location;
   if (item.institution && item.institution !== item.title) return item.institution;
   return "";
+}
+
+function cleanReason(raw?: string | null): string {
+  if (!raw) return "";
+  return raw.replace(/[\u2013\u2014]/g, "-").replace(/\s{2,}/g, " ").trim();
 }
 
 function topKeywords(item: DiscoverySearchResultDto): string[] {
@@ -86,7 +125,7 @@ function topKeywords(item: DiscoverySearchResultDto): string[] {
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(clean);
-    if (out.length === 3) break;
+    if (out.length === 4) break;
   }
   return out;
 }
@@ -102,7 +141,9 @@ export default function Explore() {
   const [activeQuery, setActiveQuery] = useState(initialQ);
   const [activeType, setActiveType] = useState<FilterType>(initialType);
   const [response, setResponse] = useState<DiscoverySearchResponseDto | null>(null);
+  const [results, setResults] = useState<DiscoverySearchResultDto[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -128,8 +169,9 @@ export default function Explore() {
     setLoading(true);
     setError("");
     try {
-      const data = await discoverySearch({ q: q.trim(), type, limit: 36 });
+      const data = await discoverySearch({ q: q.trim(), type, limit: PAGE_LIMIT, offset: 0 });
       setResponse(data);
+      setResults(data.results ?? []);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not load search results right now.");
     } finally {
@@ -140,6 +182,30 @@ export default function Explore() {
   useEffect(() => {
     executeSearch(activeQuery, activeType);
   }, [activeQuery, activeType, executeSearch]);
+
+  const handleLoadMore = async () => {
+    if (loadingMore || loading) return;
+    setLoadingMore(true);
+    try {
+      const nextOffset = results.length;
+      const data = await discoverySearch({
+        q: activeQuery.trim(),
+        type: activeType,
+        limit: PAGE_LIMIT,
+        offset: nextOffset,
+      });
+      setResponse(data);
+      setResults((prev) => {
+        const seen = new Set(prev.map((r) => `${r.entityType}:${r.id}`));
+        const extra = (data.results ?? []).filter((r) => !seen.has(`${r.entityType}:${r.id}`));
+        return [...prev, ...extra];
+      });
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not load additional results.");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -169,125 +235,142 @@ export default function Explore() {
   const counts = response?.countsByType ?? {};
   const allCount =
     (counts.UNIVERSITY ?? 0) +
+    (counts.PROGRAM ?? 0) +
     (counts.LAB ?? 0) +
     (counts.PERSON ?? 0) +
-    (counts.RESEARCH ?? 0);
-  const results = response?.results ?? [];
+    (counts.RESEARCH ?? 0) +
+    (counts.SCHOLARSHIP ?? 0) +
+    (counts.FUNDING ?? 0);
+
+  const totalForActive = response?.totalResults ?? results.length;
+  const hasMore = results.length < totalForActive;
 
   return (
-    <main className="min-h-[100dvh] bg-[var(--paper)] pb-24 text-[var(--ink)]">
-      {/* Centered Google-calm Search Header */}
-      <section className="mx-auto max-w-3xl px-5 pt-28 pb-8 text-center sm:px-8">
+    <main className="relative z-[1] min-h-[100dvh] pb-24 text-[var(--ink)]">
+      {/* Scholarly Search Header with .surface-academic-aura */}
+      <section className="mx-auto max-w-[1280px] px-5 pt-28 pb-6 sm:px-8">
         <motion.div
-          initial={reduceMotion ? false : { opacity: 0, y: 14 }}
+          initial={reduceMotion ? false : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.55, ease: EASE_FLUID }}
+          transition={{ duration: 0.5, ease: EASE_FLUID }}
         >
-          <h1 className="text-3xl font-bold tracking-[-0.03em] leading-[1.08] text-[var(--ink)] sm:text-5xl">
-            Explore InsightNest
-          </h1>
-          <p className="mx-auto mt-3 max-w-[48ch] text-base leading-relaxed text-[var(--ink-soft)]">
-            Search universities, labs, faculty, and open research from one calm place.
-          </p>
+          <BezelCard innerClassName="surface-academic-aura px-5 py-8 text-center sm:px-10 sm:py-10">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 font-mono text-xs font-medium text-[var(--oxford)]">
+              <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>Unified Discovery · 7 Entity Catalogues</span>
+            </span>
 
-          <form
-            onSubmit={handleSubmit}
-            className="mt-7 rounded-full bg-[var(--bezel-shell)] p-1.5 shadow-[inset_0_0_0_1px_var(--rule)] transition-shadow duration-300 focus-within:shadow-[inset_0_0_0_1.5px_var(--oxford)]"
-          >
-            <div className="flex items-center gap-2 rounded-full bg-[var(--paper-raised)] py-1.5 pl-4 pr-1.5 shadow-[var(--bezel-shadow)]">
-              <Search
-                className="h-4 w-4 shrink-0 text-[var(--ink-faint)]"
-                strokeWidth={1.65}
-                aria-hidden="true"
-              />
-              <label htmlFor="explore-search-input" className="sr-only">
-                Search universities, labs, professors, and research
-              </label>
-              <input
-                id="explore-search-input"
-                type="search"
-                value={inputValue}
-                onChange={(e) => setInputValue(e.target.value)}
-                placeholder="Search by university, topic, lab, or professor..."
-                className="min-h-10 min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] focus:outline-none sm:text-base"
-              />
-              {inputValue && (
-                <button
-                  type="button"
-                  onClick={clearAll}
-                  aria-label="Clear search"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--ink-faint)] transition-colors hover:bg-[var(--paper-deep)] hover:text-[var(--ink)]"
-                >
-                  <X className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
-                </button>
-              )}
-              <PillButton type="submit" variant="accent" withIcon={false} className="shrink-0">
-                Search
-              </PillButton>
-            </div>
-          </form>
+            <h1 className="editorial-display mx-auto mt-4 max-w-[20ch] text-3xl text-[var(--ink)] sm:text-5xl">
+              Explore InsightNest
+            </h1>
+            <p className="mx-auto mt-3 max-w-[54ch] text-base leading-relaxed text-[var(--ink-soft)]">
+              Search universities, degree programmes, laboratories, faculty, projects, scholarships, and research funding in one ranked view.
+            </p>
 
-          {/* 3 clean plain-text suggestion links */}
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-sm text-[var(--ink-soft)]">
-            <span className="text-xs font-medium text-[var(--ink-faint)]">Try:</span>
-            {SUGGESTED_QUERIES.map((sample) => (
-              <button
-                key={sample}
-                type="button"
-                onClick={() => applyQuickQuery(sample)}
-                className="cursor-pointer font-medium text-[var(--ink-soft)] underline-offset-4 transition-colors hover:text-[var(--oxford)] hover:underline"
-              >
-                {sample}
-              </button>
-            ))}
-          </div>
-
-          {/* Compact inline segmented filter pills */}
-          <div className="mt-6 flex justify-center">
-            <div
-              role="tablist"
-              aria-label="Filter results by category"
-              className="inline-flex flex-wrap items-center justify-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1"
+            <form
+              onSubmit={handleSubmit}
+              className="mx-auto mt-7 max-w-2xl rounded-2xl bg-[var(--bezel-shell)] p-1.5 shadow-[inset_0_0_0_1px_var(--rule)] transition-shadow duration-300 focus-within:shadow-[inset_0_0_0_1.5px_var(--oxford)] sm:rounded-full"
             >
-              {FILTER_OPTIONS.map((opt) => {
-                const isSelected = activeType === opt.id;
-                const badgeCount = opt.id === "ALL" ? allCount : (counts[opt.id] ?? 0);
-                return (
+              <div className="flex items-center gap-2 rounded-xl bg-[var(--paper-raised)] py-1 pl-3.5 pr-1 shadow-[var(--bezel-shadow)] sm:rounded-full sm:py-1.5 sm:pl-4 sm:pr-1.5">
+                <Search
+                  className="h-4 w-4 shrink-0 text-[var(--ink-faint)]"
+                  strokeWidth={1.65}
+                  aria-hidden="true"
+                />
+                <label htmlFor="explore-search-input" className="sr-only">
+                  Search universities, programmes, labs, faculty, research, scholarships, and funding
+                </label>
+                <input
+                  id="explore-search-input"
+                  type="search"
+                  value={inputValue}
+                  onChange={(e) => setInputValue(e.target.value)}
+                  placeholder="Search institution, topic, lab, PI, or grant..."
+                  className="min-h-10 min-w-0 flex-1 bg-transparent text-[16px] text-[var(--ink)] placeholder:text-[var(--ink-faint)] focus:outline-none sm:text-base"
+                />
+                {inputValue && (
                   <button
-                    key={opt.id}
                     type="button"
-                    role="tab"
-                    aria-selected={isSelected}
-                    onClick={() => applyType(opt.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all duration-300 sm:text-sm ${
-                      isSelected
-                        ? "bg-[var(--paper-raised)] text-[var(--ink)] shadow-sm"
-                        : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
-                    }`}
+                    onClick={clearAll}
+                    aria-label="Clear search"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--ink-faint)] transition-colors hover:bg-[var(--paper-deep)] hover:text-[var(--ink)]"
                   >
-                    <span>{opt.label}</span>
-                    <span className="tabular text-xs text-[var(--ink-faint)]">
-                      {loading ? "..." : badgeCount}
-                    </span>
+                    <X className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
                   </button>
-                );
-              })}
+                )}
+                <PillButton
+                  type="submit"
+                  variant="accent"
+                  withIcon={false}
+                  className="shrink-0 !px-4 !py-2.5 !text-xs sm:!px-5 sm:!text-sm"
+                >
+                  Search
+                </PillButton>
+              </div>
+            </form>
+
+            {/* Quick scholarly suggestions */}
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs">
+              <span className="font-mono text-[11px] font-medium text-[var(--ink-faint)]">Try:</span>
+              {SUGGESTED_QUERIES.map((sample) => (
+                <button
+                  key={sample}
+                  type="button"
+                  onClick={() => applyQuickQuery(sample)}
+                  className="rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 font-medium text-[var(--ink-soft)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+                >
+                  {sample}
+                </button>
+              ))}
             </div>
-          </div>
+
+            {/* All 7 entity filters inside ScrollableTabRow */}
+            <div className="mt-6 flex justify-center">
+              <div className="max-w-full rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1">
+                <ScrollableTabRow ariaLabel="Filter results by category">
+                  {FILTER_OPTIONS.map((opt) => {
+                    const isSelected = activeType === opt.id;
+                    const badgeCount = opt.id === "ALL" ? allCount : (counts[opt.id] ?? 0);
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        onClick={() => applyType(opt.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all duration-300 sm:text-sm ${
+                          isSelected
+                            ? "bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs ring-1 ring-[var(--rule-strong)]"
+                            : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        <span className="font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
+                          {loading ? "..." : badgeCount}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </ScrollableTabRow>
+              </div>
+            </div>
+          </BezelCard>
         </motion.div>
       </section>
 
       {/* Results Area */}
-      <section className="mx-auto max-w-[1280px] px-5 pt-4 sm:px-8">
+      <section className="mx-auto max-w-[1280px] px-5 pt-2 sm:px-8">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-4">
           <p className="text-sm text-[var(--ink-soft)]" aria-live="polite">
             {loading
-              ? "Finding the best matches..."
+              ? "Ranking scholarly matches..."
               : error
-                ? "Search is temporarily unavailable"
-                : activeQuery
-                  ? `${response?.totalResults ?? 0} ${(response?.totalResults ?? 0) === 1 ? "result" : "results"} for "${activeQuery}"`
-                  : `Showing ${results.length} highlights across universities, labs, people, and research`}
+              ? "Search is temporarily unavailable"
+              : activeQuery
+              ? `Showing ${results.length} of ${totalForActive} ${
+                  totalForActive === 1 ? "match" : "matches"
+                } for "${activeQuery}"`
+              : `Showing ${results.length} of ${totalForActive} indexed records across all academic catalogues`}
           </p>
 
           {(activeQuery || activeType !== "ALL") && (
@@ -302,11 +385,15 @@ export default function Explore() {
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2" role="status" aria-label="Loading search results">
+          <div
+            className="grid grid-cols-1 gap-5 md:grid-cols-2"
+            role="status"
+            aria-label="Loading search results"
+          >
             {[0, 1, 2, 3, 4, 5].map((i) => (
               <BezelCard key={i}>
                 <div className="space-y-3.5 motion-safe:animate-pulse">
-                  <div className="h-5 w-24 rounded-full bg-[var(--paper-deep)]" />
+                  <div className="h-5 w-28 rounded-full bg-[var(--paper-deep)]" />
                   <div className="h-6 w-3/4 rounded-lg bg-[var(--paper-deep)]" />
                   <div className="h-4 w-1/2 rounded-lg bg-[var(--paper-deep)]" />
                   <div className="h-10 w-full rounded-lg bg-[var(--paper-deep)]" />
@@ -327,7 +414,7 @@ export default function Explore() {
         ) : results.length === 0 ? (
           <CleanEmptyState
             title="No matching results found"
-            description="Try broader keywords, switch back to All categories, or pick one of the suggestions above."
+            description="Try broader keywords, switch back to All categories, or select one of the suggested research queries above."
             action={
               <div className="flex flex-wrap justify-center gap-3">
                 {activeType !== "ALL" && (
@@ -342,11 +429,28 @@ export default function Explore() {
             }
           />
         ) : (
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            {results.map((item) => (
-              <DiscoveryCard key={`${item.entityType}-${item.id}`} item={item} />
-            ))}
-          </div>
+          <>
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              {results.map((item) => (
+                <DiscoveryCard key={`${item.entityType}-${item.id}`} item={item} />
+              ))}
+            </div>
+
+            {hasMore && (
+              <div className="mt-10 flex flex-col items-center gap-2">
+                <PillButton
+                  type="button"
+                  variant="ghost"
+                  disabled={loadingMore}
+                  onClick={handleLoadMore}
+                >
+                  {loadingMore
+                    ? "Loading more results..."
+                    : `Load more results (${results.length} of ${totalForActive})`}
+                </PillButton>
+              </div>
+            )}
+          </>
         )}
       </section>
     </main>
@@ -354,35 +458,82 @@ export default function Explore() {
 }
 
 function DiscoveryCard({ item }: { item: DiscoverySearchResultDto }) {
+  const { isSaved, toggle } = useSavedItems();
   const subtitle = cleanLine(item);
+  const reason = cleanReason(item.matchReason);
   const keywords = topKeywords(item);
+  const saveType = toSaveableType(item.entityType);
+  const saved = saveType ? isSaved(saveType, item.id) : false;
+  const scorePct = item.score > 0 ? Math.min(99, Math.max(1, Math.round(item.score))) : null;
 
   return (
     <article className="h-full">
       <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col p-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-medium text-[var(--ink-soft)]">
-            {entityLabel(item.entityType)}
-          </span>
-          {item.exactKeywordMatch && (
-            <span className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)] px-3 py-1 text-xs font-semibold text-[var(--oxford)]">
-              Exact match
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] px-3 py-1 text-xs font-medium text-[var(--ink-soft)]">
+              {entityLabel(item.entityType)}
             </span>
+
+            {scorePct != null && (
+              <span
+                className={`inline-flex items-center rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums ${
+                  scorePct >= 75 || item.exactKeywordMatch
+                    ? "border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_11%,var(--paper-raised))] text-[var(--oxford)]"
+                    : "bg-[var(--paper-deep)] text-[var(--ink-soft)]"
+                }`}
+              >
+                {scorePct}% match
+              </span>
+            )}
+
+            {item.exactKeywordMatch && (
+              <span className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--moss)_12%,transparent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--moss)]">
+                Exact match
+              </span>
+            )}
+          </div>
+
+          {saveType && (
+            <button
+              type="button"
+              onClick={() =>
+                toggle(saveType, item.id, {
+                  title: item.title,
+                  subtitle,
+                  route: item.route,
+                })
+              }
+              aria-pressed={saved}
+              aria-label={saved ? `Remove ${item.title} from saved items` : `Save ${item.title}`}
+              className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                saved
+                  ? "border-[var(--oxford)] bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)] text-[var(--oxford)]"
+                  : "border-[var(--rule)] bg-[var(--paper)] text-[var(--ink-soft)] hover:border-[var(--rule-strong)] hover:text-[var(--ink)]"
+              }`}
+            >
+              <Bookmark
+                className="h-4 w-4"
+                strokeWidth={1.75}
+                fill={saved ? "currentColor" : "none"}
+                aria-hidden="true"
+              />
+            </button>
           )}
         </div>
 
-        <h2 className="mt-3.5 text-xl font-semibold leading-snug tracking-tight text-[var(--ink)]">
+        <h2 className="serif mt-3.5 text-xl font-medium leading-snug tracking-tight text-[var(--ink)]">
           <a href={item.route} className="transition-colors hover:text-[var(--oxford)]">
             {item.title}
           </a>
         </h2>
 
         {subtitle && (
-          <div className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[var(--ink-faint)]">
+          <div className="mt-1.5 flex items-start gap-1.5 text-xs font-medium text-[var(--ink-faint)]">
             {item.entityType === "UNIVERSITY" && item.location && (
-              <MapPin className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} aria-hidden="true" />
+              <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.65} aria-hidden="true" />
             )}
-            <span className="truncate">{subtitle}</span>
+            <span className="leading-relaxed break-words">{subtitle}</span>
           </div>
         )}
 
@@ -392,8 +543,15 @@ function DiscoveryCard({ item }: { item: DiscoverySearchResultDto }) {
           </p>
         )}
 
+        {reason && (
+          <p className="mt-2.5 rounded-xl border border-[var(--rule)] bg-[var(--paper)] px-3 py-2 text-xs leading-relaxed text-[var(--ink-soft)]">
+            <span className="font-semibold text-[var(--oxford)]">Match note: </span>
+            {reason}
+          </p>
+        )}
+
         {keywords.length > 0 && (
-          <div className="mt-4 flex flex-wrap gap-1.5">
+          <div className="mt-3.5 flex flex-wrap gap-1.5">
             {keywords.map((kw) => (
               <span
                 key={kw}
@@ -406,12 +564,15 @@ function DiscoveryCard({ item }: { item: DiscoverySearchResultDto }) {
         )}
 
         <div className="mt-auto pt-5">
-          <div className="flex items-center justify-end border-t border-[var(--rule)] pt-4">
+          <div className="flex items-center justify-between border-t border-[var(--rule)] pt-4">
+            <span className="font-mono text-[11px] text-[var(--ink-faint)]">
+              {item.institution && item.institution !== item.title ? item.institution : entityLabel(item.entityType)}
+            </span>
             <a
               href={item.route}
               className="group inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--oxford)]"
             >
-              <span>Open</span>
+              <span>Open record</span>
               <ArrowRight
                 className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1"
                 strokeWidth={1.65}

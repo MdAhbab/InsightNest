@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Bookmark } from "lucide-react";
 import { ApiError } from "../api/client";
 import { fmtDate } from "../api/format";
 import {
-  RecommendedProfessorDto,
-  RecommendedResearchDto,
-  RecommendedSubjectDto,
+  type RecommendedProfessorDto,
+  type RecommendedResearchDto,
+  type RecommendedSubjectDto,
   universityRecommendations,
-  UniversityRecommendationsDto,
+  type UniversityRecommendationsDto,
 } from "../api/discoveryApi";
 import {
   BezelCard,
@@ -15,6 +15,8 @@ import {
   PillButton,
   PillLink,
 } from "./DesignPrimitives";
+import { ScrollableTabRow } from "./AcademicPrimitives";
+import { useSavedItems } from "../hooks/useSavedItems";
 import { useSession } from "../providers/SessionProvider";
 
 type RecommendationTab = "subjects" | "research" | "professors";
@@ -65,7 +67,7 @@ export function UniversityRecommendations({
   }, [universityId]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load, session.signedIn]);
 
   const subjects = data?.subjects ?? [];
@@ -82,10 +84,10 @@ export function UniversityRecommendations({
   const subtitle = loading
     ? "Finding matching subjects, ongoing research, and professors..."
     : personalized
-      ? "Tailored to your academic profile, saved items, and research interests."
-      : session.signedIn
-        ? `Showing top strengths at ${universityName}. Complete your profile or save items to personalize these picks.`
-        : `Showing top strengths at ${universityName}. Sign in to get picks tailored to your interests.`;
+    ? "Tailored to your academic dossier, saved items, and research interests."
+    : session.signedIn
+    ? `Showing top strengths at ${universityName}. Complete your dossier or save items to personalize these picks.`
+    : `Showing top strengths at ${universityName}. Sign in to receive picks tailored to your interests.`;
 
   return (
     <section
@@ -106,7 +108,7 @@ export function UniversityRecommendations({
               {personalized ? "Recommended for you" : "Top highlights"}
             </span>
 
-            <h2 className="mt-3 text-xl font-bold tracking-tight text-[var(--ink)] sm:text-2xl">
+            <h2 className="serif mt-3 text-xl font-medium tracking-tight text-[var(--ink)] sm:text-2xl">
               {personalized ? `Picked for you at ${universityName}` : `Highlights at ${universityName}`}
             </h2>
             <p className="mt-1.5 max-w-[58ch] text-sm leading-relaxed text-[var(--ink-soft)]">
@@ -125,42 +127,44 @@ export function UniversityRecommendations({
           )}
         </div>
 
-        {/* Clean 3-tab segmented pill switcher */}
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-          <div
-            role="tablist"
-            aria-label="Recommendation categories"
-            className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1"
-          >
-            {tabs.map((tab) => {
-              const selected = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all duration-300 sm:text-sm ${
-                    selected
-                      ? "bg-[var(--paper-raised)] text-[var(--ink)] shadow-sm"
-                      : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  <span className="tabular text-xs text-[var(--ink-faint)]">
-                    {loading ? "..." : tab.count}
-                  </span>
-                </button>
-              );
-            })}
+        {/* Clean 3-tab segmented pill switcher inside ScrollableTabRow */}
+        <div className="mt-5">
+          <div className="max-w-full rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1 inline-block">
+            <ScrollableTabRow ariaLabel="Recommendation categories">
+              {tabs.map((tab) => {
+                const selected = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all duration-300 sm:text-sm ${
+                      selected
+                        ? "bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs ring-1 ring-[var(--rule-strong)]"
+                        : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span className="font-mono text-xs text-[var(--ink-faint)] tabular-nums">
+                      {loading ? "..." : tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </ScrollableTabRow>
           </div>
         </div>
 
         {/* Content */}
         <div className="mt-6">
           {loading ? (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2" role="status" aria-label="Loading recommendations">
+            <div
+              className="grid grid-cols-1 gap-4 sm:grid-cols-2"
+              role="status"
+              aria-label="Loading recommendations"
+            >
               {[0, 1, 2, 3].map((i) => (
                 <div
                   key={i}
@@ -186,17 +190,22 @@ export function UniversityRecommendations({
             subjects.length === 0 ? (
               <CleanEmptyState
                 title="No subjects listed yet"
-                description={`No active programs are listed for ${universityName} right now.`}
+                description={`No active programmes are listed for ${universityName} right now.`}
                 action={
                   <PillLink href="#/programs" variant="ghost">
-                    Browse all programs
+                    Browse all programmes
                   </PillLink>
                 }
               />
             ) : (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {subjects.map((item) => (
-                  <SubjectCard key={item.programId} item={item} personalized={personalized} />
+                  <SubjectCard
+                    key={item.programId}
+                    item={item}
+                    universityName={universityName}
+                    personalized={personalized}
+                  />
                 ))}
               </div>
             )
@@ -214,7 +223,12 @@ export function UniversityRecommendations({
             ) : (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {research.map((item) => (
-                  <ResearchCard key={item.projectId} item={item} personalized={personalized} />
+                  <ResearchCard
+                    key={item.projectId}
+                    item={item}
+                    universityName={universityName}
+                    personalized={personalized}
+                  />
                 ))}
               </div>
             )
@@ -245,7 +259,7 @@ function MatchPill({ score }: { score: number }) {
   const high = score >= 75;
   return (
     <span
-      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular ${
+      className={`shrink-0 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
         high
           ? "bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)] text-[var(--oxford)]"
           : "bg-[var(--paper-deep)] text-[var(--ink-soft)]"
@@ -274,23 +288,55 @@ function KeywordPills({ keywords }: { keywords: string[] }) {
 
 function SubjectCard({
   item,
+  universityName,
   personalized,
 }: {
   item: RecommendedSubjectDto;
+  universityName: string;
   personalized: boolean;
 }) {
+  const { isSaved, toggle } = useSavedItems();
+  const saved = isSaved("PROGRAM", item.programId);
   const details = [item.department, item.type].filter(Boolean).join(" · ");
+
   return (
     <article className="h-full">
       <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col p-5">
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start justify-between gap-2.5">
           <a
             href={`#/programs/${item.programId}`}
-            className="text-base font-semibold leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+            className="serif text-base font-medium leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
           >
             {item.name}
           </a>
-          <MatchPill score={item.matchScore} />
+          <div className="flex shrink-0 items-center gap-1.5">
+            <MatchPill score={item.matchScore} />
+            <button
+              type="button"
+              onClick={() =>
+                toggle("PROGRAM", item.programId, {
+                  title: item.name,
+                  subtitle: `${universityName} · ${item.type}`,
+                  deadline: item.deadline ?? undefined,
+                  route: `#/programs/${item.programId}`,
+                })
+              }
+              aria-pressed={saved}
+              aria-label={saved ? `Remove ${item.name} from saved items` : `Save ${item.name}`}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
+                saved
+                  ? "border-[var(--oxford)] bg-[color-mix(in_srgb,var(--oxford)_11%,transparent)] text-[var(--oxford)]"
+                  : "border-[var(--rule)] bg-[var(--paper)] text-[var(--ink-soft)] hover:text-[var(--ink)]"
+              }`}
+            >
+              <Bookmark
+                className="h-3.5 w-3.5"
+                strokeWidth={1.75}
+                fill={saved ? "currentColor" : "none"}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
         </div>
 
         {details && <div className="mt-1 text-xs font-medium text-[var(--ink-faint)]">{details}</div>}
@@ -303,14 +349,16 @@ function SubjectCard({
 
         <div className="mt-auto pt-4">
           <div className="flex items-center justify-between gap-2 border-t border-[var(--rule)] pt-3 text-xs">
-            <span className="tabular text-[var(--ink-faint)]">
-              {item.deadline ? `Due ${fmtDate(item.deadline)}` : item.duration ?? item.tuition ?? "Rolling admissions"}
+            <span className="font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
+              {item.deadline
+                ? `Due ${fmtDate(item.deadline)}`
+                : item.duration ?? item.tuition ?? "Rolling admissions"}
             </span>
             <a
               href={`#/programs/${item.programId}`}
               className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--oxford)] hover:underline"
             >
-              <span>View program</span>
+              <span>View programme</span>
               <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
             </a>
           </div>
@@ -322,23 +370,55 @@ function SubjectCard({
 
 function ResearchCard({
   item,
+  universityName,
   personalized,
 }: {
   item: RecommendedResearchDto;
+  universityName: string;
   personalized: boolean;
 }) {
+  const { isSaved, toggle } = useSavedItems();
+  const saved = isSaved("RESEARCH_PROJECT", item.projectId);
   const details = [item.lab, item.field].filter(Boolean).join(" · ") || "Active research";
+
   return (
     <article className="h-full">
       <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col p-5">
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start justify-between gap-2.5">
           <a
             href={`#/research/${item.projectId}`}
-            className="text-base font-semibold leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+            className="serif text-base font-medium leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
           >
             {item.title}
           </a>
-          <MatchPill score={item.matchScore} />
+          <div className="flex shrink-0 items-center gap-1.5">
+            <MatchPill score={item.matchScore} />
+            <button
+              type="button"
+              onClick={() =>
+                toggle("RESEARCH_PROJECT", item.projectId, {
+                  title: item.title,
+                  subtitle: [item.lab, universityName].filter(Boolean).join(" · "),
+                  deadline: item.deadline ?? undefined,
+                  route: `#/research/${item.projectId}`,
+                })
+              }
+              aria-pressed={saved}
+              aria-label={saved ? `Remove ${item.title} from saved items` : `Save ${item.title}`}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
+                saved
+                  ? "border-[var(--oxford)] bg-[color-mix(in_srgb,var(--oxford)_11%,transparent)] text-[var(--oxford)]"
+                  : "border-[var(--rule)] bg-[var(--paper)] text-[var(--ink-soft)] hover:text-[var(--ink)]"
+              }`}
+            >
+              <Bookmark
+                className="h-3.5 w-3.5"
+                strokeWidth={1.75}
+                fill={saved ? "currentColor" : "none"}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
         </div>
 
         <div className="mt-1 text-xs font-medium text-[var(--ink-faint)]">{details}</div>
@@ -392,7 +472,7 @@ function ProfessorCard({
         <div className="flex items-start justify-between gap-3">
           <a
             href={`#/faculty/${item.userId}`}
-            className="text-base font-semibold leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+            className="serif text-base font-medium leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
           >
             {item.fullName}
           </a>
@@ -409,14 +489,14 @@ function ProfessorCard({
 
         <div className="mt-auto pt-4">
           <div className="flex items-center justify-between gap-2 border-t border-[var(--rule)] pt-3 text-xs">
-            <span className="tabular text-[var(--ink-faint)]">
+            <span className="font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
               {item.activeProjectCount} active {item.activeProjectCount === 1 ? "project" : "projects"}
             </span>
             <a
               href={`#/faculty/${item.userId}`}
               className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--oxford)] hover:underline"
             >
-              <span>View profile</span>
+              <span>View dossier</span>
               <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
             </a>
           </div>

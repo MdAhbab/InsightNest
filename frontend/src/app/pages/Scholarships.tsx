@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { ArrowUpRight, Bookmark, Search } from "lucide-react";
+import { ArrowUpRight, Bookmark, Check, ChevronDown, Clock, Search, X } from "lucide-react";
 import { ApiError } from "../api/client";
-import { ScholarshipDto, scholarshipsList } from "../api/endpoints";
+import {
+  type ScholarshipDto,
+  scholarshipsFacets,
+  scholarshipsList,
+} from "../api/endpoints";
 import { fmtDate, fmtMoney } from "../api/format";
 import {
   BezelCard,
@@ -11,23 +15,70 @@ import {
   PillLink,
 } from "../components/DesignPrimitives";
 import { PageIntro } from "../components/PageIntro";
+import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useSavedItems } from "../hooks/useSavedItems";
 import { useRouter } from "../router";
 
-const BASE_REGIONS = [
+const FALLBACK_REGIONS = [
   "Worldwide",
   "United Kingdom",
   "United States",
   "Europe",
   "Canada",
   "Germany",
-  "Switzerland",
-  "Singapore",
-  "Australia",
   "Asia",
 ];
 
-const LEVELS = ["Undergraduate", "Masters", "PhD"];
+const FALLBACK_LEVELS = ["Undergraduate", "Master's", "PhD"];
+
+function daysUntilDeadline(iso?: string | null): number | null {
+  if (!iso) return null;
+  const clean = iso.trim().replace(/\./g, "-").split("T")[0];
+  const d = new Date(`${clean}T23:59:59Z`);
+  if (Number.isNaN(d.getTime())) return null;
+  return Math.ceil((d.getTime() - Date.now()) / 86_400_000);
+}
+
+function UrgencyPill({ deadline }: { deadline?: string | null }) {
+  if (!deadline) {
+    return (
+      <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--ink-soft)]">
+        Rolling deadline
+      </span>
+    );
+  }
+  const days = daysUntilDeadline(deadline);
+  const formatted = fmtDate(deadline).replace(/[\u2013\u2014]/g, "-");
+
+  if (days != null && days < 0) {
+    return (
+      <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--ink-faint)] tabular-nums">
+        Closed · {formatted}
+      </span>
+    );
+  }
+  if (days != null && days <= 14) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--oxblood)_12%,transparent)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxblood)] tabular-nums">
+        <Clock className="h-3 w-3" strokeWidth={1.75} />
+        <span>Closes in {days}d</span>
+      </span>
+    );
+  }
+  if (days != null && days <= 45) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--oxford)_11%,transparent)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+        <Clock className="h-3 w-3" strokeWidth={1.75} />
+        <span>{days}d left · {formatted}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="font-mono text-xs text-[var(--ink-soft)] tabular-nums">
+      Due {formatted}
+    </span>
+  );
+}
 
 export default function Scholarships() {
   const { query } = useRouter();
@@ -35,17 +86,29 @@ export default function Scholarships() {
   const reduceMotion = useReducedMotion();
 
   const [text, setText] = useState(query.get("q") ?? "");
-  const [search, setSearch] = useState(query.get("q") ?? "");
+  const debouncedSearch = useDebouncedValue(text.trim(), 250);
   const [region, setRegion] = useState("");
   const [level, setLevel] = useState("");
+  const [openOnly, setOpenOnly] = useState(true);
   const [sort, setSort] = useState<"deadline" | "title">("deadline");
+
   const [items, setItems] = useState<ScholarshipDto[]>([]);
-  const [knownRegions, setKnownRegions] = useState<string[]>(BASE_REGIONS);
+  const [knownRegions, setKnownRegions] = useState<string[]>(FALLBACK_REGIONS);
+  const [knownLevels, setKnownLevels] = useState<string[]>(FALLBACK_LEVELS);
   const [page, setPage] = useState(0);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    scholarshipsFacets()
+      .then((f) => {
+        if (f.regions && f.regions.length > 0) setKnownRegions(f.regions);
+        if (f.levels && f.levels.length > 0) setKnownLevels(f.levels);
+      })
+      .catch(() => {});
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -54,112 +117,93 @@ export default function Scholarships() {
       const data = await scholarshipsList({
         page,
         size: 12,
-        q: search || undefined,
+        q: debouncedSearch || undefined,
         region: region || undefined,
         level: level || undefined,
+        openOnly: openOnly || undefined,
+        sort: sort === "title" ? "title,asc" : "deadline,asc",
       });
       setItems(data.content);
       setTotal(data.page.totalElements);
       setPages(data.page.totalPages);
-
-      const discovered = data.content
-        .map((item) => item.region?.trim())
-        .filter((r): r is string => Boolean(r));
-      if (discovered.length > 0) {
-        setKnownRegions((prev) => {
-          const merged = Array.from(new Set([...prev, ...discovered]));
-          return merged.length === prev.length ? prev : merged;
-        });
-      }
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not load the scholarship catalogue.");
     } finally {
       setLoading(false);
     }
-  }, [page, search, region, level]);
+  }, [page, debouncedSearch, region, level, openOnly, sort]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
-  const displayed = useMemo(() => {
-    const qLower = search.trim().toLowerCase();
-    const regionLower = region.trim().toLowerCase();
-    const levelLower = level.trim().toLowerCase();
-
-    const filtered = items.filter((s) => {
-      if (qLower) {
-        const hay = [s.title, s.funder, s.region, s.level, s.description, s.eligibility]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase();
-        if (!hay.includes(qLower)) return false;
-      }
-      if (regionLower && !(s.region ?? "").toLowerCase().includes(regionLower)) {
-        return false;
-      }
-      if (levelLower && !(s.level ?? "").toLowerCase().includes(levelLower)) {
-        return false;
-      }
-      return true;
-    });
-
-    return filtered.sort((a, b) =>
-      sort === "title"
-        ? a.title.localeCompare(b.title)
-        : (a.deadline ? new Date(a.deadline).getTime() : Infinity) -
-          (b.deadline ? new Date(b.deadline).getTime() : Infinity)
-    );
-  }, [items, search, region, level, sort]);
-
-  const hasActiveFilters = Boolean(text.trim() || search.trim() || region || level);
+  const hasActiveFilters = Boolean(text.trim() || region || level || !openOnly);
 
   const reset = () => {
     setText("");
-    setSearch("");
     setRegion("");
     setLevel("");
+    setOpenOnly(true);
     setPage(0);
   };
 
   return (
-    <main className="pb-24 overflow-x-hidden">
+    <main className="relative z-[1] overflow-x-hidden pb-24 text-[var(--ink)]">
       <PageIntro
-        index="03"
-        kicker="Scholarships"
-        title="Scholarships for your next degree."
-        lede="Discover international fellowships, compare eligibility criteria, and bookmark awards before deadlines close."
+        kicker="Scholarships & Fellowships"
+        title="Scholarships for your next degree"
+        lede="Discover international fellowships, filter server-side across normalized degree levels and regions, and track closing deadlines in Sentinel."
         meta={loading ? "Loading awards..." : error ? "Catalogue unavailable" : `${total} awards`}
       />
 
-      <section className="mx-auto max-w-[1280px] px-4 sm:px-6 md:px-10">
-        {/* Decluttered Single Filter Bar */}
+      <section className="mx-auto max-w-[1280px] px-5 sm:px-8">
+        {/* Server-Side Filter Bar */}
         <BezelCard innerClassName="p-4 sm:p-5">
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              setSearch(text.trim());
               setPage(0);
             }}
-            className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center"
+            className="grid grid-cols-1 items-center gap-3 lg:grid-cols-12"
           >
-            <div className="md:col-span-5">
+            <div className="lg:col-span-5">
               <label htmlFor="scholarship-search" className="sr-only">
                 Search scholarships
               </label>
-              <div className="flex min-w-0 items-center gap-2.5 rounded-xl bg-[var(--paper-deep)] px-3.5 min-h-11 focus-within:ring-2 focus-within:ring-[var(--oxford)]">
-                <Search className="h-4 w-4 shrink-0 text-[var(--ink-soft)]" strokeWidth={1.75} aria-hidden="true" />
+              <div className="flex min-h-11 min-w-0 items-center gap-2.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-4 focus-within:border-[var(--oxford)] focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--oxford)_20%,transparent)]">
+                <Search
+                  className="h-4 w-4 shrink-0 text-[var(--ink-faint)]"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
                 <input
                   id="scholarship-search"
+                  type="search"
                   value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  placeholder="Search scholarships, funders, or fields..."
-                  className="w-full min-w-0 bg-transparent py-2 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none"
+                  onChange={(e) => {
+                    setText(e.target.value);
+                    setPage(0);
+                  }}
+                  placeholder="Search fellowships, funders, or fields..."
+                  className="w-full min-w-0 bg-transparent py-2 text-[16px] text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none sm:text-sm"
                 />
+                {text && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setText("");
+                      setPage(0);
+                    }}
+                    aria-label="Clear search"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ink-faint)] hover:bg-[var(--paper-deep)] hover:text-[var(--ink)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             </div>
 
-            <div className="md:col-span-3">
+            <div className="relative lg:col-span-3">
               <label htmlFor="scholarship-region" className="sr-only">
                 Filter by region
               </label>
@@ -170,7 +214,7 @@ export default function Scholarships() {
                   setRegion(e.target.value);
                   setPage(0);
                 }}
-                className="w-full min-h-11 rounded-xl bg-[var(--paper-deep)] px-3.5 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--oxford)]"
+                className="min-h-11 w-full appearance-none rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-4 pr-9 text-xs font-semibold text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
               >
                 <option value="">All regions</option>
                 {knownRegions.map((r) => (
@@ -179,9 +223,10 @@ export default function Scholarships() {
                   </option>
                 ))}
               </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-3.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-soft)]" />
             </div>
 
-            <div className="md:col-span-2">
+            <div className="relative lg:col-span-2">
               <label htmlFor="scholarship-level" className="sr-only">
                 Filter by degree level
               </label>
@@ -192,38 +237,52 @@ export default function Scholarships() {
                   setLevel(e.target.value);
                   setPage(0);
                 }}
-                className="w-full min-h-11 rounded-xl bg-[var(--paper-deep)] px-3.5 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--oxford)]"
+                className="min-h-11 w-full appearance-none rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-4 pr-9 text-xs font-semibold text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
               >
                 <option value="">All levels</option>
-                {LEVELS.map((lv) => (
+                {knownLevels.map((lv) => (
                   <option key={lv} value={lv}>
                     {lv}
                   </option>
                 ))}
               </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-3.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-soft)]" />
             </div>
 
-            <div className="md:col-span-2">
-              <PillButton type="submit" variant="accent" withIcon={false} className="w-full">
-                Search
-              </PillButton>
+            <div className="lg:col-span-2">
+              <button
+                type="button"
+                aria-pressed={openOnly}
+                onClick={() => {
+                  setOpenOnly((prev) => !prev);
+                  setPage(0);
+                }}
+                className={`inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-all ${
+                  openOnly
+                    ? "border-[var(--oxford)] bg-[color-mix(in_srgb,var(--oxford)_11%,var(--paper-raised))] text-[var(--oxford)]"
+                    : "border-[var(--rule-strong)] bg-[var(--paper)] text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {openOnly && <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />}
+                <span>Open awards only</span>
+              </button>
             </div>
           </form>
         </BezelCard>
 
         {/* Results Meta & Sort Row */}
-        <div className="mt-6 mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="my-6 flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-4 text-sm text-[var(--ink-soft)]">
-            <span aria-live="polite" className="tabular">
+            <span aria-live="polite" className="font-mono text-xs tabular-nums sm:text-sm">
               {loading
                 ? "Finding scholarships..."
                 : error
                 ? "Scholarship data unavailable"
-                : `${displayed.length} shown of ${total} awards`}
+                : `${items.length} shown of ${total} awards`}
             </span>
             <a
               href="#/dashboard?tab=applications"
-              className="inline-flex items-center gap-1 font-semibold text-[var(--oxford)] hover:underline whitespace-nowrap"
+              className="inline-flex items-center gap-1 font-semibold whitespace-nowrap text-[var(--oxford)] hover:underline"
             >
               My applications
               <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -235,20 +294,23 @@ export default function Scholarships() {
               <button
                 type="button"
                 onClick={reset}
-                className="text-xs font-semibold text-[var(--ink-soft)] hover:text-[var(--oxford)] transition-colors"
+                className="text-xs font-semibold text-[var(--oxford)] hover:underline"
               >
-                Clear filters
+                Reset filters
               </button>
             )}
             <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--ink-soft)]">
               <span>Sort</span>
               <select
                 value={sort}
-                onChange={(e) => setSort(e.target.value as "deadline" | "title")}
-                className="min-h-9 rounded-full bg-[var(--paper-deep)] px-3.5 text-xs font-semibold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--oxford)]"
+                onChange={(e) => {
+                  setSort(e.target.value as "deadline" | "title");
+                  setPage(0);
+                }}
+                className="min-h-9 rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3.5 text-xs font-semibold text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
               >
                 <option value="deadline">Soonest deadline</option>
-                <option value="title">Award title</option>
+                <option value="title">Award title (A-Z)</option>
               </select>
             </label>
           </div>
@@ -256,9 +318,13 @@ export default function Scholarships() {
 
         {/* Scholarship Cards Grid */}
         {loading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" role="status" aria-label="Loading scholarships">
+          <div
+            className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3"
+            role="status"
+            aria-label="Loading scholarships"
+          >
             {[0, 1, 2, 3, 4, 5].map((i) => (
-              <BezelCard key={i} innerClassName="p-6 motion-safe:animate-pulse space-y-4">
+              <BezelCard key={i} innerClassName="space-y-4 p-6 motion-safe:animate-pulse">
                 <div className="flex items-center justify-between">
                   <div className="h-5 w-24 rounded-full bg-[var(--paper-deep)]" />
                   <div className="h-9 w-9 rounded-full bg-[var(--paper-deep)]" />
@@ -282,23 +348,37 @@ export default function Scholarships() {
               }
             />
           </div>
-        ) : displayed.length === 0 ? (
+        ) : items.length === 0 ? (
           <CleanEmptyState
-            title="No scholarships match your search"
-            description="Try a broader keyword, choose another region, or clear your degree level filter."
+            title="No scholarships match your filters"
+            description={
+              openOnly
+                ? "Try turning off 'Open awards only' to inspect past-cycle fellowships, or broaden your region and degree level filters."
+                : "Try a broader keyword, choose another region, or clear your degree level filter."
+            }
             action={
-              <PillButton variant="accent" onClick={reset} withIcon={false}>
-                Clear all filters
-              </PillButton>
+              <div className="flex flex-wrap justify-center gap-3">
+                {openOnly && (
+                  <PillButton
+                    variant="accent"
+                    withIcon={false}
+                    onClick={() => setOpenOnly(false)}
+                  >
+                    Include closed awards
+                  </PillButton>
+                )}
+                <PillButton variant="ghost" onClick={reset} withIcon={false}>
+                  Clear all filters
+                </PillButton>
+              </div>
             }
           />
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {displayed.map((s, idx) => {
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+            {items.map((s, idx) => {
               const saved = isSaved("SCHOLARSHIP", s.id);
               const amountText =
-                s.amount != null && s.currency ? fmtMoney(s.amount, s.currency) : "See funding details";
-              const deadlineText = s.deadline ? `Due ${fmtDate(s.deadline)}` : "Rolling deadline";
+                s.amount != null ? fmtMoney(s.amount, s.currency ?? "USD") : "Full / partial stipend";
 
               return (
                 <motion.article
@@ -307,36 +387,34 @@ export default function Scholarships() {
                   initial={reduceMotion ? false : { opacity: 0, y: 14 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{
-                    duration: 0.45,
-                    delay: Math.min(idx * 0.035, 0.2),
+                    duration: 0.42,
+                    delay: Math.min(idx * 0.03, 0.18),
                     ease: [0.32, 0.72, 0, 1],
                   }}
                 >
-                  <BezelCard interactive className="h-full" innerClassName="p-6 flex flex-col">
+                  <BezelCard interactive className="h-full" innerClassName="flex flex-col p-6">
                     {/* Top Row: Level + Bookmark */}
                     <div className="flex items-center justify-between gap-3">
-                      <span
-                        className="rounded-full px-3 py-1 text-xs font-semibold"
-                        style={{
-                          background: "color-mix(in srgb, var(--oxford) 10%, transparent)",
-                          color: "var(--oxford)",
-                        }}
-                      >
+                      <span className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-3 py-1 text-xs font-semibold text-[var(--oxford)]">
                         {s.level ?? "Scholarship"}
                       </span>
                       <button
                         type="button"
-                        onClick={() => toggle("SCHOLARSHIP", s.id)}
+                        onClick={() =>
+                          toggle("SCHOLARSHIP", s.id, {
+                            title: s.title,
+                            subtitle: [s.funder, s.region].filter(Boolean).join(" · "),
+                            deadline: s.deadline ?? undefined,
+                            route: `#/scholarships/${s.id}`,
+                          })
+                        }
                         aria-label={`${saved ? "Remove bookmark for" : "Bookmark"} ${s.title}`}
                         aria-pressed={saved}
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors duration-300"
-                        style={{
-                          background: saved
-                            ? "color-mix(in srgb, var(--oxford) 12%, transparent)"
-                            : "var(--paper-deep)",
-                          color: saved ? "var(--oxford)" : "var(--ink-soft)",
-                          transitionTimingFunction: "var(--ease-fluid)",
-                        }}
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                          saved
+                            ? "border-[var(--oxford)] bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)] text-[var(--oxford)]"
+                            : "border-[var(--rule)] bg-[var(--paper)] text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                        }`}
                       >
                         <Bookmark
                           className={`h-4 w-4 ${saved ? "fill-current" : ""}`}
@@ -347,33 +425,36 @@ export default function Scholarships() {
                     </div>
 
                     {/* Title & Funder */}
-                    <h2 className="mt-4 text-xl font-bold tracking-tight leading-snug text-[var(--ink)]">
-                      <a href={`#/scholarships/${s.id}`} className="hover:text-[var(--oxford)] transition-colors">
+                    <h2 className="serif mt-4 text-xl font-medium leading-snug tracking-tight text-[var(--ink)]">
+                      <a
+                        href={`#/scholarships/${s.id}`}
+                        className="transition-colors hover:text-[var(--oxford)]"
+                      >
                         {s.title}
                       </a>
                     </h2>
 
-                    <div className="mt-1.5 text-xs font-medium text-[var(--ink-soft)] truncate">
+                    <div className="mt-1.5 truncate text-xs font-medium text-[var(--ink-soft)]">
                       {s.funder ?? "Awarding Trust"}
                       {s.region ? ` · ${s.region}` : ""}
                     </div>
 
-                    {/* Amount */}
-                    <div className="mt-5 text-2xl font-bold tracking-tight tabular text-[var(--ink)]">
+                    {/* Mono Award Value */}
+                    <div className="mt-4 font-mono text-2xl font-bold tracking-tight text-[var(--ink)] tabular-nums">
                       {amountText}
                     </div>
 
                     <p className="mt-2.5 line-clamp-2 text-sm leading-relaxed text-[var(--ink-soft)]">
-                      {s.eligibility ?? s.description ?? "Review full eligibility criteria and application steps."}
+                      {s.eligibility ??
+                        s.description ??
+                        "Review full eligibility criteria and application timeline."}
                     </p>
 
-                    {/* Footer: Deadline & View details */}
+                    {/* Footer: Urgency Countdown Pill & View details */}
                     <div className="mt-auto pt-6">
-                      <div className="pt-4 border-t border-[var(--rule)] flex items-center justify-between gap-3">
-                        <span className="text-xs tabular text-[var(--ink-soft)] whitespace-nowrap">
-                          {deadlineText}
-                        </span>
-                        <PillLink href={`#/scholarships/${s.id}`} variant="ghost">
+                      <div className="flex items-center justify-between gap-2 border-t border-[var(--rule)] pt-4">
+                        <UrgencyPill deadline={s.deadline} />
+                        <PillLink href={`#/scholarships/${s.id}`} variant="ghost" className="!px-3.5 !py-1.5 !text-xs">
                           View details
                         </PillLink>
                       </div>
@@ -387,7 +468,10 @@ export default function Scholarships() {
 
         {/* Pagination */}
         {!loading && !error && pages > 1 && (
-          <nav aria-label="Scholarship pagination" className="mt-8 flex items-center justify-between gap-4">
+          <nav
+            aria-label="Scholarship pagination"
+            className="mt-8 flex items-center justify-between gap-4"
+          >
             <PillButton
               variant="ghost"
               disabled={page === 0}
@@ -395,7 +479,7 @@ export default function Scholarships() {
             >
               Previous
             </PillButton>
-            <span className="text-sm tabular text-[var(--ink-soft)]">
+            <span className="font-mono text-sm text-[var(--ink-soft)] tabular-nums">
               Page {page + 1} of {pages}
             </span>
             <PillButton
@@ -408,17 +492,18 @@ export default function Scholarships() {
           </nav>
         )}
 
-        {/* Calm Cross-Link Banner to Research Funding */}
+        {/* Cross-Link Banner to Research Funding */}
         <aside className="mt-12" aria-label="Research funding marketplace">
-          <BezelCard innerClassName="p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <BezelCard innerClassName="surface-academic-aura flex flex-col justify-between gap-6 p-6 sm:p-8 md:flex-row md:items-center">
             <div className="max-w-[62ch]">
-              <div className="text-xs font-semibold text-[var(--oxford)]">Research funding</div>
-              <h2 className="mt-2 text-xl sm:text-2xl font-bold tracking-tight text-[var(--ink)]">
-                Looking to back or fund active research projects?
+              <div className="font-mono text-xs font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                Research Grant Marketplace
+              </div>
+              <h2 className="serif mt-2 text-xl font-medium tracking-tight text-[var(--ink)] sm:text-2xl">
+                Looking to back or fund active laboratory projects?
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-[var(--ink-soft)]">
-                Explore InsightNest&apos;s disclosure-driven funding marketplace to compare lab transparency scores,
-                itemized budgets, NDA technical dossiers, and milestone tranches alongside degree scholarships.
+                Explore InsightNest&apos;s disclosure-driven funding marketplace to compare lab transparency scores, itemized budgets, NDA technical dossiers, and milestone tranches alongside degree fellowships.
               </p>
             </div>
             <div className="shrink-0">

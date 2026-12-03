@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowLeft, ArrowRight, Bookmark } from "lucide-react";
 import { useRouter } from "../router";
 import { DetailShell, DataList, H2, Para } from "../components/DetailShell";
 import { UniversityRecommendations } from "../components/UniversityRecommendations";
@@ -9,19 +9,18 @@ import {
   PillButton,
   PillLink,
 } from "../components/DesignPrimitives";
+import { QuartileBadge, ScrollableTabRow } from "../components/AcademicPrimitives";
+import { useSavedItems } from "../hooks/useSavedItems";
 import { ApiError } from "../api/client";
-import { fmtDate } from "../api/format";
+import { fmtDate, normalizeMediaUrl } from "../api/format";
 import {
   universitiesGet,
   programsList,
   researchList,
-  UniversityDto,
-  ProgramDto,
-  ResearchProjectDto,
+  type UniversityDto,
+  type ProgramDto,
+  type ResearchProjectDto,
 } from "../api/endpoints";
-
-const FALLBACK_CAMPUS_IMAGE =
-  "https://images.unsplash.com/photo-1568667256549-094345857637?auto=format&fit=crop&w=2000&q=80";
 
 const INSTITUTION_STOPWORDS = new Set([
   "university",
@@ -40,16 +39,23 @@ const INSTITUTION_STOPWORDS = new Set([
   "for",
 ]);
 
-const DIVISIONS = [
-  "Humanities",
-  "Sciences",
-  "Engineering",
-  "Social Sciences",
-  "Life Sciences",
-  "Medicine",
-] as const;
+type DetailTab = "overview" | "programs" | "research" | "admissions";
 
-type DetailTab = "overview" | "recommended" | "programs" | "research" | "admissions";
+function getCrestMonogram(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "UN";
+  const words = trimmed.split(/\s+/);
+  const firstAlpha = words[0].replace(/[^A-Za-z]/g, "");
+  if (words.length === 1 && firstAlpha.length >= 2 && firstAlpha === firstAlpha.toUpperCase()) {
+    return firstAlpha.slice(0, 4);
+  }
+  const sig = trimmed
+    .split(/[\s,-]+/)
+    .map((w) => w.replace(/[^A-Za-z\u00C0-\u024F]/g, ""))
+    .filter((w) => w.length > 0 && !INSTITUTION_STOPWORDS.has(w.toLowerCase()));
+  if (sig.length >= 2) return `${sig[0][0]}${sig[1][0]}`.toUpperCase();
+  return (sig[0] ?? "UN").slice(0, 2).toUpperCase();
+}
 
 function matchesInstitution(
   projectInstitution: string | null | undefined,
@@ -88,21 +94,84 @@ function DetailSkeleton() {
   );
 }
 
-function CampusHero({ imageUrl, name }: { imageUrl?: string | null; name: string }) {
+function CampusHero({
+  imageUrl,
+  name,
+  location,
+  foundedYear,
+  ranking,
+}: {
+  imageUrl?: string | null;
+  name: string;
+  location: string;
+  foundedYear?: number | null;
+  ranking?: number | null;
+}) {
+  const normalized = normalizeMediaUrl(imageUrl);
   const [failed, setFailed] = useState(false);
-  const src = !imageUrl || failed ? FALLBACK_CAMPUS_IMAGE : imageUrl;
+
+  useEffect(() => {
+    setFailed(false);
+  }, [normalized]);
+
+  const monogram = getCrestMonogram(name);
 
   return (
     <BezelCard innerClassName="overflow-hidden p-0">
-      <div className="aspect-[21/9] w-full overflow-hidden rounded-[18px] bg-[var(--paper-deep)]">
-        <img
-          src={src}
-          alt={`${name} campus`}
-          decoding="async"
-          referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
-          className="h-full w-full object-cover"
-        />
+      <div className="relative aspect-[16/9] w-full overflow-hidden rounded-[18px] bg-[var(--paper-deep)] sm:aspect-[21/9]">
+        {normalized && !failed ? (
+          <>
+            <img
+              src={normalized}
+              alt={`${name} campus`}
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => setFailed(true)}
+              className="h-full w-full object-cover"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-24"
+              style={{
+                background:
+                  "linear-gradient(to top, rgba(6, 10, 18, 0.72) 0%, rgba(6, 10, 18, 0.25) 55%, transparent 100%)",
+              }}
+            />
+            <div className="absolute right-4 bottom-3.5 left-4 flex flex-wrap items-center justify-between gap-2">
+              <span className="rounded-full border border-white/15 bg-black/45 px-3 py-1 font-mono text-[11px] font-medium text-[#F8FAFC] backdrop-blur-xs">
+                {location || "Research Campus"}
+              </span>
+              {ranking != null && (
+                <span className="rounded-full border border-white/15 bg-black/55 px-3 py-1 font-mono text-[11px] font-semibold text-[#F8FAFC] backdrop-blur-xs tabular-nums">
+                  World Rank #{ranking}
+                </span>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="surface-academic-aura flex h-full w-full flex-col justify-between p-6 sm:p-10">
+            <div className="flex items-center justify-between gap-4">
+              <span className="inline-flex h-14 min-w-14 items-center justify-center rounded-2xl border border-[color-mix(in_srgb,var(--oxford)_30%,var(--rule))] bg-[var(--paper-raised)] px-3.5 font-mono text-lg font-bold text-[var(--oxford)] shadow-xs">
+                {monogram}
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {ranking != null && <QuartileBadge tier={`World Rank #${ranking}`} />}
+                {foundedYear && (
+                  <span className="rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 font-mono text-xs text-[var(--ink-soft)] tabular-nums">
+                    Est. {foundedYear}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <div className="serif text-2xl font-medium text-[var(--ink)] sm:text-3xl">{name}</div>
+              {location && (
+                <div className="mt-1 text-sm font-medium text-[var(--ink-soft)]">{location}</div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </BezelCard>
   );
@@ -111,6 +180,7 @@ function CampusHero({ imageUrl, name }: { imageUrl?: string | null; name: string
 export default function UniversityDetail() {
   const { params } = useRouter();
   const id = Number(params.id);
+  const { isSaved, toggle } = useSavedItems();
 
   const [u, setU] = useState<UniversityDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -149,8 +219,35 @@ export default function UniversityDetail() {
   }, [id]);
 
   useEffect(() => {
-    loadDetail();
+    void loadDetail();
   }, [loadDetail]);
+
+  // Derive real dynamic departments from inProgs + inResearch (zero fabricated Medicine/Humanities!)
+  const dynamicDepartments = useMemo(() => {
+    const counts = new Map<string, { name: string; programs: number; labs: number }>();
+
+    for (const p of inProgs) {
+      const dept = p.department?.trim();
+      if (!dept) continue;
+      const key = dept.toLowerCase();
+      const cur = counts.get(key) ?? { name: dept, programs: 0, labs: 0 };
+      cur.programs += 1;
+      counts.set(key, cur);
+    }
+
+    for (const r of inResearch) {
+      const field = (r.field ?? r.lab)?.trim();
+      if (!field) continue;
+      const key = field.toLowerCase();
+      const cur = counts.get(key) ?? { name: field, programs: 0, labs: 0 };
+      cur.labs += 1;
+      counts.set(key, cur);
+    }
+
+    return Array.from(counts.values()).sort(
+      (a, b) => b.programs + b.labs - (a.programs + a.labs) || a.name.localeCompare(b.name)
+    );
+  }, [inProgs, inResearch]);
 
   if (loading) return <DetailSkeleton />;
 
@@ -193,31 +290,48 @@ export default function UniversityDetail() {
 
   if (!u) return null;
 
+  const saved = isSaved("UNIVERSITY", u.id);
+  const locationLabel = [u.city, u.country].filter(Boolean).join(", ");
+
+  const handleToggleSave = () => {
+    void toggle("UNIVERSITY", u.id, {
+      title: u.name,
+      subtitle: locationLabel,
+      route: `#/universities/${u.id}`,
+    });
+  };
+
+  // Deduplicated tabs: UniversityRecommendations lives cleanly in Overview (no duplicate tab!)
   const tabs: { key: DetailTab; label: string }[] = [
-    { key: "overview", label: "Overview" },
-    { key: "recommended", label: "Recommended for you" },
-    { key: "programs", label: `Programs (${inProgs.length})` },
-    { key: "research", label: `Research (${inResearch.length})` },
-    { key: "admissions", label: "Admissions" },
+    { key: "overview", label: "Overview & Matches" },
+    { key: "programs", label: `Programmes (${inProgs.length})` },
+    { key: "research", label: `Open Research (${inResearch.length})` },
+    { key: "admissions", label: "Admissions Desk" },
   ];
 
-  const locationLabel = [u.city, u.country].filter(Boolean).join(", ");
   const ledeText = [
-    `${u.name}${u.foundedYear ? `, founded in ${u.foundedYear}` : ""}${locationLabel ? ` in ${locationLabel}` : ""}`,
+    `${u.name}${u.foundedYear ? `, founded in ${u.foundedYear}` : ""}${
+      locationLabel ? ` in ${locationLabel}` : ""
+    }`,
     u.studentCount != null
       ? `serves approximately ${u.studentCount.toLocaleString()} students and admits postgraduate scholars annually.`
-      : "welcomes prospective researchers and postgraduate applicants across its faculties.",
+      : "welcomes prospective researchers and graduate applicants across its active faculties.",
   ].join(", ");
 
   const recordRows = [
-    ...(u.foundedYear
-      ? [{ k: "Founded", v: <span className="tabular font-semibold">{u.foundedYear}</span> }]
-      : []),
     ...(u.ranking != null
-      ? [{ k: "Ranking", v: <span className="tabular font-semibold">#{u.ranking}</span> }]
+      ? [{ k: "World Rank", v: <span className="font-mono font-semibold tabular-nums">#{u.ranking}</span> }]
+      : []),
+    ...(u.foundedYear
+      ? [{ k: "Founded", v: <span className="font-mono font-semibold tabular-nums">{u.foundedYear}</span> }]
       : []),
     ...(u.studentCount != null
-      ? [{ k: "Students", v: <span className="tabular">{u.studentCount.toLocaleString()}</span> }]
+      ? [
+          {
+            k: "Students",
+            v: <span className="font-mono tabular-nums">{u.studentCount.toLocaleString()}</span>,
+          },
+        ]
       : []),
     ...(u.city ? [{ k: "City", v: u.city }] : []),
     ...(u.country ? [{ k: "Country", v: u.country }] : []),
@@ -228,29 +342,60 @@ export default function UniversityDetail() {
     !u.foundedYear
       ? "an established"
       : u.foundedYear < 1700
-        ? "an early-modern"
-        : u.foundedYear < 1900
-          ? "a long-established"
-          : "a modern"
-  } research university. Faculty committees review postgraduate applications during the autumn admissions round and match admitted scholars with supervisors.`;
+      ? "an early-modern"
+      : u.foundedYear < 1900
+      ? "a long-established"
+      : "a modern"
+  } research university. Faculty committees review graduate applications during scheduled admissions rounds and match admitted scholars with supervisors.`;
 
   return (
     <DetailShell
       back={{ href: "#/universities", label: "Universities" }}
-      kicker="University profile"
+      kicker="University Profile"
       title={u.name}
-      meta={u.foundedYear ? `Founded ${u.foundedYear}` : undefined}
+      meta={
+        <span className="inline-flex flex-wrap items-center gap-2">
+          {u.ranking != null && <QuartileBadge tier={`World Rank #${u.ranking}`} />}
+          {u.foundedYear && (
+            <span className="font-mono text-xs text-[var(--ink-faint)] tabular-nums">
+              Founded {u.foundedYear}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={handleToggleSave}
+            aria-pressed={saved}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-sans text-xs font-semibold transition-colors ${
+              saved
+                ? "border-[var(--oxford)] bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-raised))] text-[var(--oxford)]"
+                : "border-[var(--rule-strong)] bg-[var(--paper-raised)] text-[var(--ink)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+            }`}
+          >
+            <Bookmark
+              className="h-3.5 w-3.5"
+              strokeWidth={1.75}
+              fill={saved ? "currentColor" : "none"}
+              aria-hidden="true"
+            />
+            <span>{saved ? "Saved university" : "Save university"}</span>
+          </button>
+        </span>
+      }
       lede={ledeText}
-      hero={<CampusHero imageUrl={u.imageUrl} name={u.name} />}
+      hero={
+        <CampusHero
+          imageUrl={u.imageUrl}
+          name={u.name}
+          location={locationLabel}
+          foundedYear={u.foundedYear}
+          ranking={u.ranking}
+        />
+      }
       body={
         <>
-          {/* Rounded Segmented Tab Bar */}
-          <div className="overflow-x-auto no-scrollbar">
-            <nav
-              aria-label="University profile sections"
-              role="tablist"
-              className="inline-flex min-w-max items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1"
-            >
+          {/* Rounded Segmented Tab Bar inside ScrollableTabRow */}
+          <div className="max-w-full rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1">
+            <ScrollableTabRow ariaLabel="University profile sections">
               {tabs.map((t) => {
                 const active = tab === t.key;
                 return (
@@ -262,7 +407,7 @@ export default function UniversityDetail() {
                     onClick={() => setTab(t.key)}
                     className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-medium transition-all duration-300 ${
                       active
-                        ? "bg-[var(--paper-raised)] text-[var(--ink)] shadow-sm"
+                        ? "bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs ring-1 ring-[var(--rule-strong)]"
                         : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
                     }`}
                   >
@@ -270,7 +415,7 @@ export default function UniversityDetail() {
                   </button>
                 );
               })}
-            </nav>
+            </ScrollableTabRow>
           </div>
 
           {tab === "overview" && (
@@ -292,52 +437,78 @@ export default function UniversityDetail() {
                 )}
               </div>
 
-              <div className="space-y-4">
-                <H2>Academic divisions</H2>
-                <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  {DIVISIONS.map((division) => (
-                    <li
-                      key={division}
-                      className="rounded-[18px] border border-[var(--rule)] bg-[var(--paper-raised)] px-5 py-4 text-sm font-semibold text-[var(--ink)] shadow-[var(--bezel-shadow)]"
-                    >
-                      {division}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              {/* Real Dynamic Departments derived strictly from inProgs + inResearch */}
+              {dynamicDepartments.length > 0 && (
+                <div className="space-y-4">
+                  <H2>Active departments &amp; research groups</H2>
+                  <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {dynamicDepartments.map((dept) => {
+                      const countsLabel = [
+                        dept.programs > 0
+                          ? `${dept.programs} ${dept.programs === 1 ? "programme" : "programmes"}`
+                          : null,
+                        dept.labs > 0
+                          ? `${dept.labs} ${dept.labs === 1 ? "project" : "projects"}`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ");
 
+                      return (
+                        <li key={dept.name}>
+                          <button
+                            type="button"
+                            onClick={() => setTab(dept.programs > 0 ? "programs" : "research")}
+                            className="flex w-full items-center justify-between gap-3 rounded-[18px] border border-[var(--rule)] bg-[var(--paper-raised)] px-5 py-4 text-left shadow-[var(--bezel-shadow)] transition-colors hover:border-[var(--oxford)]"
+                          >
+                            <span className="truncate text-sm font-semibold text-[var(--ink)]">
+                              {dept.name}
+                            </span>
+                            <span className="shrink-0 rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--oxford)] tabular-nums">
+                              {countsLabel}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
+              {/* Single canonical mount of UniversityRecommendations */}
               <UniversityRecommendations universityId={u.id} universityName={u.name} />
             </div>
           )}
 
-          {tab === "recommended" && (
-            <UniversityRecommendations universityId={u.id} universityName={u.name} />
-          )}
-
           {tab === "programs" && (
             <div className="space-y-5">
-              <H2>Programs at {u.name}</H2>
+              <H2>Degree programmes at {u.name}</H2>
               {inProgs.length === 0 ? (
                 <CleanEmptyState
-                  title="No programs listed yet"
-                  description={`No individual programs are listed under ${u.name} right now.`}
+                  title="No programmes listed yet"
+                  description={`No individual programmes are listed under ${u.name} right now.`}
                   action={
                     <PillLink href="#/programs" variant="ghost">
-                      Browse all programs
+                      Browse all programmes
                     </PillLink>
                   }
                 />
               ) : (
                 <ul className="space-y-4">
                   {inProgs.map((p) => {
-                    const details = [p.type, p.duration, p.tuition].filter(Boolean).join(" · ");
+                    const details = [p.department, p.type, p.duration, p.tuition]
+                      .filter(Boolean)
+                      .join(" · ");
                     return (
                       <li key={p.id}>
-                        <BezelCard interactive innerClassName="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+                        <BezelCard
+                          interactive
+                          innerClassName="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"
+                        >
                           <div className="min-w-0">
                             <a
                               href={`#/programs/${p.id}`}
-                              className="text-lg font-semibold text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                              className="serif text-lg font-medium text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
                             >
                               {p.name}
                             </a>
@@ -349,7 +520,7 @@ export default function UniversityDetail() {
                           </div>
                           <div className="flex shrink-0 items-center gap-4">
                             {p.applicationDeadline && (
-                              <span className="tabular rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-medium text-[var(--ink-soft)]">
+                              <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 font-mono text-xs font-medium text-[var(--ink-soft)] tabular-nums">
                                 Due {fmtDate(p.applicationDeadline)}
                               </span>
                             )}
@@ -391,11 +562,14 @@ export default function UniversityDetail() {
                 <ul className="space-y-4">
                   {inResearch.map((r) => (
                     <li key={r.id}>
-                      <BezelCard interactive innerClassName="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+                      <BezelCard
+                        interactive
+                        innerClassName="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"
+                      >
                         <div className="min-w-0">
                           <a
                             href={`#/research/${r.id}`}
-                            className="text-lg font-semibold text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                            className="serif text-lg font-medium text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
                           >
                             {r.title}
                           </a>
@@ -416,7 +590,7 @@ export default function UniversityDetail() {
                         </div>
                         <div className="flex shrink-0 items-center gap-4">
                           {r.openings != null && (
-                            <span className="tabular rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-medium text-[var(--ink-soft)]">
+                            <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 font-mono text-xs font-medium text-[var(--ink-soft)] tabular-nums">
                               {r.openings} {r.openings === 1 ? "opening" : "openings"}
                             </span>
                           )}
@@ -447,26 +621,26 @@ export default function UniversityDetail() {
                 <div className="flex items-start gap-4">
                   <div
                     aria-hidden="true"
-                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)] text-lg font-bold text-[var(--oxford)]"
+                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)] font-mono text-sm font-bold text-[var(--oxford)]"
                   >
-                    {u.name.charAt(0).toUpperCase()}
+                    {getCrestMonogram(u.name)}
                   </div>
                   <div className="min-w-0">
-                    <h3 className="text-lg font-semibold text-[var(--ink)]">Admissions Office</h3>
-                    <p className="mt-1 text-sm text-[var(--ink-soft)]">
-                      Graduate Outreach, {u.name}
-                    </p>
-                    <p className="mt-1 text-xs text-[var(--ink-faint)]">
-                      Open office hours: Wednesday, 14:00 to 16:00
+                    <h3 className="text-lg font-semibold text-[var(--ink)]">
+                      Graduate Admissions Desk
+                    </h3>
+                    <p className="mt-1 text-sm text-[var(--ink-soft)]">{u.name}</p>
+                    <p className="mt-1 font-mono text-xs text-[var(--ink-faint)]">
+                      Open office hours: Wednesday, 14:00 to 16:00 UTC
                     </p>
                   </div>
                 </div>
                 <div className="mt-6 flex flex-wrap gap-3">
                   <PillLink href="#/messages" variant="accent">
-                    Send a message
+                    Message admissions
                   </PillLink>
                   <PillLink href="#/webinars" variant="ghost">
-                    Browse open offices
+                    Browse virtual open days
                   </PillLink>
                 </div>
               </BezelCard>
@@ -478,7 +652,7 @@ export default function UniversityDetail() {
         <>
           {recordRows.length > 0 && (
             <BezelCard innerClassName="p-6">
-              <h2 className="pb-3 text-sm font-semibold text-[var(--ink)]">Institution details</h2>
+              <h2 className="pb-3 text-sm font-semibold text-[var(--ink)]">Institution record</h2>
               <DataList rows={recordRows} />
             </BezelCard>
           )}
@@ -486,6 +660,23 @@ export default function UniversityDetail() {
           <BezelCard innerClassName="p-6">
             <h2 className="pb-4 text-sm font-semibold text-[var(--ink)]">Quick actions</h2>
             <div className="flex flex-col gap-2.5">
+              <PillButton
+                type="button"
+                variant={saved ? "ghost" : "primary"}
+                withIcon={false}
+                onClick={handleToggleSave}
+                className="w-full justify-center"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Bookmark
+                    className="h-4 w-4"
+                    strokeWidth={1.75}
+                    fill={saved ? "currentColor" : "none"}
+                    aria-hidden="true"
+                  />
+                  <span>{saved ? "Saved in shortlist" : "Save university"}</span>
+                </span>
+              </PillButton>
               <PillLink
                 href={`#/explore?q=${encodeURIComponent(u.name)}`}
                 variant="accent"
@@ -495,13 +686,10 @@ export default function UniversityDetail() {
               </PillLink>
               <PillLink
                 href={`#/programs?universityId=${u.id}`}
-                variant="primary"
-                className="w-full justify-between"
+                variant="ghost"
+                className="w-full justify-center"
               >
-                Browse programs
-              </PillLink>
-              <PillLink href="#/faculty" variant="ghost" className="w-full justify-center">
-                Faculty directory
+                Browse programmes ({inProgs.length})
               </PillLink>
               <PillLink href="#/messages" variant="ghost" className="w-full justify-center">
                 Write to admissions
@@ -513,7 +701,7 @@ export default function UniversityDetail() {
                   external
                   className="w-full justify-center"
                 >
-                  Visit website
+                  Official website
                 </PillLink>
               )}
             </div>

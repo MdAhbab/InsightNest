@@ -1,18 +1,23 @@
+import { useEffect, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import {
   ArrowRight,
   BookOpen,
   CalendarClock,
+  CheckCircle2,
   Coins,
   Compass,
   FileText,
   GraduationCap,
   MessagesSquare,
   Microscope,
+  Sparkles,
   UserCheck,
 } from "lucide-react";
 import { BezelCard, PillLink } from "../components/DesignPrimitives";
-import { PageIntro } from "../components/PageIntro";
+import { useSession } from "../providers/SessionProvider";
+import { useSavedItems } from "../hooks/useSavedItems";
+import { learnerProfileGet, type LearnerProfileDto } from "../api/endpoints";
 
 const FLUID_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
@@ -21,7 +26,7 @@ const LIVE_AI_TOOLS = [
     category: "Advisory",
     title: "Academic Counsellor",
     description:
-      "Discuss your study goals and receive cited recommendations across programmes and scholarships.",
+      "Discuss your study goals and receive cited recommendations across live programmes and scholarships.",
     href: "#/counsellor",
     cta: "Open Counsellor",
     variant: "primary" as const,
@@ -41,7 +46,7 @@ const LIVE_AI_TOOLS = [
     category: "Advisory",
     title: "Archive Librarian",
     description:
-      "Ask focused research questions and inspect answers linked directly to downloadable library files.",
+      "Ask focused research questions and inspect answers linked directly to downloadable library works.",
     href: "#/resources/librarian",
     cta: "Ask Librarian",
     variant: "primary" as const,
@@ -51,7 +56,7 @@ const LIVE_AI_TOOLS = [
     category: "Advisory",
     title: "Deadline Sentinel",
     description:
-      "Track closing programmes, scholarships, webinars, and manuscript milestones in one weekly bulletin.",
+      "Track closing programmes, scholarships, webinars, and manuscript milestones with 1-click .ics export.",
     href: "#/digest",
     cta: "View Deadlines",
     variant: "primary" as const,
@@ -61,7 +66,7 @@ const LIVE_AI_TOOLS = [
     category: "Studio",
     title: "Journal & Conference Studio",
     description:
-      "Match your draft to curated venues, generate a 7-milestone roadmap, and polish cover letters.",
+      "Match your draft to indexed venues, compare waivers, generate a 7-stage roadmap, and polish cover letters.",
     href: "#/publishing",
     cta: "Open Publishing Studio",
     variant: "accent" as const,
@@ -71,7 +76,7 @@ const LIVE_AI_TOOLS = [
     category: "Studio",
     title: "AI Faculty Interview Simulator",
     description:
-      "Rehearse academic interviews grounded in a professor's published papers and receive structured feedback.",
+      "Rehearse academic interviews grounded in a professor's published papers and receive structured readiness scores.",
     href: "#/faculty",
     cta: "Practice Interviews",
     variant: "accent" as const,
@@ -82,13 +87,13 @@ const LIVE_AI_TOOLS = [
 const COMPANION_HUBS = [
   {
     title: "Unified Research Explorer",
-    detail: "Search universities, labs, faculty, and open projects in natural language.",
+    detail: "Search universities, programmes, labs, faculty, scholarships, and grants in natural language.",
     href: "#/explore",
     Icon: Compass,
   },
   {
     title: "Research Funding Navigator",
-    detail: "Inspect research campaigns with disclosure ratings, budgets, and milestones.",
+    detail: "Inspect research campaigns with disclosure ratings, itemized budgets, and milestone tranches.",
     href: "#/funding",
     Icon: Coins,
   },
@@ -102,17 +107,90 @@ const COMPANION_HUBS = [
 
 export default function AIWorkspace() {
   const reduceMotion = useReducedMotion();
+  const { session } = useSession();
+  const { items: savedItems } = useSavedItems();
+  const [learner, setLearner] = useState<LearnerProfileDto | null>(null);
+
+  useEffect(() => {
+    if (!session.signedIn || session.role !== "Learner") {
+      setLearner(null);
+      return;
+    }
+    learnerProfileGet()
+      .then((res) => setLearner(res))
+      .catch(() => setLearner(null));
+  }, [session.signedIn, session.role]);
 
   return (
-    <main className="overflow-x-hidden pb-28">
-      <PageIntro
-        index="AI Hub"
-        kicker="Research Assistants & Studios"
-        title="Thoughtful tools for every research milestone."
-        lede="Prepare for interviews, match manuscripts to venues, track deadlines, and explore cited sources."
-      />
+    <main className="relative z-[1] overflow-x-hidden pb-28 text-[var(--ink)]">
+      {/* .surface-academic-aura Header + Learner Context Strip */}
+      <section className="mx-auto max-w-[1280px] px-5 pt-28 pb-10 sm:px-8">
+        <BezelCard innerClassName="surface-academic-aura p-6 sm:p-10">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 font-mono text-xs font-medium text-[var(--oxford)]">
+            <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <span>Research Assistants &amp; Scholarly Studios</span>
+          </div>
 
-      <section className="mx-auto max-w-[1280px] px-5 sm:px-8 space-y-12">
+          <h1 className="editorial-display mt-4 max-w-[22ch] text-3xl text-[var(--ink)] sm:text-5xl">
+            Thoughtful tools for every research milestone
+          </h1>
+
+          <p className="mt-3 max-w-[60ch] text-base leading-relaxed text-[var(--ink-soft)]">
+            Prepare for faculty interviews, match manuscripts to indexed venues, consult cited library sources, and export academic deadlines.
+          </p>
+
+          {/* Learner / Scholar Context Strip */}
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--rule)] bg-[var(--paper)]/90 px-4 py-3 text-xs">
+            {session.signedIn ? (
+              <>
+                <div className="flex flex-wrap items-center gap-2 text-[var(--ink-soft)]">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ink)]">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-[var(--moss)]" strokeWidth={2} />
+                    <span>Active Context: {session.name}</span>
+                  </span>
+                  <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--oxford)]">
+                    {session.role}
+                  </span>
+                  {learner?.cgpa && (
+                    <span className="font-mono text-[11px] tabular-nums">
+                      CGPA {learner.cgpa}
+                    </span>
+                  )}
+                  {learner?.ieltsScore && (
+                    <span className="font-mono text-[11px] tabular-nums">
+                      · English {learner.ieltsScore}
+                    </span>
+                  )}
+                  <span className="font-mono text-[11px] tabular-nums">
+                    · {savedItems.length} saved {savedItems.length === 1 ? "item" : "items"}
+                  </span>
+                </div>
+                <a
+                  href={session.role === "Learner" ? "#/dashboard?tab=profile" : "#/settings"}
+                  className="font-semibold text-[var(--oxford)] hover:underline"
+                >
+                  Refine dossier context
+                </a>
+              </>
+            ) : (
+              <>
+                <span className="text-[var(--ink-soft)]">
+                  <strong className="font-semibold text-[var(--ink)]">Guest Preview Active:</strong>{" "}
+                  Counsellor and Venue Matcher work immediately; sign in to personalize recommendations with your GPA, publications, and saved shortlist.
+                </span>
+                <a
+                  href="#/login?next=%2Fai"
+                  className="shrink-0 font-semibold text-[var(--oxford)] hover:underline"
+                >
+                  Sign in to personalize
+                </a>
+              </>
+            )}
+          </div>
+        </BezelCard>
+      </section>
+
+      <section className="mx-auto max-w-[1280px] space-y-12 px-5 sm:px-8">
         {/* Spacious 2-column Double-Bezel grid for all 6 live AI tools */}
         <motion.div
           initial={reduceMotion ? false : { opacity: 0, y: 12 }}
@@ -126,13 +204,15 @@ export default function AIWorkspace() {
                 <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] text-[var(--oxford)]">
                   <Icon className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
                 </span>
-                <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-semibold text-[var(--ink-soft)]">
+                <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 font-mono text-[11px] font-semibold text-[var(--ink-soft)]">
                   {category}
                 </span>
               </div>
 
-              <h2 className="mt-5 !text-xl font-semibold text-[var(--ink)]">{title}</h2>
-              <p className="mt-2 max-w-[48ch] flex-1 !text-sm leading-relaxed text-[var(--ink-soft)]">
+              <h2 className="serif mt-5 text-xl font-medium text-[var(--ink)] sm:text-2xl">
+                {title}
+              </h2>
+              <p className="mt-2 max-w-[48ch] flex-1 text-sm leading-relaxed text-[var(--ink-soft)]">
                 {description}
               </p>
 
@@ -148,9 +228,11 @@ export default function AIWorkspace() {
         {/* Secondary asymmetric band: companion hubs + transparent verification note */}
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
           <BezelCard innerClassName="p-6 sm:p-8">
-            <h2 className="!text-xl font-semibold text-[var(--ink)]">More live research workspaces</h2>
-            <p className="mt-1.5 !text-sm text-[var(--ink-soft)]">
-              Continue from advisory guidance straight into discovery, funding, and community discussion.
+            <h2 className="serif text-xl font-medium text-[var(--ink)] sm:text-2xl">
+              Connected discovery &amp; community workspaces
+            </h2>
+            <p className="mt-1.5 text-sm text-[var(--ink-soft)]">
+              Continue from advisory guidance directly into ranked search, research grants, and peer field notes.
             </p>
             <ul className="mt-5 divide-y divide-[var(--rule)]">
               {COMPANION_HUBS.map(({ title, detail, href, Icon }) => (
@@ -159,7 +241,7 @@ export default function AIWorkspace() {
                     href={href}
                     className="group flex items-center justify-between gap-4 py-4 transition-colors hover:text-[var(--oxford)]"
                   >
-                    <div className="flex items-start gap-3.5 min-w-0">
+                    <div className="flex min-w-0 items-start gap-3.5">
                       <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--paper-deep)] text-[var(--oxford)]">
                         <Icon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                       </span>
@@ -167,7 +249,7 @@ export default function AIWorkspace() {
                         <div className="text-sm font-semibold text-[var(--ink)] group-hover:text-[var(--oxford)]">
                           {title}
                         </div>
-                        <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">{detail}</p>
+                        <p className="mt-0.5 text-xs text-[var(--ink-soft)]">{detail}</p>
                       </div>
                     </div>
                     <ArrowRight
@@ -182,12 +264,14 @@ export default function AIWorkspace() {
           </BezelCard>
 
           <BezelCard innerClassName="flex flex-col p-6 sm:p-8">
-            <h2 className="!text-xl font-semibold text-[var(--ink)]">Guidance you can verify</h2>
-            <p className="mt-3 !text-sm leading-relaxed text-[var(--ink-soft)]">
-              Every recommendation connects back to live programme listings, curated venue records, faculty publications, or downloadable library files so you can check the source directly.
+            <h2 className="serif text-xl font-medium text-[var(--ink)] sm:text-2xl">
+              Source-grounded verification
+            </h2>
+            <p className="mt-3 text-sm leading-relaxed text-[var(--ink-soft)]">
+              Every recommendation links back to live programme records, curated venue specifications, faculty publications, or downloadable library works so you can inspect primary sources directly.
             </p>
-            <p className="mt-3 !text-sm leading-relaxed text-[var(--ink-soft)]">
-              Always confirm official eligibility requirements, submission formatting rules, and final deadlines before submitting an application or manuscript.
+            <p className="mt-3 text-sm leading-relaxed text-[var(--ink-soft)]">
+              Always confirm official departmental eligibility rules, formatting templates, and final submission deadlines before filing an application or manuscript.
             </p>
             <div className="mt-auto pt-6">
               <PillLink href="#/resources" variant="ghost">
