@@ -10,6 +10,8 @@ public class ThreadRequest {
     @NotBlank
     private String body;
     private String category;
+    @Size(max = 500)
+    private String tags;
 
     public String getCategory() {
         return category;
@@ -17,6 +19,14 @@ public class ThreadRequest {
 
     public void setCategory(String category) {
         this.category = category;
+    }
+
+    public String getTags() {
+        return tags;
+    }
+
+    public void setTags(String tags) {
+        this.tags = tags;
     }
 
     public String getTitle() {
