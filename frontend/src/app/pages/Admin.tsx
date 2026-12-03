@@ -360,10 +360,7 @@ export default function Admin() {
       <header className="surface-academic-aura mb-8 rounded-[26px] border border-[var(--rule-strong)] p-6 sm:p-8">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
-            <span className="inline-flex items-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-medium text-[var(--oxford)]">
-              Platform Administration
-            </span>
-            <h1 className="editorial-display mt-3 text-3xl text-[var(--ink)] sm:text-5xl">
+            <h1 className="editorial-display text-3xl text-[var(--ink)] sm:text-5xl">
               Admin operations
             </h1>
             <p className="mt-2.5 max-w-[60ch] !text-sm leading-relaxed text-[var(--ink-soft)] sm:!text-base">

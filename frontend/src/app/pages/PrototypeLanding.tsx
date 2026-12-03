@@ -70,12 +70,7 @@ export default function PrototypeLanding() {
       <section className="mx-auto max-w-[1280px] px-5 pt-28 pb-14 sm:px-8">
         <BezelCard innerClassName="surface-academic-aura p-7 sm:p-12">
           <div className="max-w-3xl">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3.5 py-1.5 font-mono text-xs font-medium text-[var(--oxford)]">
-              <span className="h-2 w-2 rounded-full bg-[var(--moss)]" />
-              <span>Interactive Prototype Environment</span>
-            </div>
-
-            <h1 className="editorial-display mt-5 max-w-[16ch] text-4xl text-[var(--ink)] sm:text-6xl">
+            <h1 className="editorial-display max-w-[16ch] text-4xl text-[var(--ink)] sm:text-6xl">
               Build better research, <em className="font-normal italic text-[var(--oxford)]">together</em>
             </h1>
 

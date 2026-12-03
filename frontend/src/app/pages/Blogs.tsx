@@ -369,9 +369,6 @@ export default function Blogs() {
           className="flex flex-col justify-between gap-6 border-b border-[var(--rule)] pb-8 md:flex-row md:items-end"
         >
           <div className="max-w-[62ch]">
-            <div className="mb-3 inline-flex items-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-medium text-[var(--ink-soft)]">
-              Scholarly Dispatches
-            </div>
             <h1 className="editorial-display text-3xl text-[var(--ink)] sm:text-5xl">
               Academic blogs &amp; field notes
             </h1>

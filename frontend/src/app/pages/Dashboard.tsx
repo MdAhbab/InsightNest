@@ -338,6 +338,11 @@ export default function Dashboard() {
   );
 
   const loadApps = useCallback(async () => {
+    if (session.role !== "Learner") {
+      setAppRows([]);
+      setAppsLoading(false);
+      return;
+    }
     setAppsLoading(true);
     setAppsError("");
     try {
@@ -355,7 +360,7 @@ export default function Dashboard() {
     } finally {
       setAppsLoading(false);
     }
-  }, []);
+  }, [session.role]);
 
   const loadNotifs = useCallback(async () => {
     setNotifsLoading(true);
@@ -518,7 +523,7 @@ export default function Dashboard() {
         ];
 
   return (
-    <>
+    <main id="main-content" className="min-w-0">
       <PageIntro
         kicker={`${session.role} Dashboard`}
         title={
@@ -539,7 +544,7 @@ export default function Dashboard() {
               </div>
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold text-[var(--ink)]">{session.name}</div>
-                <div className="truncate text-xs text-[var(--ink-faint)]">{session.email}</div>
+                <div className="break-all text-[11px] leading-snug text-[var(--ink-faint)]">{session.email}</div>
               </div>
             </div>
             <div className="mt-4 flex items-center justify-between border-t border-[var(--rule)] pt-3">
@@ -1521,7 +1526,7 @@ export default function Dashboard() {
         confirmLabel="Clear shortlist"
         danger
       />
-    </>
+    </main>
   );
 }
 

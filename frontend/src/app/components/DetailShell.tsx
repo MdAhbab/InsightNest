@@ -121,16 +121,11 @@ export function DetailShell({
         </a>
 
         {(category || displayMeta) && (
-          <div className="mt-5 flex flex-wrap items-center gap-2.5">
-            {category && (
-              <span className="inline-flex max-w-full items-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-medium tracking-normal text-[var(--ink-soft)]">
-                {category}
-              </span>
-            )}
+          <div className="mt-5 flex flex-wrap items-center gap-2 text-xs font-medium text-[var(--ink-faint)]">
+            {category && <span>{category}</span>}
+            {category && displayMeta && <span aria-hidden="true">·</span>}
             {displayMeta && (
-              <span className="font-mono text-xs font-medium text-[var(--ink-faint)] tabular-nums">
-                {displayMeta}
-              </span>
+              <span className="font-mono tabular-nums">{displayMeta}</span>
             )}
           </div>
         )}

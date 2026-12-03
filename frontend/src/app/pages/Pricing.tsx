@@ -83,10 +83,7 @@ export default function Pricing() {
           className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end"
         >
           <div className="max-w-[60ch]">
-            <span className="inline-flex items-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 font-mono text-xs font-medium text-[var(--oxford)]">
-              Open Academic Access &amp; Transparent Grants
-            </span>
-            <h1 className="editorial-display mt-4 text-3xl text-[var(--ink)] sm:text-5xl">
+            <h1 className="editorial-display text-3xl text-[var(--ink)] sm:text-5xl">
               Transparent plans built for academic research
             </h1>
             <p className="mt-3 text-base leading-relaxed text-[var(--ink-soft)]">

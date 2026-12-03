@@ -311,22 +311,12 @@ export default function FunderPortal() {
           <div className="bezel-inner surface-academic-aura p-6 sm:p-8 md:p-10">
             <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
               <div className="min-w-0 space-y-3">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-semibold text-[var(--oxford)]">
-                    <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    Science Philanthropy &amp; Grantmaking
-                  </span>
-                  <span className="font-mono text-xs font-medium text-[var(--ink-faint)] tabular-nums">
-                    0% platform fee · 100% direct lab allocation
-                  </span>
-                </div>
-
                 <h1 className="editorial-display text-balance text-3xl text-[var(--ink)] sm:text-5xl">
                   Welcome, {greetingName}
                 </h1>
 
                 <p className="max-w-[64ch] text-sm leading-relaxed text-[var(--ink-soft)] sm:text-base">
-                  Review deployed research capital, audit milestone deliverables, inspect confidential NDA technical dossiers, and issue archival grant commitment certificates.
+                  Review deployed research capital, audit milestone deliverables, inspect confidential NDA technical dossiers, and issue archival grant commitment certificates with 0% platform overhead.
                 </p>
 
                 {mandateSummary && (

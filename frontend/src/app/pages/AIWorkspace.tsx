@@ -11,7 +11,6 @@ import {
   GraduationCap,
   MessagesSquare,
   Microscope,
-  Sparkles,
   UserCheck,
 } from "lucide-react";
 import { BezelCard, PillLink } from "../components/DesignPrimitives";
@@ -126,12 +125,7 @@ export default function AIWorkspace() {
       {/* .surface-academic-aura Header + Learner Context Strip */}
       <section className="mx-auto max-w-[1280px] px-5 pt-28 pb-10 sm:px-8">
         <BezelCard innerClassName="surface-academic-aura p-6 sm:p-10">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 font-mono text-xs font-medium text-[var(--oxford)]">
-            <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            <span>Research Assistants &amp; Scholarly Studios</span>
-          </div>
-
-          <h1 className="editorial-display mt-4 max-w-[22ch] text-3xl text-[var(--ink)] sm:text-5xl">
+          <h1 className="editorial-display max-w-[22ch] text-3xl text-[var(--ink)] sm:text-5xl">
             Thoughtful tools for every research milestone
           </h1>
 

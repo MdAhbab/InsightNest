@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   GraduationCap,
   Send,
-  Sparkles,
 } from "lucide-react";
 import { ApiError } from "../api/client";
 import {
@@ -169,18 +168,12 @@ export default function Counsellor() {
         <BezelCard innerClassName="surface-academic-aura px-5 py-4 sm:px-6 sm:py-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
-                  <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  <span>Academic Advisory</span>
-                </span>
-                <span className="text-xs text-[var(--ink-faint)]">
-                  · Cited live programmes &amp; fellowships
-                </span>
-              </div>
-              <h1 className="editorial-display mt-1 text-2xl text-[var(--ink)] sm:text-3xl">
+              <h1 className="editorial-display text-2xl text-[var(--ink)] sm:text-3xl">
                 Academic Counsellor
               </h1>
+              <p className="mt-0.5 text-xs text-[var(--ink-soft)]">
+                Recommendations grounded in live programmes, scholarships, and faculty labs.
+              </p>
             </div>
 
             {/* Active Profile Context Chip (Signed-in Dossier or Guest Mode) */}
@@ -205,8 +198,7 @@ export default function Counsellor() {
                 href="#/login?next=%2Fcounsellor"
                 className="inline-flex items-center gap-2 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink-soft)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
               >
-                <span className="h-2 w-2 rounded-full bg-[var(--moss)]" />
-                <span>Guest mode active · Sign in to attach GPA &amp; shortlist</span>
+                <span>Sign in to attach GPA &amp; shortlist</span>
               </a>
             )}
           </div>

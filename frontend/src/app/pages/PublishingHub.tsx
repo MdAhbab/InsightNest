@@ -1413,17 +1413,12 @@ export default function PublishingHub() {
       <section className="mx-auto max-w-[1280px] px-5 pt-24 pb-4 sm:px-8 sm:pt-26">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="inline-flex items-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-medium text-[var(--ink-soft)]">
-                Journal &amp; Conference Studio
-              </span>
-              <span className="font-mono text-xs font-medium tabular-nums text-[var(--ink-faint)]">
-                {directoryVenues.length || 32} indexed venues
-              </span>
-            </div>
-            <h1 className="editorial-display mt-2.5 text-3xl text-[var(--ink)] sm:text-[2.65rem]">
+            <h1 className="editorial-display text-3xl text-[var(--ink)] sm:text-[2.65rem]">
               Manuscript publishing studio
             </h1>
+            <p className="mt-1 text-sm text-[var(--ink-soft)]">
+              Match your draft against {directoryVenues.length || 32} indexed journals and conferences, audit readiness, and schedule submission milestones.
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ink-soft)]">

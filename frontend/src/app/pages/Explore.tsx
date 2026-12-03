@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { ArrowRight, Bookmark, MapPin, Search, Sparkles, X } from "lucide-react";
+import { ArrowRight, Bookmark, MapPin, Search, X } from "lucide-react";
 import { ApiError } from "../api/client";
 import {
   type DiscoveryEntityType,
@@ -255,12 +255,7 @@ export default function Explore() {
           transition={{ duration: 0.5, ease: EASE_FLUID }}
         >
           <BezelCard innerClassName="surface-academic-aura px-5 py-8 text-center sm:px-10 sm:py-10">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 font-mono text-xs font-medium text-[var(--oxford)]">
-              <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>Unified Discovery · 7 Entity Catalogues</span>
-            </span>
-
-            <h1 className="editorial-display mx-auto mt-4 max-w-[20ch] text-3xl text-[var(--ink)] sm:text-5xl">
+            <h1 className="editorial-display mx-auto max-w-[20ch] text-3xl text-[var(--ink)] sm:text-5xl">
               Explore InsightNest
             </h1>
             <p className="mx-auto mt-3 max-w-[54ch] text-base leading-relaxed text-[var(--ink-soft)]">

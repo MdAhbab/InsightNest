@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { ArrowRight, CheckCircle2, FileText, Search, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowRight, CheckCircle2, FileText, Search, ShieldCheck } from "lucide-react";
 import heroLabPhoto from "../../assets/research-collaboration.png";
 import { roleHome, useSession } from "../providers/SessionProvider";
 import { fmtDate, fmtMoney } from "../api/format";
@@ -210,20 +210,7 @@ function LiveHome() {
       <section className="mx-auto max-w-[1280px] px-5 pt-28 pb-16 sm:px-8 lg:pb-20">
         <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12">
           <div className="min-w-0 lg:col-span-6">
-            {/* Archival provenance strip */}
-            <div className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3.5 py-1.5 text-xs shadow-2xs">
-              <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--moss)]" aria-hidden="true" />
-              <span className="font-medium text-[var(--ink-soft)]">
-                Academic Research &amp; Admissions Archive
-              </span>
-              {counts.universities != null && counts.programs != null && (
-                <span className="hidden font-mono text-[11px] text-[var(--ink-faint)] tabular-nums sm:inline">
-                  · {counts.universities} institutions · {counts.programs} programmes
-                </span>
-              )}
-            </div>
-
-            <h1 className="editorial-display mt-5 max-w-[16ch] text-4xl text-[var(--ink)] sm:text-5xl lg:text-[3.55rem]">
+            <h1 className="editorial-display max-w-[16ch] text-4xl text-[var(--ink)] sm:text-5xl lg:text-[3.55rem]">
               Find your laboratory,{" "}
               <em className="font-normal italic text-[var(--oxford)]">supervisor</em>, and research funding
             </h1>
@@ -308,27 +295,6 @@ function LiveHome() {
                   loading="eager"
                   decoding="async"
                 />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-28"
-                  style={{
-                    background:
-                      "linear-gradient(to top, rgba(6, 10, 18, 0.86) 0%, rgba(6, 10, 18, 0.42) 56%, transparent 100%)",
-                  }}
-                />
-                <figcaption className="absolute inset-x-3.5 bottom-3.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/15 bg-black/45 px-3.5 py-2.5 text-xs text-[#F8FAFC] backdrop-blur-md">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[#93C5FD]">
-                      Dossier 01
-                    </span>
-                    <span className="truncate font-medium text-[#F8FAFC]">
-                      Supervised Lab Inquiry &amp; Reproducible Grants
-                    </span>
-                  </div>
-                  <span className="font-mono text-[11px] text-[#CBD5E1] tabular-nums">
-                    {counts.research != null ? `${counts.research} open projects` : "Verified catalogue"}
-                  </span>
-                </figcaption>
               </figure>
             </div>
           </div>
@@ -338,10 +304,7 @@ function LiveHome() {
       {/* Section 2: Asymmetric 4-Cell Bento Grid with Concrete Scholarly Micro-Previews */}
       <section className="mx-auto max-w-[1280px] px-5 py-20 sm:px-8 sm:py-24">
         <div className="max-w-[56ch]">
-          <span className="font-mono text-xs font-semibold uppercase tracking-wider text-[var(--oxford)]">
-            Connected Research Lifecycle
-          </span>
-          <h2 className="editorial-display mt-2 text-3xl text-[var(--ink)] sm:text-4xl">
+          <h2 className="editorial-display text-3xl text-[var(--ink)] sm:text-4xl">
             Every stage of your academic path, connected
           </h2>
           <p className="mt-3 text-base leading-relaxed text-[var(--ink-soft)]">
@@ -507,10 +470,7 @@ function LiveHome() {
             <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col justify-between p-6 sm:p-8">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--ink-soft)]">
-                    <Sparkles className="h-3 w-3 text-[var(--oxford)]" strokeWidth={1.75} />
-                    <span>Scholarly Field Notes</span>
-                  </span>
+                  <QuartileBadge tier="Field Notes" />
                   <span className="font-mono text-[11px] text-[var(--ink-faint)]">
                     APA &amp; BibTeX Citable
                   </span>
@@ -565,10 +525,7 @@ function LiveHome() {
       <section className="border-t border-[var(--rule)] py-20 sm:py-24">
         <div className="mx-auto max-w-[1280px] px-5 sm:px-8">
           <div className="max-w-[54ch]">
-            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-[var(--oxford)]">
-              Live Catalogue
-            </span>
-            <h2 className="editorial-display mt-2 text-3xl text-[var(--ink)] sm:text-4xl">
+            <h2 className="editorial-display text-3xl text-[var(--ink)] sm:text-4xl">
               Current academic opportunities
             </h2>
             <p className="mt-3 text-base leading-relaxed text-[var(--ink-soft)]">

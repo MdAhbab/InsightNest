@@ -71,7 +71,7 @@ function cleanEditorialHeading(title: ReactNode): ReactNode {
 /** Scholarly page header with Newsreader optical serif display H1 and hairline provenance pill. */
 export function PageIntro({
   index: _index,
-  kicker,
+  kicker: _kicker,
   title,
   lede,
   meta,
@@ -82,34 +82,25 @@ export function PageIntro({
   lede?: ReactNode;
   meta?: ReactNode;
 }) {
-  const category = formatCategoryPill(kicker);
+  void formatCategoryPill;
   const displayMeta = typeof meta === "string" ? toCalmSentenceCase(meta) : meta;
 
   return (
     <section className="mx-auto max-w-[1280px] px-5 pt-28 pb-10 sm:px-8">
-      {(category || displayMeta) && (
-        <div className="mb-4 flex flex-wrap items-center gap-2.5">
-          {category && (
-            <span className="inline-flex max-w-full items-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-medium tracking-normal text-[var(--ink-soft)]">
-              {category}
-            </span>
-          )}
-          {displayMeta && (
-            <span className="font-mono text-xs font-medium text-[var(--ink-faint)] tabular-nums">
-              {displayMeta}
-            </span>
-          )}
-        </div>
-      )}
-
       <h1 className="editorial-display max-w-[24ch] text-balance text-3xl text-[var(--ink)] sm:text-5xl">
         {cleanEditorialHeading(title)}
       </h1>
 
       {lede && (
-        <p className="mt-4 max-w-[62ch] text-base leading-relaxed text-[var(--ink-soft)]">
+        <p className="mt-3.5 max-w-[62ch] text-base leading-relaxed text-[var(--ink-soft)]">
           {lede}
         </p>
+      )}
+
+      {displayMeta && (
+        <div className="mt-3 font-mono text-xs font-medium text-[var(--ink-faint)] tabular-nums">
+          {displayMeta}
+        </div>
       )}
     </section>
   );

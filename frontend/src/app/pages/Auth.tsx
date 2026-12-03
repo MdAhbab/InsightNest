@@ -10,7 +10,6 @@ import {
   GraduationCap,
   Microscope,
   ShieldCheck,
-  Sparkles,
 } from "lucide-react";
 import { useSession, roleHome, mapRoles, type Role } from "../providers/SessionProvider";
 import { DEMO_MODE, demoCredentials } from "../providers/demoMode";
@@ -443,9 +442,8 @@ function AuthPanel({ mode }: { mode: "login" | "register" }) {
               {DEMO_MODE && (
                 <div className="mt-5 rounded-2xl border border-[color-mix(in_srgb,var(--oxford)_26%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_7%,var(--paper))] p-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[var(--oxford)]">
-                      <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                      <span>1-Click Demo Persona</span>
+                    <span className="text-xs font-semibold text-[var(--ink)]">
+                      Quick demo sign-in
                     </span>
                     <span className="font-mono text-[10.5px] text-[var(--ink-faint)]">
                       Seeded accounts

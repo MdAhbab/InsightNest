@@ -403,7 +403,7 @@ export default function Researcher() {
   const monogram = getAcademicInitials(session.name);
 
   return (
-    <>
+    <main id="main-content" className="min-w-0">
       <PageIntro
         index="Faculty Portal"
         kicker="Researcher Workspace"
@@ -1806,7 +1806,7 @@ export default function Researcher() {
           />
         </DSection>
       </ActionDrawer>
-    </>
+    </main>
   );
 }
 
