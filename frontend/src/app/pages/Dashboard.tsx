@@ -1,4 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
+import {
+  ArrowRight,
+  Bell,
+  Bookmark,
+  CalendarClock,
+  Check,
+  FileCheck2,
+  LayoutDashboard,
+  Trash2,
+  User,
+} from "lucide-react";
 import { PageIntro } from "../components/PageIntro";
 import { AcademicTools, InsightChart } from "../components/AcademicInsights";
 import { useRouter } from "../router";
@@ -8,6 +19,12 @@ import { useToast } from "../components/Toast";
 import { useSession } from "../providers/SessionProvider";
 import { ApiError } from "../api/client";
 import { statusLabel, fmtDate } from "../api/format";
+import {
+  BezelCard,
+  CleanEmptyState,
+  PillButton,
+  PillLink,
+} from "../components/DesignPrimitives";
 import {
   programApplicationsMe,
   scholarshipApplicationsMe,
@@ -21,24 +38,24 @@ import {
   agentDigest,
   learnerProfileGet,
   learnerProfilePut,
-  ProgramApplicationDto,
-  ScholarshipApplicationDto,
-  SavedItemDto,
-  NotificationDto,
-  DigestResponse,
-  LearnerProfileDto,
+  type ProgramApplicationDto,
+  type ScholarshipApplicationDto,
+  type SavedItemDto,
+  type NotificationDto,
+  type DigestResponse,
+  type LearnerProfileDto,
 } from "../api/endpoints";
 
 const TABS = [
-  { key: "overview",      label: "Overview",      idx: "01" },
-  { key: "applications",  label: "Applications",  idx: "02" },
-  { key: "saved",         label: "Saved",         idx: "03" },
-  { key: "notifications", label: "Notifications", idx: "04" },
-  { key: "digest",        label: "Digest",        idx: "05" },
-  { key: "profile",       label: "Profile",       idx: "06" },
+  { key: "overview", label: "Overview", Icon: LayoutDashboard },
+  { key: "applications", label: "Applications", Icon: FileCheck2 },
+  { key: "saved", label: "Saved", Icon: Bookmark },
+  { key: "notifications", label: "Notifications", Icon: Bell },
+  { key: "digest", label: "Digest", Icon: CalendarClock },
+  { key: "profile", label: "Profile", Icon: User },
 ] as const;
 
-// ─── Unified application row ──────────────────────────────────────────────────
+type TabKey = (typeof TABS)[number]["key"];
 
 type AppRow = {
   id: number;
@@ -51,6 +68,10 @@ type AppRow = {
   status: string;
   displayStatus: string;
 };
+
+function safeDate(iso?: string | null): string {
+  return iso ? fmtDate(iso) : "Not listed";
+}
 
 function buildRows(
   progApps: ProgramApplicationDto[],
@@ -65,7 +86,7 @@ function buildRows(
       kind: "program",
       title: a.program.name,
       subtitle: a.program.university?.name,
-      submitted: fmtDate(a.createdAt),
+      submitted: safeDate(a.createdAt),
       status: a.status,
       displayStatus: statusLabel(a.status),
     });
@@ -77,7 +98,7 @@ function buildRows(
       ref: `SC-${String(a.id).padStart(3, "0")}`,
       kind: "scholarship",
       title: a.scholarship.title,
-      submitted: fmtDate(a.createdAt),
+      submitted: safeDate(a.createdAt),
       status: a.status,
       displayStatus: statusLabel(a.status),
     });
@@ -85,80 +106,91 @@ function buildRows(
   return rows;
 }
 
-// ─── Skeleton ─────────────────────────────────────────────────────────────────
-
 function Skeleton({ lines = 3, className = "" }: { lines?: number; className?: string }) {
   return (
     <div className={className}>
       {Array.from({ length: lines }).map((_, i) => (
         <div
           key={i}
-          className="my-3 h-4 rounded"
-          style={{ background: "var(--rule-strong)", width: `${85 - i * 12}%`, opacity: 0.6 }}
+          className="my-3 h-4 rounded-full motion-safe:animate-pulse"
+          style={{ background: "var(--rule-strong)", width: `${85 - i * 12}%`, opacity: 0.55 }}
         />
       ))}
     </div>
   );
 }
 
-// ─── Error + retry ────────────────────────────────────────────────────────────
-
 function ErrorRetry({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <div className="py-10 flex flex-col items-center gap-4">
-      <div className="mono" style={{ color: "var(--oxblood)", fontSize: 11 }}>{message}</div>
-      <button onClick={onRetry} className="btn-ink btn-ghost"><span>Retry</span></button>
-    </div>
+    <CleanEmptyState
+      title="Could not load data"
+      description={message}
+      action={
+        <PillButton variant="ghost" onClick={onRetry}>
+          Retry
+        </PillButton>
+      }
+    />
   );
 }
 
-// ─── Status colour ────────────────────────────────────────────────────────────
-
-function statusColour(status: string) {
-  if (status === "APPROVED") return "var(--moss)";
-  if (status === "REJECTED") return "var(--oxblood)";
-  if (status === "WITHDRAWN") return "var(--ink-faint)";
-  return "var(--ink)";
+function statusPillStyle(status: string): { color: string; background: string } {
+  if (status === "APPROVED") {
+    return {
+      color: "var(--moss)",
+      background: "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
+    };
+  }
+  if (status === "REJECTED") {
+    return {
+      color: "var(--oxblood)",
+      background: "color-mix(in srgb, var(--oxblood) 12%, var(--paper-raised))",
+    };
+  }
+  if (status === "NEEDS_INFO") {
+    return {
+      color: "var(--oxford)",
+      background: "color-mix(in srgb, var(--oxford) 12%, var(--paper-raised))",
+    };
+  }
+  return {
+    color: "var(--ink-soft)",
+    background: "var(--paper-deep)",
+  };
 }
-
-// ─── Main Dashboard ───────────────────────────────────────────────────────────
 
 export default function Dashboard() {
   const toast = useToast();
   const { session } = useSession();
   const { query } = useRouter();
-  const [tab, setTab] = useState<typeof TABS[number]["key"]>(() => TABS.find(t => t.key === query.get("tab"))?.key ?? "overview");
+  const [tab, setTab] = useState<TabKey>(
+    () => TABS.find((t) => t.key === query.get("tab"))?.key ?? "overview"
+  );
+
   useEffect(() => {
-    const requested = TABS.find(t => t.key === query.get("tab"));
+    const requested = TABS.find((t) => t.key === query.get("tab"));
     if (requested) setTab(requested.key);
   }, [query]);
 
-  // Applications
   const [appRows, setAppRows] = useState<AppRow[]>([]);
   const [appsLoading, setAppsLoading] = useState(true);
   const [appsError, setAppsError] = useState("");
 
-  // Saved items
   const [saved, setSaved] = useState<SavedItemDto[]>([]);
   const [savedLoading, setSavedLoading] = useState(true);
   const [savedError, setSavedError] = useState("");
 
-  // Notifications
   const [notifs, setNotifs] = useState<NotificationDto[]>([]);
   const [notifsLoading, setNotifsLoading] = useState(true);
   const [notifsError, setNotifsError] = useState("");
 
-  // Digest
   const [digest, setDigest] = useState<DigestResponse | null>(null);
   const [digestLoading, setDigestLoading] = useState(true);
   const [digestError, setDigestError] = useState("");
 
-  // View / confirm
   const [viewApp, setViewApp] = useState<AppRow | null>(null);
   const [withdrawApp, setWithdrawApp] = useState<AppRow | null>(null);
   const [withdrawing, setWithdrawing] = useState(false);
-
-  // ─── Loaders ────────────────────────────────────────────────────────────────
 
   const loadApps = useCallback(async () => {
     setAppsLoading(true);
@@ -170,7 +202,11 @@ export default function Dashboard() {
       ]);
       setAppRows(buildRows(prog, schol));
     } catch (e) {
-      setAppsError(e instanceof ApiError ? e.message : "Failed to load applications.");
+      if (e instanceof ApiError && e.status === 403) {
+        setAppRows([]);
+      } else {
+        setAppsError(e instanceof ApiError ? e.message : "Failed to load applications.");
+      }
     } finally {
       setAppsLoading(false);
     }
@@ -215,7 +251,6 @@ export default function Dashboard() {
     }
   }, []);
 
-  // Load on mount. The digest is included because the "Urgent items" tile needs it on every tab.
   useEffect(() => {
     loadApps();
     loadSaved();
@@ -223,12 +258,8 @@ export default function Dashboard() {
     loadDigest();
   }, [loadApps, loadSaved, loadNotifs, loadDigest]);
 
-  // ─── Counts for stat tiles ───────────────────────────────────────────────────
-
-  const unreadNotifCount = notifs.filter(n => !n.readAt).length;
+  const unreadNotifCount = notifs.filter((n) => !n.readAt).length;
   const digestUrgentCount = digest?.urgent.length ?? 0;
-
-  // ─── Withdraw handler ────────────────────────────────────────────────────────
 
   const handleWithdraw = async () => {
     if (!withdrawApp) return;
@@ -243,13 +274,11 @@ export default function Dashboard() {
       setWithdrawApp(null);
       await loadApps();
     } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Withdrawal failed.", "error" as any);
+      toast(e instanceof ApiError ? e.message : "Withdrawal failed.", "err");
     } finally {
       setWithdrawing(false);
     }
   };
-
-  // ─── Greeting ────────────────────────────────────────────────────────────────
 
   const greeting = (() => {
     const h = new Date().getHours();
@@ -257,197 +286,355 @@ export default function Dashboard() {
   })();
 
   const firstName = session.name.split(" ")[0] || "Friend";
-  const pendingApps = appRows.filter(a => a.status === "PENDING" || a.status === "NEEDS_INFO").length;
+
+  const quickActions =
+    session.role === "Funder"
+      ? [
+          {
+            label: "Research Funding",
+            to: "#/funding",
+            desc: "Review disclosure-scored campaigns and manage pledges.",
+          },
+          {
+            label: "Explore Labs & Faculty",
+            to: "#/explore",
+            desc: "Search universities, laboratories, and principal investigators.",
+          },
+          {
+            label: "Academic Blogs",
+            to: "#/blogs",
+            desc: "Read field notes and follow research teams.",
+          },
+        ]
+      : [
+          {
+            label: "Explore & Search",
+            to: "#/explore",
+            desc: "Search universities, laboratories, professors, and active projects.",
+          },
+          {
+            label: "Faculty & Interviews",
+            to: "#/faculty",
+            desc: "Complete prerequisite readings and rehearse faculty interviews.",
+          },
+          {
+            label: "Publishing & Funding",
+            to: "#/publishing",
+            desc: "Match journals and conferences or explore funded research.",
+          },
+        ];
 
   return (
     <>
       <PageIntro
-        index="00"
-        kicker={`DASHBOARD · ${session.role.toUpperCase()}`}
-        title={<><span style={{ color: "var(--ink-soft)" }}>{greeting},</span> {firstName} —</>}
-        lede="Applications, saved opportunities, and guidance."
-        meta="YOUR ACADEMIC WORKSPACE"
+        index="Workspace"
+        kicker={`${session.role} Dashboard`}
+        title={
+          <>
+            <span style={{ color: "var(--ink-soft)" }}>{greeting},</span> {firstName}.
+          </>
+        }
+        lede="Track applications, saved opportunities, upcoming deadlines, and advisory tools in one place."
       />
 
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-20 grid grid-cols-12 gap-6 md:gap-10">
+      <section className="mx-auto grid max-w-[1280px] grid-cols-12 gap-6 px-5 pb-24 sm:px-8 md:gap-8">
         {/* Sidebar */}
-        <aside className="sticky-rail col-span-12 md:col-span-3 self-start space-y-5">
-          <div className="border border-[var(--rule-strong)] p-5">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 border border-[var(--ink)] flex items-center justify-center serif" style={{ fontSize: 22 }}>{session.initial}</div>
+        <aside className="sticky-rail col-span-12 space-y-5 lg:col-span-3">
+          <BezelCard innerClassName="p-5">
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--paper-deep)] text-lg font-bold text-[var(--oxford)]">
+                {session.initial}
+              </div>
               <div className="min-w-0">
-                <div className="serif truncate" style={{ fontSize: "1.0625rem" }}>{session.name}</div>
-                <div className="mono" style={{ color: "var(--ink-faint)", fontSize: 10 }}>FOLIO</div>
+                <div className="truncate text-sm font-semibold text-[var(--ink)]">{session.name}</div>
+                <div className="truncate text-xs text-[var(--ink-faint)]">{session.email}</div>
               </div>
             </div>
-            <div className="mt-4 inline-block mono px-2 py-1 border border-[var(--gold)]" style={{ color: "var(--gold)", fontSize: 10 }}>{session.role.toUpperCase()}</div>
-          </div>
-
-          <div className="md:hidden -mx-1 overflow-x-auto no-scrollbar">
-            <div className="inline-flex gap-px min-w-full" style={{ background: "var(--rule)" }}>
-              {TABS.map((t) => (
-                <button key={t.key} onClick={() => setTab(t.key)} className="px-4 py-3 mono whitespace-nowrap" style={{ background: t.key === tab ? "var(--ink)" : "var(--paper)", color: t.key === tab ? "var(--paper)" : "var(--ink-soft)", fontSize: 11 }}>
-                  {t.idx} · {t.label}
-                </button>
-              ))}
+            <div className="mt-4 flex items-center justify-between border-t border-[var(--rule)] pt-3">
+              <span className="inline-flex items-center rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-semibold text-[var(--oxford)]">
+                {session.role}
+              </span>
+              <a
+                href="#/profile/me"
+                className="text-xs font-semibold text-[var(--ink-soft)] hover:text-[var(--oxford)]"
+              >
+                View profile
+              </a>
             </div>
+          </BezelCard>
+
+          {/* Mobile pill tabs */}
+          <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto pb-1 lg:hidden">
+            {TABS.map(({ key, label, Icon }) => {
+              const active = key === tab;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setTab(key)}
+                  className="inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-all"
+                  style={{
+                    background: active ? "var(--ink)" : "var(--paper-raised)",
+                    color: active ? "var(--paper)" : "var(--ink-soft)",
+                    boxShadow: active ? "none" : "inset 0 0 0 1px var(--rule-strong)",
+                  }}
+                >
+                  <Icon className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          <ul className="hidden md:block space-y-2">
-            {TABS.map((t) => (
-              <li key={t.key}>
-                <button onClick={() => setTab(t.key)} className="flex items-baseline gap-3 w-full text-left py-2 border-b border-[var(--rule)]" style={{ color: t.key === tab ? "var(--ink)" : "var(--ink-soft)" }}>
-                  <span className="mono" style={{ color: t.key === tab ? "var(--gold)" : "var(--ink-faint)" }}>{t.idx}</span>
-                  <span className="serif" style={{ fontSize: "1.0625rem", fontWeight: 300 }}>{t.label}</span>
-                  {t.key === tab && <span className="ml-auto mono" style={{ color: "var(--gold)" }}>●</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
+          {/* Desktop vertical nav */}
+          <BezelCard className="hidden lg:block" innerClassName="p-2.5">
+            <nav aria-label="Dashboard sections" className="space-y-1">
+              {TABS.map(({ key, label, Icon }) => {
+                const active = key === tab;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setTab(key)}
+                    className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition-all"
+                    style={{
+                      background: active
+                        ? "color-mix(in srgb, var(--oxford) 10%, var(--paper-raised))"
+                        : "transparent",
+                      color: active ? "var(--oxford)" : "var(--ink-soft)",
+                    }}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span className="flex-1">{label}</span>
+                    {key === "notifications" && unreadNotifCount > 0 && (
+                      <span className="rounded-full bg-[var(--oxford)] px-2 py-0.5 text-[11px] font-semibold text-[var(--primary-foreground)]">
+                        {unreadNotifCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </BezelCard>
         </aside>
 
-        <div className="col-span-12 md:col-span-9 space-y-8">
-          {/* Stat tiles */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-px" style={{ background: "var(--rule)" }}>
+        {/* Main Column */}
+        <div className="col-span-12 space-y-8 lg:col-span-9">
+          {/* Stat cards */}
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             {[
               { l: "Applications", n: appRows.length, p: 2, busy: appsLoading, error: appsError },
-              { l: "Saved opportunities", n: saved.length, p: 2, busy: savedLoading, error: savedError },
-              { l: "Unread notifications", n: unreadNotifCount, p: 2, busy: notifsLoading, error: notifsError },
+              { l: "Saved items", n: saved.length, p: 2, busy: savedLoading, error: savedError },
+              { l: "Unread notices", n: unreadNotifCount, p: 2, busy: notifsLoading, error: notifsError },
               { l: "Urgent deadlines", n: digestUrgentCount, p: 2, busy: digestLoading, error: digestError },
             ].map((s) => (
-              <div key={s.l} className="p-5 sm:p-6" style={{ background: "var(--paper-raised)" }}>
-                <div className="text-sm text-[var(--ink-soft)]">{s.l}</div>
-                <div className="serif tabular mt-3" style={{ fontSize: "clamp(2rem, 4vw, 3.25rem)", fontWeight: 300, lineHeight: 1 }}>
-                  {s.busy ? "…" : s.error ? "—" : <SplitFlap value={s.n} pad={s.p} />}
+              <BezelCard key={s.l} innerClassName="p-5">
+                <div className="text-xs font-medium text-[var(--ink-soft)]">{s.l}</div>
+                <div
+                  className="tabular mt-3 text-3xl font-bold tracking-tight text-[var(--ink)] sm:text-4xl"
+                  style={{ lineHeight: 1 }}
+                >
+                  {s.busy ? "..." : s.error ? "N/A" : <SplitFlap value={s.n} pad={s.p} />}
                 </div>
-              </div>
+              </BezelCard>
             ))}
           </div>
 
-          {/* ── Overview ── */}
+          {/* Overview Tab */}
           {tab === "overview" && (
-            <section className="space-y-10">
+            <section className="space-y-8">
               <div className="grid min-w-0 gap-5 xl:grid-cols-2">
                 <InsightChart
                   title="Your application pipeline"
                   description="Current status of your program and scholarship applications."
-                  data={["PENDING", "NEEDS_INFO", "APPROVED", "REJECTED", "WITHDRAWN"].map(status => ({
-                    label: statusLabel(status), value: appRows.filter(a => a.status === status).length,
+                  data={["PENDING", "NEEDS_INFO", "APPROVED", "REJECTED", "WITHDRAWN"].map((status) => ({
+                    label: statusLabel(status),
+                    value: appRows.filter((a) => a.status === status).length,
                   }))}
-                  loading={appsLoading} error={appsError} onRetry={loadApps}
+                  loading={appsLoading}
+                  error={appsError}
+                  onRetry={loadApps}
                 />
                 <InsightChart
                   title="Your opportunity shortlist"
                   description="Saved items grouped by opportunity type."
                   data={[
-                    { label: "Universities", value: saved.filter(s => s.itemType === "UNIVERSITY").length },
-                    { label: "Programs", value: saved.filter(s => s.itemType === "PROGRAM").length },
-                    { label: "Scholarships", value: saved.filter(s => s.itemType === "SCHOLARSHIP").length },
-                    { label: "Research projects", value: saved.filter(s => s.itemType === "RESEARCH_PROJECT").length },
-                    { label: "Funding & venues", value: saved.filter(s => s.itemType === "FUNDING_CAMPAIGN" || s.itemType === "VENUE").length },
-                    { label: "Blogs & webinars", value: saved.filter(s => s.itemType === "BLOG_POST" || s.itemType === "WEBINAR" || s.itemType === "RESOURCE").length },
+                    { label: "Universities", value: saved.filter((s) => s.itemType === "UNIVERSITY").length },
+                    { label: "Programs", value: saved.filter((s) => s.itemType === "PROGRAM").length },
+                    { label: "Scholarships", value: saved.filter((s) => s.itemType === "SCHOLARSHIP").length },
+                    { label: "Research projects", value: saved.filter((s) => s.itemType === "RESEARCH_PROJECT").length },
+                    {
+                      label: "Funding & venues",
+                      value: saved.filter(
+                        (s) => s.itemType === "FUNDING_CAMPAIGN" || s.itemType === "VENUE"
+                      ).length,
+                    },
+                    {
+                      label: "Blogs & webinars",
+                      value: saved.filter(
+                        (s) =>
+                          s.itemType === "BLOG_POST" ||
+                          s.itemType === "WEBINAR" ||
+                          s.itemType === "RESOURCE"
+                      ).length,
+                    },
                   ]}
-                  loading={savedLoading} error={savedError} onRetry={loadSaved}
+                  loading={savedLoading}
+                  error={savedError}
+                  onRetry={loadSaved}
                 />
               </div>
+
               <div>
-                <h2 className="mb-5 !text-2xl">Your academic advisory workspace</h2>
+                <h2 className="mb-4 !text-xl !font-bold text-[var(--ink)]">Academic advisory tools</h2>
                 <AcademicTools />
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-px" style={{ background: "var(--rule)" }}>
-                {(session.role === "Funder"
-                  ? [
-                      { label: "Disclosed funding", to: "#/funding", desc: "Review disclosure-scored campaigns and manage pledges." },
-                      { label: "Explore labs & faculty", to: "#/explore", desc: "Search universities, labs, and principal investigators." },
-                      { label: "Academic blogs", to: "#/blogs", desc: "Read lab notes and follow research teams." },
-                    ]
-                  : [
-                      { label: "Unified ML Explorer", to: "#/explore", desc: "Search universities, labs, professors, and research." },
-                      { label: "Faculty & Interviews", to: "#/faculty", desc: "Complete required readings and prep with Gemini." },
-                      { label: "Publishing & Funding", to: "#/publishing", desc: "Match Q1/A* venues or explore research funding." },
-                    ]
-                ).map((c) => (
-                  <a key={c.label} href={c.to} className="block p-6 bg-[var(--paper-raised)] hover:bg-[var(--paper-deep)] transition-colors">
-                    <div className="mono" style={{ color: "var(--gold)", fontSize: 10 }}>QUICK ACTION</div>
-                    <div className="serif mt-2" style={{ fontSize: "1.25rem", fontWeight: 300 }}>{c.label}</div>
-                    <div className="mono mt-2" style={{ color: "var(--ink-soft)" }}>{c.desc}</div>
-                    <div className="mono mt-4" style={{ color: "var(--ink-faint)" }}>OPEN →</div>
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                {quickActions.map((c) => (
+                  <a key={c.label} href={c.to} className="block h-full">
+                    <BezelCard interactive innerClassName="flex h-full flex-col justify-between p-5">
+                      <div>
+                        <h3 className="!text-base !font-semibold text-[var(--ink)]">{c.label}</h3>
+                        <p className="mt-2 !text-xs !leading-relaxed text-[var(--ink-soft)]">{c.desc}</p>
+                      </div>
+                      <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)]">
+                        Open <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      </span>
+                    </BezelCard>
                   </a>
                 ))}
               </div>
 
-              <section>
-                <header className="flex items-end justify-between pb-4 border-b border-[var(--rule)]">
-                  <div className="flex items-baseline gap-4"><span className="section-index">A</span><h2 className="serif" style={{ fontWeight: 300 }}>Recent applications</h2></div>
-                  <button onClick={() => setTab("applications")} className="mono" style={{ color: "var(--gold)" }}>ALL →</button>
+              <BezelCard>
+                <header className="flex items-center justify-between gap-3 border-b border-[var(--rule)] pb-4">
+                  <h2 className="!text-lg !font-semibold text-[var(--ink)]">Recent applications</h2>
+                  <button
+                    type="button"
+                    onClick={() => setTab("applications")}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--oxford)] hover:underline"
+                  >
+                    View all <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
                 </header>
                 {appsLoading && <Skeleton lines={3} className="py-4" />}
                 {!appsLoading && appsError && (
-                  <div className="py-4 mono" style={{ color: "var(--oxblood)", fontSize: 11 }}>{appsError}</div>
+                  <p className="py-4 !text-sm" style={{ color: "var(--oxblood)" }}>
+                    {appsError}
+                  </p>
                 )}
                 {!appsLoading && !appsError && appRows.length === 0 && (
-                  <div className="py-8 mono" style={{ color: "var(--ink-faint)" }}>No applications yet. <a href="#/programs" style={{ color: "var(--gold)" }}>Browse programmes →</a></div>
+                  <p className="py-6 !text-sm text-[var(--ink-soft)]">
+                    No applications yet.{" "}
+                    <a href="#/programs" className="font-semibold text-[var(--oxford)] hover:underline">
+                      Browse programmes
+                    </a>
+                  </p>
                 )}
-                <ul>
-                  {appRows.slice(0, 3).map((a) => (
-                    <li key={a.ref} className="py-4 border-b border-[var(--rule)] flex items-baseline justify-between gap-3">
-                      <div>
-                        <div className="serif" style={{ fontSize: "1.0625rem" }}>{a.title}</div>
-                        {a.subtitle && <div className="mono" style={{ color: "var(--ink-faint)", fontSize: 10 }}>{a.subtitle}</div>}
+                <ul className="divide-y divide-[var(--rule)]">
+                  {appRows.slice(0, 4).map((a) => (
+                    <li key={a.ref} className="flex items-center justify-between gap-4 py-3.5">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-semibold text-[var(--ink)]">{a.title}</div>
+                        {a.subtitle && (
+                          <div className="truncate text-xs text-[var(--ink-soft)]">{a.subtitle}</div>
+                        )}
                       </div>
-                      <span className="mono" style={{ color: statusColour(a.status), fontSize: 10 }}>{a.displayStatus}</span>
+                      <span
+                        className="shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold"
+                        style={statusPillStyle(a.status)}
+                      >
+                        {a.displayStatus}
+                      </span>
                     </li>
                   ))}
                 </ul>
-              </section>
+              </BezelCard>
             </section>
           )}
 
-          {/* ── Applications ── */}
+          {/* Applications Tab */}
           {tab === "applications" && (
-            <section>
-              <header className="flex items-end justify-between pb-4 border-b border-[var(--rule)] gap-3 flex-wrap">
-                <div className="flex items-baseline gap-4"><span className="section-index">02</span><h2 className="serif" style={{ fontWeight: 300 }}>Applications</h2></div>
-                <a href="#/programs" className="btn-ink btn-gold"><span>+ Browse programmes</span></a>
+            <BezelCard>
+              <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-4">
+                <div>
+                  <h2 className="!text-xl !font-bold text-[var(--ink)]">Applications</h2>
+                  <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">
+                    Program and scholarship submissions linked to your account.
+                  </p>
+                </div>
+                <PillLink href="#/programs" variant="accent">
+                  Browse programmes
+                </PillLink>
               </header>
 
               {appsLoading && <Skeleton lines={4} className="py-4" />}
               {!appsLoading && appsError && <ErrorRetry message={appsError} onRetry={loadApps} />}
               {!appsLoading && !appsError && appRows.length === 0 && (
-                <div className="py-12 text-center">
-                  <div className="mono" style={{ color: "var(--ink-faint)" }}>NO APPLICATIONS YET</div>
-                  <a href="#/programs" className="btn-ink mt-6 inline-flex"><span>Browse programmes</span></a>
+                <div className="py-10 text-center">
+                  <p className="!text-sm text-[var(--ink-soft)]">You have not submitted any applications yet.</p>
+                  <div className="mt-5 flex justify-center">
+                    <PillLink href="#/programs" variant="primary">
+                      Explore programmes
+                    </PillLink>
+                  </div>
                 </div>
               )}
 
               {!appsLoading && !appsError && appRows.length > 0 && (
-                <div className="overflow-x-auto no-scrollbar">
-                  <table className="w-full min-w-[600px]">
+                <div className="mt-4 overflow-x-auto no-scrollbar">
+                  <table className="w-full min-w-[600px] text-left">
                     <thead>
-                      <tr className="mono text-left" style={{ color: "var(--ink-faint)", fontSize: 10 }}>
-                        <th className="py-3 font-normal">REF</th>
-                        <th className="py-3 font-normal">PROGRAMME / SCHOLARSHIP</th>
-                        <th className="py-3 font-normal hidden md:table-cell">SUBMITTED</th>
-                        <th className="py-3 font-normal">STATUS</th>
-                        <th className="py-3 font-normal text-right">ACTIONS</th>
+                      <tr className="border-b border-[var(--rule)] text-xs font-semibold text-[var(--ink-faint)]">
+                        <th className="py-3 pr-3">Ref</th>
+                        <th className="py-3 pr-3">Opportunity</th>
+                        <th className="hidden py-3 pr-3 md:table-cell">Submitted</th>
+                        <th className="py-3 pr-3">Status</th>
+                        <th className="py-3 text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody>
+                    <tbody className="divide-y divide-[var(--rule)] text-sm">
                       {appRows.map((a) => (
-                        <tr key={a.ref} className="border-t border-[var(--rule)]">
-                          <td className="py-4 mono tabular" style={{ color: "var(--gold)", fontSize: 11 }}>{a.ref}</td>
-                          <td className="py-4">
-                            <div className="serif" style={{ fontSize: "1.0625rem" }}>{a.title}</div>
-                            {a.subtitle && <div className="mono" style={{ color: "var(--ink-soft)", fontSize: 10 }}>{a.subtitle}</div>}
+                        <tr key={a.ref}>
+                          <td className="py-4 pr-3 font-mono text-xs font-semibold text-[var(--oxford)]">
+                            {a.ref}
                           </td>
-                          <td className="py-4 mono hidden md:table-cell" style={{ color: "var(--ink-soft)" }}>{a.submitted}</td>
-                          <td className="py-4 mono" style={{ color: statusColour(a.status), fontSize: 11 }}>{a.displayStatus}</td>
-                          <td className="py-4 text-right mono flex justify-end gap-2 flex-wrap" style={{ fontSize: 10 }}>
-                            <button onClick={() => setViewApp(a)} className="hover:text-[var(--gold)] px-2">VIEW</button>
-                            {/* Bug 13: only show withdraw for PENDING/NEEDS_INFO */}
-                            {(a.status === "PENDING" || a.status === "NEEDS_INFO") && (
-                              <button onClick={() => setWithdrawApp(a)} className="hover:text-[var(--oxblood)] px-2">WITHDRAW</button>
+                          <td className="py-4 pr-3">
+                            <div className="font-semibold text-[var(--ink)]">{a.title}</div>
+                            {a.subtitle && (
+                              <div className="text-xs text-[var(--ink-soft)]">{a.subtitle}</div>
                             )}
+                          </td>
+                          <td className="hidden py-4 pr-3 text-xs text-[var(--ink-soft)] md:table-cell">
+                            {a.submitted}
+                          </td>
+                          <td className="py-4 pr-3">
+                            <span
+                              className="inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                              style={statusPillStyle(a.status)}
+                            >
+                              {a.displayStatus}
+                            </span>
+                          </td>
+                          <td className="py-4 text-right">
+                            <div className="flex flex-wrap justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setViewApp(a)}
+                                className="rounded-full border border-[var(--rule-strong)] px-3 py-1 text-xs font-semibold text-[var(--ink)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+                              >
+                                View
+                              </button>
+                              {(a.status === "PENDING" || a.status === "NEEDS_INFO") && (
+                                <button
+                                  type="button"
+                                  onClick={() => setWithdrawApp(a)}
+                                  className="rounded-full border border-[var(--rule-strong)] px-3 py-1 text-xs font-semibold text-[var(--ink-soft)] hover:border-[var(--oxblood)] hover:text-[var(--oxblood)]"
+                                >
+                                  Withdraw
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -455,125 +642,192 @@ export default function Dashboard() {
                   </table>
                 </div>
               )}
-            </section>
+            </BezelCard>
           )}
 
-          {/* ── Saved ── */}
+          {/* Saved Tab */}
           {tab === "saved" && (
-            <section>
-              <header className="flex items-end justify-between pb-4 border-b border-[var(--rule)]">
-                <div className="flex items-baseline gap-4"><span className="section-index">03</span><h2 className="serif" style={{ fontWeight: 300 }}>Saved items</h2></div>
+            <BezelCard>
+              <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-4">
+                <div>
+                  <h2 className="!text-xl !font-bold text-[var(--ink)]">Saved items</h2>
+                  <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">
+                    Bookmarked universities, programmes, scholarships, and research listings.
+                  </p>
+                </div>
                 {saved.length > 0 && (
                   <button
+                    type="button"
                     onClick={async () => {
                       try {
-                        await Promise.all(saved.map(s => savedItemsDelete(s.id)));
+                        await Promise.all(saved.map((s) => savedItemsDelete(s.id)));
                         setSaved([]);
                         toast("Cleared saved list", "info");
                       } catch {
-                        toast("Failed to clear saved list", "error" as any);
+                        toast("Failed to clear saved list", "err");
                       }
                     }}
-                    className="mono hover:text-[var(--oxblood)]"
-                  >CLEAR ALL</button>
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink-soft)] hover:border-[var(--oxblood)] hover:text-[var(--oxblood)]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    Clear all
+                  </button>
                 )}
               </header>
 
               {savedLoading && <Skeleton lines={3} className="py-4" />}
               {!savedLoading && savedError && <ErrorRetry message={savedError} onRetry={loadSaved} />}
               {!savedLoading && !savedError && saved.length === 0 && (
-                <div className="py-12 text-center">
-                  <div className="mono" style={{ color: "var(--ink-faint)" }}>NOTHING SAVED YET</div>
-                  <a href="#/programs" className="btn-ink mt-6 inline-flex"><span>Browse programmes</span></a>
+                <div className="py-10 text-center">
+                  <p className="!text-sm text-[var(--ink-soft)]">Nothing saved yet.</p>
+                  <div className="mt-5 flex justify-center">
+                    <PillLink href="#/programs" variant="primary">
+                      Browse programmes
+                    </PillLink>
+                  </div>
                 </div>
               )}
 
-              <ul>
+              <ul className="divide-y divide-[var(--rule)]">
                 {saved.map((s) => {
-                  const typeLabel = s.itemType.replace(/_/g, " ").toLowerCase();
+                  const typeLabel = s.itemType
+                    .replace(/_/g, " ")
+                    .toLowerCase()
+                    .replace(/\b\w/g, (c) => c.toUpperCase());
                   const href = (() => {
                     switch (s.itemType) {
-                      case "UNIVERSITY": return `#/universities/${s.itemId}`;
-                      case "PROGRAM": return `#/programs/${s.itemId}`;
-                      case "SCHOLARSHIP": return `#/scholarships/${s.itemId}`;
-                      case "RESEARCH_PROJECT": return `#/research/${s.itemId}`;
-                      case "WEBINAR": return `#/webinars/${s.itemId}`;
-                      case "RESOURCE": return `#/resources/${s.itemId}`;
-                      case "BLOG_POST": return `#/blogs/${s.itemId}`;
-                      case "FUNDING_CAMPAIGN": return `#/funding/${s.itemId}`;
-                      case "VENUE": return "#/publishing";
-                      default: return "#/";
+                      case "UNIVERSITY":
+                        return `#/universities/${s.itemId}`;
+                      case "PROGRAM":
+                        return `#/programs/${s.itemId}`;
+                      case "SCHOLARSHIP":
+                        return `#/scholarships/${s.itemId}`;
+                      case "RESEARCH_PROJECT":
+                        return `#/research/${s.itemId}`;
+                      case "WEBINAR":
+                        return `#/webinars/${s.itemId}`;
+                      case "RESOURCE":
+                        return `#/resources/${s.itemId}`;
+                      case "BLOG_POST":
+                        return `#/blogs/${s.itemId}`;
+                      case "FUNDING_CAMPAIGN":
+                        return `#/funding/${s.itemId}`;
+                      case "VENUE":
+                        return "#/publishing";
+                      default:
+                        return "#/";
                     }
                   })();
                   return (
-                    <li key={s.id} className="py-4 border-b border-[var(--rule)] grid grid-cols-12 gap-3 items-baseline">
-                      <a href={href} className="col-span-12 md:col-span-8 serif hover:text-[var(--gold)]" style={{ fontSize: "1.0625rem" }}>
-                        {s.title ?? `${typeLabel} #${s.itemId}`}
-                      </a>
-                      <div className="col-span-6 md:col-span-2 mono" style={{ color: "var(--ink-soft)", fontSize: 10 }}>{typeLabel.toUpperCase()}</div>
-                      <div className="col-span-6 md:col-span-1 mono" style={{ color: "var(--ink-faint)", fontSize: 10 }}>{fmtDate(s.createdAt)}</div>
+                    <li
+                      key={s.id}
+                      className="flex flex-wrap items-center justify-between gap-3 py-4"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <a
+                          href={href}
+                          className="block truncate text-sm font-semibold text-[var(--ink)] hover:text-[var(--oxford)]"
+                        >
+                          {s.title ?? `${typeLabel} #${s.itemId}`}
+                        </a>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--ink-soft)]">
+                          <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium">
+                            {typeLabel}
+                          </span>
+                          <span>Saved {safeDate(s.createdAt)}</span>
+                        </div>
+                      </div>
                       <button
+                        type="button"
                         onClick={async () => {
                           try {
                             await savedItemsDelete(s.id);
-                            setSaved(prev => prev.filter(x => x.id !== s.id));
-                            toast("Removed from folio", "info");
+                            setSaved((prev) => prev.filter((x) => x.id !== s.id));
+                            toast("Removed from saved list", "info");
                           } catch {
-                            toast("Failed to remove", "error" as any);
+                            toast("Failed to remove item", "err");
                           }
                         }}
-                        className="col-span-12 md:col-span-1 text-right mono hover:text-[var(--oxblood)]"
-                        style={{ fontSize: 10 }}
-                      >REMOVE</button>
+                        className="rounded-full border border-[var(--rule-strong)] px-3 py-1 text-xs font-semibold text-[var(--ink-soft)] hover:border-[var(--oxblood)] hover:text-[var(--oxblood)]"
+                      >
+                        Remove
+                      </button>
                     </li>
                   );
                 })}
               </ul>
-            </section>
+            </BezelCard>
           )}
 
-          {/* ── Notifications ── */}
+          {/* Notifications Tab */}
           {tab === "notifications" && (
-            <section>
-              <header className="flex items-end justify-between pb-4 border-b border-[var(--rule)]">
-                <div className="flex items-baseline gap-4"><span className="section-index">04</span><h2 className="serif" style={{ fontWeight: 300 }}>Notifications</h2></div>
-                {notifs.some(n => !n.readAt) && (
+            <BezelCard>
+              <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-4">
+                <div>
+                  <h2 className="!text-xl !font-bold text-[var(--ink)]">Notifications</h2>
+                  <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">
+                    Status updates, messages, and deadline alerts.
+                  </p>
+                </div>
+                {notifs.some((n) => !n.readAt) && (
                   <button
+                    type="button"
                     onClick={async () => {
                       try {
                         await notificationsReadAll();
-                        setNotifs(prev => prev.map(n => ({ ...n, readAt: new Date().toISOString() })));
-                        toast("Marked all as read");
+                        setNotifs((prev) =>
+                          prev.map((n) => ({ ...n, readAt: new Date().toISOString() }))
+                        );
+                        toast("Marked all as read", "ok");
                       } catch {
-                        toast("Failed to mark all read", "error" as any);
+                        toast("Failed to mark all read", "err");
                       }
                     }}
-                    className="mono hover:text-[var(--gold)]"
-                  >MARK ALL READ</button>
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] px-3.5 py-1.5 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
+                  >
+                    <Check className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    Mark all read
+                  </button>
                 )}
               </header>
 
               {notifsLoading && <Skeleton lines={3} className="py-4" />}
-              {!notifsLoading && notifsError && <ErrorRetry message={notifsError} onRetry={loadNotifs} />}
+              {!notifsLoading && notifsError && (
+                <ErrorRetry message={notifsError} onRetry={loadNotifs} />
+              )}
               {!notifsLoading && !notifsError && notifs.length === 0 && (
-                <div className="py-8 mono" style={{ color: "var(--ink-faint)" }}>No notifications yet.</div>
+                <p className="py-8 text-center !text-sm text-[var(--ink-soft)]">
+                  No notifications yet.
+                </p>
               )}
 
-              <ul>
+              <ul className="divide-y divide-[var(--rule)]">
                 {notifs.map((n) => {
                   const unread = !n.readAt;
                   return (
-                    <li key={n.id} className="py-4 border-b border-[var(--rule)] flex items-start gap-4">
-                      <span className="w-2 h-2 mt-3 shrink-0" style={{ background: unread ? "var(--gold)" : "transparent", border: unread ? "none" : "1px solid var(--ink-faint)" }} />
-                      <div className="flex-1">
-                        {n.title && <div className="serif" style={{ fontSize: "1.0625rem" }}>{n.title}</div>}
+                    <li key={n.id} className="flex items-start gap-3.5 py-4">
+                      <span
+                        className="mt-2 h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{
+                          background: unread ? "var(--oxford)" : "var(--rule-strong)",
+                        }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        {n.title && (
+                          <div className="text-sm font-semibold text-[var(--ink)]">{n.title}</div>
+                        )}
                         <button
-                          className="text-left hover:text-[var(--gold)]"
+                          type="button"
+                          className="mt-0.5 text-left text-sm text-[var(--ink-soft)] hover:text-[var(--ink)]"
                           onClick={async () => {
                             if (unread) {
                               try {
                                 await notificationsMarkRead(n.id);
-                                setNotifs(prev => prev.map(x => x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x));
+                                setNotifs((prev) =>
+                                  prev.map((x) =>
+                                    x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x
+                                  )
+                                );
                               } catch {
                                 // silent
                               }
@@ -583,36 +837,52 @@ export default function Dashboard() {
                           {n.message}
                         </button>
                       </div>
-                      <div className="mono" style={{ color: "var(--ink-faint)", fontSize: 10 }}>{fmtDate(n.createdAt)}</div>
+                      <span className="shrink-0 text-xs text-[var(--ink-faint)]">
+                        {safeDate(n.createdAt)}
+                      </span>
                     </li>
                   );
                 })}
               </ul>
-            </section>
+            </BezelCard>
           )}
 
-          {/* ── Digest ── */}
+          {/* Digest Tab */}
           {tab === "digest" && (
-            <section>
-              <header className="flex items-end justify-between pb-4 border-b border-[var(--rule)]">
-                <div className="flex items-baseline gap-4"><span className="section-index">05</span><h2 className="serif" style={{ fontWeight: 300 }}>This week's Sentinel</h2></div>
-                <a href="#/digest" className="mono" style={{ color: "var(--gold)" }}>OPEN FULL BULLETIN →</a>
+            <BezelCard>
+              <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-4">
+                <div>
+                  <h2 className="!text-xl !font-bold text-[var(--ink)]">Weekly Deadline Digest</h2>
+                  <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">
+                    Closing dates across your saved opportunities and registered webinars.
+                  </p>
+                </div>
+                <PillLink href="#/digest" variant="ghost">
+                  Open full digest
+                </PillLink>
               </header>
 
               {digestLoading && <Skeleton lines={5} className="py-4" />}
-              {!digestLoading && digestError && <ErrorRetry message={digestError} onRetry={loadDigest} />}
+              {!digestLoading && digestError && (
+                <ErrorRetry message={digestError} onRetry={loadDigest} />
+              )}
 
               {!digestLoading && !digestError && digest && (
-                <>
+                <div className="mt-5 space-y-6">
                   {digest.urgent.length > 0 && (
-                    <div className="mb-6">
-                      <div className="mono py-2" style={{ color: "var(--oxblood)", fontSize: 10 }}>URGENT — CLOSING WITHIN 30 DAYS</div>
-                      <ul>
-                        {digest.urgent.map((item, i) => (
-                          <li key={item.id} className="py-4 border-b border-[var(--rule)] grid grid-cols-12 gap-3 items-baseline">
-                            <span className="col-span-1 mono tabular" style={{ color: "var(--oxblood)" }}>{String(i + 1).padStart(2, "0")}</span>
-                            <div className="col-span-8 serif" style={{ fontSize: "1.0625rem" }}>{item.title}</div>
-                            {item.deadline && <div className="col-span-3 text-right mono" style={{ color: "var(--oxblood)", fontSize: 10 }}>DL {fmtDate(item.deadline)}</div>}
+                    <div>
+                      <div className="mb-2 text-xs font-semibold" style={{ color: "var(--oxblood)" }}>
+                        Urgent: closing within 30 days
+                      </div>
+                      <ul className="divide-y divide-[var(--rule)] rounded-2xl border border-[var(--rule)] px-4">
+                        {digest.urgent.map((item) => (
+                          <li key={item.id} className="flex items-center justify-between gap-3 py-3.5 text-sm">
+                            <span className="font-semibold text-[var(--ink)]">{item.title}</span>
+                            {item.deadline && (
+                              <span className="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold" style={{ color: "var(--oxblood)", background: "color-mix(in srgb, var(--oxblood) 10%, var(--paper-raised))" }}>
+                                {safeDate(item.deadline)}
+                              </span>
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -620,14 +890,19 @@ export default function Dashboard() {
                   )}
 
                   {digest.approaching.length > 0 && (
-                    <div className="mb-6">
-                      <div className="mono py-2" style={{ color: "var(--gold)", fontSize: 10 }}>APPROACHING — WITHIN 90 DAYS</div>
-                      <ul>
-                        {digest.approaching.map((item, i) => (
-                          <li key={item.id} className="py-4 border-b border-[var(--rule)] grid grid-cols-12 gap-3 items-baseline">
-                            <span className="col-span-1 mono tabular" style={{ color: "var(--gold)" }}>{String(i + 1).padStart(2, "0")}</span>
-                            <div className="col-span-8 serif" style={{ fontSize: "1.0625rem" }}>{item.title}</div>
-                            {item.deadline && <div className="col-span-3 text-right mono" style={{ color: "var(--gold)", fontSize: 10 }}>DL {fmtDate(item.deadline)}</div>}
+                    <div>
+                      <div className="mb-2 text-xs font-semibold text-[var(--oxford)]">
+                        Approaching: within 90 days
+                      </div>
+                      <ul className="divide-y divide-[var(--rule)] rounded-2xl border border-[var(--rule)] px-4">
+                        {digest.approaching.map((item) => (
+                          <li key={item.id} className="flex items-center justify-between gap-3 py-3.5 text-sm">
+                            <span className="font-semibold text-[var(--ink)]">{item.title}</span>
+                            {item.deadline && (
+                              <span className="shrink-0 rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-xs font-semibold text-[var(--oxford)]">
+                                {safeDate(item.deadline)}
+                              </span>
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -636,75 +911,84 @@ export default function Dashboard() {
 
                   {digest.webinars.length > 0 && (
                     <div>
-                      <div className="mono py-2" style={{ color: "var(--ink-faint)", fontSize: 10 }}>WEBINARS</div>
-                      <ul>
-                        {digest.webinars.map((item, i) => (
-                          <li key={item.id} className="py-4 border-b border-[var(--rule)] grid grid-cols-12 gap-3 items-baseline">
-                            <span className="col-span-1 mono tabular" style={{ color: "var(--ink-faint)" }}>{String(i + 1).padStart(2, "0")}</span>
-                            <div className="col-span-8 serif" style={{ fontSize: "1.0625rem" }}>{item.title}</div>
-                            {item.deadline && <div className="col-span-3 text-right mono" style={{ color: "var(--ink-soft)", fontSize: 10 }}>{fmtDate(item.deadline)}</div>}
+                      <div className="mb-2 text-xs font-semibold text-[var(--ink-faint)]">
+                        Upcoming webinars
+                      </div>
+                      <ul className="divide-y divide-[var(--rule)] rounded-2xl border border-[var(--rule)] px-4">
+                        {digest.webinars.map((item) => (
+                          <li key={item.id} className="flex items-center justify-between gap-3 py-3.5 text-sm">
+                            <span className="font-semibold text-[var(--ink)]">{item.title}</span>
+                            {item.deadline && (
+                              <span className="shrink-0 text-xs text-[var(--ink-soft)]">
+                                {safeDate(item.deadline)}
+                              </span>
+                            )}
                           </li>
                         ))}
                       </ul>
                     </div>
                   )}
 
-                  {digest.urgent.length === 0 && digest.approaching.length === 0 && digest.webinars.length === 0 && (
-                    <div className="py-8 mono" style={{ color: "var(--ink-faint)" }}>
-                      Save programmes, scholarships, or register for webinars to see your digest here.
-                    </div>
-                  )}
-                </>
+                  {digest.urgent.length === 0 &&
+                    digest.approaching.length === 0 &&
+                    digest.webinars.length === 0 && (
+                      <p className="py-6 text-center !text-sm text-[var(--ink-soft)]">
+                        Save programmes, scholarships, or register for webinars to populate your weekly digest.
+                      </p>
+                    )}
+                </div>
               )}
 
-              <div className="mt-6 flex justify-end gap-3">
-                <a href="#/webinars" className="btn-ink btn-ghost"><span>Standing programme</span></a>
-                <a href="#/digest" className="btn-ink btn-gold"><span>Configure Sentinel</span></a>
+              <div className="mt-6 flex flex-wrap justify-end gap-3 border-t border-[var(--rule)] pt-5">
+                <PillLink href="#/webinars" variant="ghost">
+                  Browse webinars
+                </PillLink>
+                <PillLink href="#/digest" variant="accent">
+                  Configure Sentinel
+                </PillLink>
               </div>
-            </section>
+            </BezelCard>
           )}
 
-          {/* ── Profile ── */}
-          {tab === "profile" && (
-            session.role === "Learner"
-              ? <LearnerProfile />
-              : (
-                <section className="space-y-6">
-                  <header className="flex items-end justify-between pb-4 border-b border-[var(--rule)]">
-                    <div className="flex items-baseline gap-4"><span className="section-index">06</span><h2 className="serif" style={{ fontWeight: 300 }}>Profile</h2></div>
-                  </header>
-                  <p style={{ color: "var(--ink-soft)" }}>
-                    For Faculty, Funder, and University Rep settings, visit <a href="#/settings" style={{ color: "var(--gold)" }}>Settings →</a>
-                    {session.role === "Funder" && (
-                      <> · Manage backed campaigns in <a href="#/funding" style={{ color: "var(--gold)" }}>Research Funding →</a></>
-                    )}
-                  </p>
-                </section>
-              )
-          )}
+          {/* Profile Tab */}
+          {tab === "profile" &&
+            (session.role === "Learner" ? (
+              <LearnerProfile />
+            ) : (
+              <BezelCard>
+                <h2 className="!text-xl !font-bold text-[var(--ink)]">Profile settings</h2>
+                <p className="mt-2 !text-sm text-[var(--ink-soft)]">
+                  Manage your account preferences and role-specific profile fields in Settings.
+                </p>
+                <div className="mt-5 flex flex-wrap gap-3">
+                  <PillLink href="#/settings" variant="accent">
+                    Open Settings
+                  </PillLink>
+                  {session.role === "Funder" && (
+                    <PillLink href="#/funding" variant="ghost">
+                      Manage Research Funding
+                    </PillLink>
+                  )}
+                </div>
+              </BezelCard>
+            ))}
         </div>
       </section>
 
-      {/* Application detail drawer */}
       <ApplicationView app={viewApp} onClose={() => setViewApp(null)} />
 
-      {/* Withdraw confirmation */}
       <Confirm
         open={!!withdrawApp}
         onClose={() => setWithdrawApp(null)}
         onConfirm={handleWithdraw}
         title="Withdraw this application?"
-        body={
-          <>You will be able to submit a fresh application for the same programme, but this submission will be removed from the review queue.</>
-        }
-        confirmLabel={withdrawing ? "Withdrawing…" : "Withdraw"}
+        body="You can submit a new application later, but this submission will be removed from the active review queue."
+        confirmLabel={withdrawing ? "Withdrawing..." : "Withdraw"}
         danger
       />
     </>
   );
 }
-
-// ─── Application detail drawer ───────────────────────────────────────────────
 
 function ApplicationView({ app, onClose }: { app: AppRow | null; onClose: () => void }) {
   if (!app) return null;
@@ -712,29 +996,42 @@ function ApplicationView({ app, onClose }: { app: AppRow | null; onClose: () => 
     <ActionDrawer
       open={!!app}
       onClose={onClose}
-      kicker={`APPLICATION · ${app.ref}`}
+      kicker={`Application ${app.ref}`}
       title={app.title}
       footer={
         <>
-          <a href={app.kind === "program" ? `#/programs/${app.targetId}` : `#/scholarships/${app.targetId}`} className="btn-ink btn-ghost"><span>Open {app.kind}</span></a>
-          <a href="#/messages" className="btn-ink"><span>Message admissions</span></a>
-          <button onClick={onClose} className="btn-ink btn-gold"><span>Done</span></button>
+          <a
+            href={
+              app.kind === "program"
+                ? `#/programs/${app.targetId}`
+                : `#/scholarships/${app.targetId}`
+            }
+            className="btn-ink btn-ghost"
+          >
+            <span>Open {app.kind}</span>
+          </a>
+          <a href="#/messages" className="btn-ink">
+            <span>Message admissions</span>
+          </a>
+          <button type="button" onClick={onClose} className="btn-ink btn-gold">
+            <span>Done</span>
+          </button>
         </>
       }
     >
-      <DSection title="Record" index="01">
-        <dl className="grid grid-cols-2 gap-y-3">
+      <DSection title="Submission record" index="01">
+        <dl className="divide-y divide-[var(--rule)] text-sm">
           {([
-            ["REF", app.ref],
-            ["TYPE", app.kind === "program" ? "Programme" : "Scholarship"],
-            ["TITLE", app.title],
-            ...(app.subtitle ? [["INSTITUTION", app.subtitle]] : []),
-            ["SUBMITTED", app.submitted],
-            ["STATUS", app.displayStatus],
+            ["Reference", app.ref],
+            ["Type", app.kind === "program" ? "Programme" : "Scholarship"],
+            ["Opportunity", app.title],
+            ...(app.subtitle ? [["Institution", app.subtitle]] : []),
+            ["Submitted", app.submitted],
+            ["Status", app.displayStatus],
           ] as [string, string][]).map(([k, vv]) => (
-            <div key={k} className="col-span-2 grid grid-cols-2 gap-3 py-2 border-b border-[var(--rule)]">
-              <dt className="mono" style={{ color: "var(--ink-faint)", fontSize: 10 }}>{k}</dt>
-              <dd className="text-right">{vv}</dd>
+            <div key={k} className="flex items-center justify-between gap-3 py-3">
+              <dt className="text-xs font-medium text-[var(--ink-faint)]">{k}</dt>
+              <dd className="text-right font-medium text-[var(--ink)]">{vv}</dd>
             </div>
           ))}
         </dl>
@@ -742,8 +1039,6 @@ function ApplicationView({ app, onClose }: { app: AppRow | null; onClose: () => 
     </ActionDrawer>
   );
 }
-
-// ─── Learner profile editor ───────────────────────────────────────────────────
 
 function LearnerProfile() {
   const toast = useToast();
@@ -754,6 +1049,9 @@ function LearnerProfile() {
   const [v, setV] = useState<LearnerProfileDto>({
     educationHistory: "",
     cgpa: "",
+    ieltsScore: "",
+    projects: "",
+    publications: "",
     hobbies: "",
     nationality: "",
     socialLinks: "",
@@ -762,17 +1060,20 @@ function LearnerProfile() {
 
   useEffect(() => {
     learnerProfileGet()
-      .then(data => {
+      .then((data) => {
         setV({
           educationHistory: data.educationHistory ?? "",
           cgpa: data.cgpa ?? "",
+          ieltsScore: data.ieltsScore ?? "",
+          projects: data.projects ?? "",
+          publications: data.publications ?? "",
           hobbies: data.hobbies ?? "",
           nationality: data.nationality ?? "",
           socialLinks: data.socialLinks ?? "",
           bio: data.bio ?? "",
         });
       })
-      .catch(e => setError(e instanceof ApiError ? e.message : "Failed to load profile."))
+      .catch((e) => setError(e instanceof ApiError ? e.message : "Failed to load profile."))
       .finally(() => setLoading(false));
   }, []);
 
@@ -782,40 +1083,93 @@ function LearnerProfile() {
       await learnerProfilePut(v);
       toast("Profile saved", "ok");
     } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Save failed.", "error" as any);
+      toast(e instanceof ApiError ? e.message : "Save failed.", "err");
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <section className="space-y-6">
-      <header className="flex items-end justify-between pb-4 border-b border-[var(--rule)]">
-        <div className="flex items-baseline gap-4"><span className="section-index">06</span><h2 className="serif" style={{ fontWeight: 300 }}>Folio profile</h2></div>
-        <button onClick={handleSave} disabled={saving || loading} className="btn-ink btn-gold" style={{ opacity: saving ? 0.65 : 1 }}>
-          <span>{saving ? "Saving…" : "Save profile"}</span>
-        </button>
+    <BezelCard>
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-4">
+        <div>
+          <h2 className="!text-xl !font-bold text-[var(--ink)]">Learner profile</h2>
+          <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">
+            Used for personalized university recommendations and programme applications.
+          </p>
+        </div>
+        <PillButton
+          variant="accent"
+          withIcon={false}
+          onClick={handleSave}
+          disabled={saving || loading}
+        >
+          {saving ? "Saving..." : "Save profile"}
+        </PillButton>
       </header>
 
-      {loading && <Skeleton lines={5} />}
-      {error && <div className="mono" style={{ color: "var(--oxblood)", fontSize: 11 }}>{error}</div>}
+      {loading && <Skeleton lines={5} className="mt-4" />}
+      {error && (
+        <p className="mt-4 !text-sm" style={{ color: "var(--oxblood)" }}>
+          {error}
+        </p>
+      )}
 
       {!loading && !error && (
-        <>
-          <DField label="Display name" value={session.name} onChange={() => {}} />
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="mt-6 space-y-6">
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+            <DField label="Display name" value={session.name} onChange={() => {}} />
             <DField label="Email" value={session.email} onChange={() => {}} />
-            <DField label="Nationality" value={v.nationality ?? ""} onChange={(t) => setV({ ...v, nationality: t })} />
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <DField label="CGPA" value={v.cgpa ?? ""} onChange={(t) => setV({ ...v, cgpa: t })} />
-            <DField label="Social links" value={v.socialLinks ?? ""} onChange={(t) => setV({ ...v, socialLinks: t })} />
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+            <DField
+              label="Nationality"
+              value={v.nationality ?? ""}
+              onChange={(t) => setV({ ...v, nationality: t })}
+            />
+            <DField
+              label="CGPA"
+              value={v.cgpa ?? ""}
+              onChange={(t) => setV({ ...v, cgpa: t })}
+            />
+            <DField
+              label="IELTS / English score"
+              value={v.ieltsScore ?? ""}
+              onChange={(t) => setV({ ...v, ieltsScore: t })}
+            />
           </div>
-          <DField label="Interests & hobbies" value={v.hobbies ?? ""} onChange={(t) => setV({ ...v, hobbies: t })} />
-          <DField label="Education history" value={v.educationHistory ?? ""} onChange={(t) => setV({ ...v, educationHistory: t })} textarea />
-          <DField label="Short bio" value={v.bio ?? ""} onChange={(t) => setV({ ...v, bio: t })} textarea />
-        </>
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+            <DField
+              label="Social / portfolio links"
+              value={v.socialLinks ?? ""}
+              onChange={(t) => setV({ ...v, socialLinks: t })}
+            />
+            <DField
+              label="Interests & hobbies"
+              value={v.hobbies ?? ""}
+              onChange={(t) => setV({ ...v, hobbies: t })}
+            />
+          </div>
+          <DField
+            label="Education history"
+            value={v.educationHistory ?? ""}
+            onChange={(t) => setV({ ...v, educationHistory: t })}
+            textarea
+          />
+          <DField
+            label="Projects & publications"
+            value={v.projects ?? ""}
+            onChange={(t) => setV({ ...v, projects: t })}
+            textarea
+          />
+          <DField
+            label="Short bio"
+            value={v.bio ?? ""}
+            onChange={(t) => setV({ ...v, bio: t })}
+            textarea
+          />
+        </div>
       )}
-    </section>
+    </BezelCard>
   );
 }

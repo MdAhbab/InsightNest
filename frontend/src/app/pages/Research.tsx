@@ -7,16 +7,25 @@ import {
   FileText,
   Filter,
   GraduationCap,
-  Microscope,
   Search,
   Users,
 } from "lucide-react";
 import { ApiError } from "../api/client";
 import { fmtDate } from "../api/format";
-import { researchList, ResearchProjectDto } from "../api/endpoints";
+import { researchList, type ResearchProjectDto } from "../api/endpoints";
 import { InsightChart } from "../components/AcademicInsights";
 import { useRouter } from "../router";
 import { ResearchVisual } from "../components/ResearchVisual";
+import {
+  BezelCard,
+  CleanEmptyState,
+  PillButton,
+  PillLink,
+} from "../components/DesignPrimitives";
+
+function safeDate(iso?: string | null): string {
+  return iso ? fmtDate(iso) : "Rolling";
+}
 
 export default function Research() {
   const { query: routeQuery } = useRouter();
@@ -64,7 +73,7 @@ export default function Research() {
         setKnownDomains((prev) => Array.from(new Set([...prev, ...observed])).sort());
       }
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "We couldn’t reach the research catalogue.");
+      setError(e instanceof ApiError ? e.message : "Could not reach the research catalogue.");
     } finally {
       setLoading(false);
     }
@@ -81,13 +90,15 @@ export default function Research() {
       sort === "title"
         ? a.title.localeCompare(b.title)
         : sort === "deadline"
-          ? (a.deadline ? new Date(a.deadline).getTime() : Infinity) -
-            (b.deadline ? new Date(b.deadline).getTime() : Infinity)
-          : new Date(b.createdAt ?? 0).getTime() - new Date(a.createdAt ?? 0).getTime()
+        ? (a.deadline ? new Date(a.deadline).getTime() : Infinity) -
+          (b.deadline ? new Date(b.deadline).getTime() : Infinity)
+        : new Date(b.createdAt ?? 0).getTime() - new Date(a.createdAt ?? 0).getTime()
     );
+
   const investigators = Array.from(
     new Map(items.filter((r) => r.createdBy).map((r) => [r.createdBy!.id, r])).values()
   ).slice(0, 3);
+
   const reset = () => {
     setQuery("");
     setSearch("");
@@ -96,65 +107,69 @@ export default function Research() {
     setPage(0);
   };
 
+  const selectClass =
+    "mt-2 min-h-11 w-full rounded-xl border border-[var(--rule-strong)] bg-[var(--paper)] px-3 text-sm text-[var(--ink)] focus:border-[var(--oxford)] focus:outline-none";
+
   return (
-    <main className="mx-auto max-w-[1440px] overflow-x-hidden px-5 pb-20 pt-32 sm:px-8 lg:px-12">
-      <div className="flex items-center gap-2 text-xs tracking-widest text-[var(--ink-soft)]">
-        <Microscope className="h-4 w-4 shrink-0" aria-hidden="true" /> RESEARCH &amp; COLLABORATION
-      </div>
-      <div className="mt-5 flex flex-wrap items-end justify-between gap-6">
-        <div className="max-w-[680px]">
-          <h1 className="!text-[clamp(2.5rem,4.5vw,4rem)] !leading-[1.1]">
-            Find the work.<br />
-            <em>Meet your people.</em>
+    <main className="mx-auto max-w-[1280px] px-5 pb-24 pt-24 sm:px-8 md:pt-28">
+      <div className="flex flex-wrap items-end justify-between gap-6">
+        <div className="max-w-[660px]">
+          <span className="inline-flex items-center rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-semibold text-[var(--oxford)]">
+            Research &amp; Collaboration
+          </span>
+          <h1 className="mt-4 !text-[clamp(2.2rem,4.2vw,3.5rem)] !font-bold !leading-[1.06] text-[var(--ink)]">
+            Find active lab projects and meet your collaborators.
           </h1>
-          <p className="mt-5 max-w-[60ch] !text-base text-[var(--ink-soft)]">
-            Explore research projects, read each supervisor&apos;s prerequisite works, rehearse interviews with Gemini,
-            and discover disclosed funding campaigns.
+          <p className="mt-3 max-w-[56ch] !text-sm text-[var(--ink-soft)] sm:!text-base">
+            Explore open research positions, read supervisor prerequisite works, rehearse interviews, and discover disclosed funding campaigns.
           </p>
         </div>
+
         <div className="flex flex-wrap gap-3">
-          <a
-            href="#/funding"
-            className="inline-flex min-h-12 items-center gap-3 rounded border border-[var(--gold)] bg-[var(--paper-raised)] px-4 text-sm font-semibold text-[var(--gold)] focus-visible:ring-2"
-          >
-            <Coins className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <PillLink href="#/funding" variant="ghost">
             Research Funding
-          </a>
-          <a
-            href="#/research/matchmaker"
-            className="inline-flex min-h-12 items-center gap-4 rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-5 text-sm font-semibold focus-visible:ring-2"
-          >
-            Find my research matches <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-          </a>
+          </PillLink>
+          <PillLink href="#/research/matchmaker" variant="accent">
+            Match my profile
+          </PillLink>
         </div>
       </div>
 
-      <div className="mt-8 grid gap-px border border-[var(--rule)] bg-[var(--rule)] sm:grid-cols-3">
+      {/* Summary metrics */}
+      <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
         {[
-          { label: "Matching catalogue projects", value: total },
-          { label: "Open projects on this page", value: items.filter((r) => r.status === "OPEN").length },
-          { label: "Known research domains", value: domains.length },
+          { label: "Matching projects", value: total },
+          { label: "Open on this page", value: items.filter((r) => r.status === "OPEN").length },
+          { label: "Research domains", value: domains.length },
         ].map((s) => (
-          <div key={s.label} className="flex items-center gap-4 bg-[var(--paper-raised)] p-5">
-            <span className="serif text-3xl tabular-nums">{loading ? "…" : error ? "—" : s.value}</span>
-            <span className="text-sm text-[var(--ink-soft)]">{s.label}</span>
-          </div>
+          <BezelCard key={s.label} innerClassName="flex items-center justify-between p-5">
+            <span className="text-sm font-medium text-[var(--ink-soft)]">{s.label}</span>
+            <span className="tabular text-3xl font-bold text-[var(--ink)]">
+              {loading ? "..." : error ? "N/A" : s.value}
+            </span>
+          </BezelCard>
         ))}
       </div>
 
-      <div className="mt-9 grid items-start gap-7 lg:grid-cols-[260px_minmax(0,1fr)]">
-        <aside className="min-w-0 space-y-5">
-          <div className="rounded border border-[var(--rule)] bg-[var(--paper-raised)] p-5">
+      <div className="mt-9 grid items-start gap-7 lg:grid-cols-[280px_minmax(0,1fr)]">
+        {/* Sidebar */}
+        <aside className="sticky-rail min-w-0 space-y-5">
+          <BezelCard innerClassName="p-5">
             <div className="flex items-center justify-between">
-              <span className="flex items-center gap-2 text-sm font-medium">
-                <Filter className="h-4 w-4 shrink-0" aria-hidden="true" />
-                Refine discovery
+              <span className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                <Filter className="h-4 w-4 shrink-0 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                Refine projects
               </span>
-              <button type="button" onClick={reset} className="min-h-11 text-xs underline focus-visible:ring-2">
+              <button
+                type="button"
+                onClick={reset}
+                className="text-xs font-semibold text-[var(--oxford)] hover:underline"
+              >
                 Reset
               </button>
             </div>
-            <label className="mt-4 block text-sm" htmlFor="project-status">
+
+            <label className="mt-4 block text-xs font-semibold text-[var(--ink-soft)]" htmlFor="project-status">
               Availability
             </label>
             <select
@@ -164,14 +179,15 @@ export default function Research() {
                 setStatus(e.target.value);
                 setPage(0);
               }}
-              className="mt-2 min-h-11 w-full border border-[var(--rule-strong)] px-3 text-sm"
+              className={selectClass}
             >
               <option value="OPEN">Open for collaboration</option>
               <option value="">All projects</option>
               <option value="CLOSED">Closed projects</option>
               <option value="ARCHIVED">Archived projects</option>
             </select>
-            <label className="mt-5 block text-sm" htmlFor="research-domain">
+
+            <label className="mt-5 block text-xs font-semibold text-[var(--ink-soft)]" htmlFor="research-domain">
               Research domain
             </label>
             <select
@@ -181,7 +197,7 @@ export default function Research() {
                 setField(e.target.value);
                 setPage(0);
               }}
-              className="mt-2 min-h-11 w-full border border-[var(--rule-strong)] px-3 text-sm"
+              className={selectClass}
             >
               <option>All domains</option>
               {field !== "All domains" && !domains.includes(field) && <option>{field}</option>}
@@ -189,92 +205,93 @@ export default function Research() {
                 <option key={d}>{d}</option>
               ))}
             </select>
-          </div>
+          </BezelCard>
 
-          <div className="rounded border border-[var(--rule)] bg-[var(--paper-raised)] p-5">
-            <BookOpen className="h-5 w-5 shrink-0 text-[var(--oxford)]" aria-hidden="true" />
-            <h2 className="mt-4 !text-xl">Prepare before reaching out.</h2>
-            <p className="mt-2 !text-sm text-[var(--ink-soft)]">
-              Read each PI&apos;s uploaded works to unlock direct messaging and practice with the Gemini Interview
-              Simulator.
+          <BezelCard innerClassName="p-5">
+            <BookOpen className="h-5 w-5 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+            <h2 className="mt-3 !text-base !font-bold text-[var(--ink)]">Prepare before reaching out</h2>
+            <p className="mt-1.5 !text-xs !leading-relaxed text-[var(--ink-soft)]">
+              Read each supervisor&apos;s uploaded works to unlock direct messaging and practice with the Interview Simulator.
             </p>
             <a
               href="#/faculty"
-              className="mt-4 inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-[var(--oxford)] underline underline-offset-4"
+              className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)] hover:underline"
             >
-              Open Faculty Directory <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Open Faculty Directory <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
             </a>
-          </div>
+          </BezelCard>
 
-          <div className="rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-5 space-y-3">
-            <div className="mono text-[10px] text-[var(--gold)]">LIVE RESEARCHER STUDIOS</div>
-            <h3 className="!text-xl">Funding &amp; Publishing</h3>
-            <p className="!text-sm text-[var(--ink-soft)]">
-              Match your paper to 32 Q1/A* journals &amp; conferences, or explore disclosure-scored funding campaigns.
+          <BezelCard innerClassName="p-5 space-y-3">
+            <h3 className="!text-base !font-bold text-[var(--ink)]">Funding &amp; Publishing</h3>
+            <p className="!text-xs !leading-relaxed text-[var(--ink-soft)]">
+              Match your manuscript to Q1/A* journals and conferences, or explore disclosure-scored funding campaigns.
             </p>
-            <div className="space-y-2 pt-1 text-sm font-semibold">
+            <div className="divide-y divide-[var(--rule)] pt-1 text-xs font-semibold">
               <a
                 href="#/publishing"
-                className="flex min-h-10 items-center justify-between border-t border-[var(--rule)] pt-2 text-[var(--ink)] hover:text-[var(--gold)]"
+                className="flex items-center justify-between py-2.5 text-[var(--ink)] hover:text-[var(--oxford)]"
               >
                 <span className="inline-flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-[var(--oxford)]" aria-hidden="true" />
+                  <FileText className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
                   Publishing Studio
                 </span>
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
               </a>
               <a
                 href="#/funding"
-                className="flex min-h-10 items-center justify-between border-t border-[var(--rule)] pt-2 text-[var(--ink)] hover:text-[var(--gold)]"
+                className="flex items-center justify-between py-2.5 text-[var(--ink)] hover:text-[var(--oxford)]"
               >
                 <span className="inline-flex items-center gap-2">
-                  <Coins className="h-4 w-4 text-[var(--gold)]" aria-hidden="true" />
-                  Funding Opportunities
+                  <Coins className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                  Research Funding
                 </span>
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
               </a>
             </div>
-          </div>
+          </BezelCard>
         </aside>
 
+        {/* Main listing */}
         <div className="min-w-0">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setSearch(query.trim());
-              setPage(0);
-            }}
-            className="flex flex-wrap gap-3"
-          >
-            <div className="flex min-w-0 flex-1 items-center gap-3 border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-4">
-              <Search className="h-5 w-5 shrink-0 text-[var(--ink-soft)]" aria-hidden="true" />
-              <input
-                aria-label="Search research projects"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search by topic, skill, or research interest"
-                className="min-h-12 min-w-0 flex-1 text-sm outline-none"
-              />
-            </div>
-            <button className="min-h-12 bg-[var(--ink)] px-5 text-sm text-[var(--paper)] focus-visible:ring-2">
-              Search projects
-            </button>
-          </form>
+          <BezelCard innerClassName="p-3 sm:p-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setSearch(query.trim());
+                setPage(0);
+              }}
+              className="flex flex-wrap items-center gap-3"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-3 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-4 py-2.5">
+                <Search className="h-4 w-4 shrink-0 text-[var(--ink-faint)]" strokeWidth={1.75} />
+                <input
+                  aria-label="Search research projects"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search by topic, skill, or research interest..."
+                  className="min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)]"
+                />
+              </div>
+              <PillButton type="submit" variant="primary" withIcon={false}>
+                Search
+              </PillButton>
+            </form>
+          </BezelCard>
 
           <div className="my-5 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-sm text-[var(--ink-soft)]" aria-live="polite">
+            <span className="text-xs font-medium text-[var(--ink-soft)]" aria-live="polite">
               {loading
-                ? "Finding projects…"
+                ? "Finding projects..."
                 : error
-                  ? "Catalogue unavailable"
-                  : `${visible.length} projects on this page · ${total} total results`}
+                ? "Catalogue unavailable"
+                : `${visible.length} shown · ${total} total results`}
             </span>
-            <label className="flex items-center gap-2 text-sm">
-              Sort page
+            <label className="flex items-center gap-2 text-xs font-semibold text-[var(--ink-soft)]">
+              <span>Sort by</span>
               <select
                 value={sort}
                 onChange={(e) => setSort(e.target.value)}
-                className="min-h-11 border border-[var(--rule)] px-2"
+                className="rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink)] focus:border-[var(--oxford)] focus:outline-none"
               >
                 <option value="recent">Recently added</option>
                 <option value="deadline">Deadline</option>
@@ -284,42 +301,36 @@ export default function Research() {
           </div>
 
           {loading ? (
-            <div className="grid gap-4 md:grid-cols-2" role="status" aria-label="Loading research projects">
+            <div className="grid gap-5 md:grid-cols-2" role="status" aria-label="Loading research projects">
               {[0, 1, 2, 3].map((i) => (
-                <div
-                  key={i}
-                  className="h-64 border border-[var(--rule)] bg-[var(--paper-raised)] p-5 motion-safe:animate-pulse"
-                >
-                  <div className="h-4 w-1/2 bg-[var(--paper-deep)]" />
-                  <div className="mt-6 h-20 bg-[var(--paper-deep)]" />
-                </div>
+                <BezelCard key={i} innerClassName="h-64 p-5 motion-safe:animate-pulse">
+                  <div className="h-4 w-1/2 rounded-full bg-[var(--paper-deep)]" />
+                  <div className="mt-6 h-24 rounded-xl bg-[var(--paper-deep)]" />
+                </BezelCard>
               ))}
             </div>
           ) : error ? (
-            <div className="border border-dashed border-[var(--rule-strong)] p-8" role="alert">
-              <h2 className="!text-2xl">We couldn’t load research projects.</h2>
-              <p className="mt-3 !text-sm text-[var(--ink-soft)]">{error}</p>
-              <button
-                type="button"
-                onClick={load}
-                className="mt-4 min-h-11 border border-[var(--rule-strong)] px-5 text-sm focus-visible:ring-2"
-              >
-                Retry connection
-              </button>
-            </div>
+            <CleanEmptyState
+              title="Could not load research projects"
+              description={error}
+              action={
+                <PillButton variant="ghost" onClick={load}>
+                  Retry
+                </PillButton>
+              }
+            />
           ) : visible.length === 0 ? (
-            <div className="border border-dashed border-[var(--rule-strong)] p-10 text-center">
-              <Microscope className="mx-auto h-8 w-8 shrink-0 text-[var(--ink-soft)]" aria-hidden="true" />
-              <h2 className="mt-4 !text-2xl">No projects match these filters.</h2>
-              <p className="mt-3 !text-sm text-[var(--ink-soft)]">
-                Try another research interest or broaden your filters.
-              </p>
-              <button type="button" onClick={reset} className="mt-4 min-h-11 text-sm underline focus-visible:ring-2">
-                Clear search and filters
-              </button>
-            </div>
+            <CleanEmptyState
+              title="No projects match these filters"
+              description="Try another research interest or broaden your availability and domain filters."
+              action={
+                <PillButton variant="ghost" withIcon={false} onClick={reset}>
+                  Clear search and filters
+                </PillButton>
+              }
+            />
           ) : (
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-5 md:grid-cols-2">
               {visible.map((r) => (
                 <ProjectCard key={r.id} project={r} />
               ))}
@@ -329,27 +340,27 @@ export default function Research() {
           {!loading && !error && totalPages > 1 && (
             <nav
               aria-label="Research pagination"
-              className="mt-6 flex items-center justify-between gap-3 border-t border-[var(--rule)] pt-4"
+              className="mt-8 flex items-center justify-between gap-3 border-t border-[var(--rule)] pt-5 text-xs font-semibold"
             >
-              <button
-                type="button"
+              <PillButton
+                variant="ghost"
+                withIcon={false}
                 disabled={page === 0}
                 onClick={() => setPage((p) => p - 1)}
-                className="min-h-11 border border-[var(--rule)] px-4 text-sm disabled:cursor-not-allowed disabled:text-[var(--ink-soft)]"
               >
                 Previous
-              </button>
-              <span className="text-sm">
+              </PillButton>
+              <span className="text-[var(--ink-soft)]">
                 Page {page + 1} of {totalPages}
               </span>
-              <button
-                type="button"
+              <PillButton
+                variant="ghost"
+                withIcon={false}
                 disabled={page + 1 >= totalPages}
                 onClick={() => setPage((p) => p + 1)}
-                className="min-h-11 border border-[var(--rule)] px-4 text-sm disabled:cursor-not-allowed disabled:text-[var(--ink-soft)]"
               >
                 Next
-              </button>
+              </PillButton>
             </nav>
           )}
 
@@ -367,42 +378,49 @@ export default function Research() {
               error={error}
               onRetry={load}
             />
-            <section className="border border-[var(--rule)] bg-[var(--paper-raised)] p-6">
+
+            <BezelCard innerClassName="p-6">
               <div className="flex items-center gap-2">
-                <Users className="h-5 w-5 shrink-0 text-[var(--oxford)]" aria-hidden="true" />
-                <h2 className="!text-2xl">People behind the projects</h2>
+                <Users className="h-5 w-5 shrink-0 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                <h2 className="!text-lg !font-bold text-[var(--ink)]">Supervisors on this page</h2>
               </div>
-              <p className="mt-3 !text-sm text-[var(--ink-soft)]">
-                Open a PI&apos;s Faculty Hub to inspect prerequisite readings and practice interviews.
+              <p className="mt-1.5 !text-xs text-[var(--ink-soft)]">
+                Open a supervisor&apos;s Faculty Hub to inspect prerequisite readings and practice interviews.
               </p>
-              {!loading &&
-                !error &&
-                investigators.map((r) => (
-                  <a
-                    key={r.createdBy!.id}
-                    href={`#/faculty/${r.createdBy!.id}`}
-                    className="mt-4 flex min-h-16 items-center gap-3 border-t border-[var(--rule)] pt-4 focus-visible:ring-2"
-                  >
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center border border-[var(--rule-strong)] serif">
-                      {r.createdBy!.fullName.charAt(0)}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-semibold text-[var(--ink)]">{r.createdBy!.fullName}</div>
-                      <div className="text-xs text-[var(--ink-soft)]">
-                        {r.institution ?? "Faculty Hub"} · Readings &amp; Interview
+
+              {!loading && !error && investigators.length > 0 ? (
+                <div className="mt-4 divide-y divide-[var(--rule)]">
+                  {investigators.map((r) => (
+                    <a
+                      key={r.createdBy!.id}
+                      href={`#/faculty/${r.createdBy!.id}`}
+                      className="flex items-center gap-3 py-3.5 transition-colors hover:text-[var(--oxford)]"
+                    >
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--paper-deep)] text-sm font-bold text-[var(--oxford)]">
+                        {r.createdBy!.fullName.charAt(0)}
                       </div>
-                    </div>
-                    <ArrowUpRight className="h-4 w-4 shrink-0 text-[var(--gold)]" aria-hidden="true" />
-                  </a>
-                ))}
-              {!loading && (error || investigators.length === 0) && (
-                <p className="mt-6 !text-sm text-[var(--ink-soft)]">
-                  {error
-                    ? "Researcher profiles will appear when the catalogue reconnects."
-                    : "No researcher profiles are attached to these results."}
-                </p>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-semibold text-[var(--ink)]">
+                          {r.createdBy!.fullName}
+                        </div>
+                        <div className="truncate text-xs text-[var(--ink-soft)]">
+                          {r.institution ?? "Faculty Hub"} · Readings &amp; Interview
+                        </div>
+                      </div>
+                      <ArrowUpRight className="h-4 w-4 shrink-0 text-[var(--oxford)]" strokeWidth={1.75} />
+                    </a>
+                  ))}
+                </div>
+              ) : (
+                !loading && (
+                  <p className="mt-5 !text-sm text-[var(--ink-soft)]">
+                    {error
+                      ? "Researcher profiles will appear when the catalogue reconnects."
+                      : "No supervisor profiles are attached to these results."}
+                  </p>
+                )
               )}
-            </section>
+            </BezelCard>
           </div>
         </div>
       </div>
@@ -412,75 +430,96 @@ export default function Research() {
 
 function ProjectCard({ project: r }: { project: ResearchProjectDto }) {
   return (
-    <article className="flex min-w-0 flex-col overflow-hidden rounded border border-[var(--rule)] bg-[var(--paper-raised)]">
+    <BezelCard interactive innerClassName="flex h-full flex-col overflow-hidden p-0">
       <a href={`#/research/${r.id}`} aria-label={`View ${r.title}`}>
         <ResearchVisual variant={r.id - 1} />
       </a>
-      <div className="flex flex-1 flex-col p-5">
+      <div className="flex flex-1 flex-col p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-[var(--oxford)]">{r.field ?? "Research project"}</span>
-          <span className="border border-[var(--rule-strong)] px-2 py-1 text-xs">
-            {r.status === "OPEN" ? "Open to collaborate" : r.status ?? "View availability"}
+          <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-semibold text-[var(--oxford)]">
+            {r.field ?? "Research project"}
+          </span>
+          <span
+            className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+            style={{
+              color: r.status === "OPEN" ? "var(--moss)" : "var(--ink-soft)",
+              background:
+                r.status === "OPEN"
+                  ? "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))"
+                  : "var(--paper-deep)",
+            }}
+          >
+            {r.status === "OPEN" ? "Open" : r.status ?? "Active"}
           </span>
         </div>
-        <h2 className="mt-4 !text-2xl !leading-tight">
-          <a href={`#/research/${r.id}`} className="hover:text-[var(--oxford)] focus-visible:ring-2">
+
+        <h2 className="mt-3.5 !text-lg !font-bold !leading-snug text-[var(--ink)]">
+          <a
+            href={`#/research/${r.id}`}
+            className="transition-colors hover:text-[var(--oxford)]"
+          >
             {r.title}
           </a>
         </h2>
-        <div className="mt-2.5 text-sm text-[var(--ink-soft)]">
-          {r.institution ?? r.lab ?? "Institution not provided"}
+
+        <div className="mt-1.5 text-xs font-medium text-[var(--ink-soft)]">
+          {r.institution ?? r.lab ?? "Research Laboratory"}
         </div>
-        <p className="mt-3 line-clamp-3 !text-sm text-[var(--ink-soft)]">
-          {r.description ?? "View the project for research requirements and collaboration details."}
+
+        <p className="mt-2.5 line-clamp-3 !text-sm text-[var(--ink-soft)]">
+          {r.description ?? "Open the project to inspect requirements, deliverables, and collaboration steps."}
         </p>
-        <div className="my-4 flex flex-wrap gap-2">
+
+        <div className="my-4 flex flex-wrap gap-1.5">
           {(r.tags ?? "")
             .split(",")
             .map((t) => t.trim())
             .filter(Boolean)
             .slice(0, 3)
             .map((t) => (
-              <span key={t} className="rounded bg-[var(--paper-deep)] px-2 py-1 text-xs">
+              <span
+                key={t}
+                className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-soft)]"
+              >
                 {t}
               </span>
             ))}
         </div>
 
-        <div className="mt-auto border-t border-[var(--rule)] pt-4 space-y-3">
+        <div className="mt-auto space-y-3 border-t border-[var(--rule)] pt-4">
           <div className="flex flex-wrap justify-between gap-2 text-xs text-[var(--ink-soft)]">
             <span>{r.pi ?? r.createdBy?.fullName ?? "Research team"}</span>
-            <span>{r.deadline ? `Apply by ${fmtDate(r.deadline)}` : "No deadline listed"}</span>
+            <span>{r.deadline ? `Deadline ${safeDate(r.deadline)}` : "Rolling intake"}</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
             {r.createdBy?.id && (
               <a
                 href={`#/faculty/${r.createdBy.id}`}
-                className="inline-flex items-center gap-1.5 rounded border border-[var(--rule-strong)] bg-[var(--paper)] px-2.5 py-1.5 text-[var(--oxford)] hover:border-[var(--gold)]"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3 py-1 text-[var(--oxford)] hover:border-[var(--oxford)]"
               >
-                <GraduationCap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                PI Faculty Hub
+                <GraduationCap className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                Faculty Hub
               </a>
             )}
             <a
               href="#/funding"
-              className="inline-flex items-center gap-1.5 rounded border border-[var(--rule-strong)] bg-[var(--paper)] px-2.5 py-1.5 text-[var(--gold)] hover:border-[var(--gold)]"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3 py-1 text-[var(--ink-soft)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
             >
-              <Coins className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              Funding Opportunities
+              <Coins className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              Funding
             </a>
           </div>
 
           <a
             href={`#/research/${r.id}`}
-            className="flex min-h-10 items-center justify-between border-t border-[var(--rule)] pt-2.5 text-sm font-semibold hover:text-[var(--oxford)] focus-visible:ring-2"
+            className="flex items-center justify-between border-t border-[var(--rule)] pt-3 text-xs font-semibold text-[var(--oxford)] hover:underline"
           >
-            View project &amp; collaboration details
-            <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>View project details</span>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
           </a>
         </div>
       </div>
-    </article>
+    </BezelCard>
   );
 }
