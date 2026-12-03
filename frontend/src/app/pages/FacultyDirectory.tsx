@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ArrowRight,
-  BookOpen,
   CheckCircle2,
   FlaskConical,
-  GraduationCap,
   Lock,
   Search,
   Sparkles,
-  Unlock,
+  X,
 } from "lucide-react";
 import { PageIntro } from "../components/PageIntro";
+import {
+  BezelCard,
+  CleanEmptyState,
+  PillButton,
+  PillLink,
+} from "../components/DesignPrimitives";
 import { ApiError } from "../api/client";
 import { facultyList, type FacultyDirectoryItemDto } from "../api/facultyApi";
 import { useRouter } from "../router";
@@ -18,20 +21,40 @@ import { useSession } from "../providers/SessionProvider";
 
 type GateFilter = "ALL" | "UNLOCKED" | "LOCKED";
 
+function getInitials(fullName: string): string {
+  const letters = fullName
+    .split(/\s+/)
+    .filter((w) => w && !w.endsWith("."))
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? "")
+    .join("");
+  return letters || "F";
+}
+
 function DirectorySkeleton() {
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 py-4">
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6" aria-busy="true" aria-label="Loading faculty directory">
       {Array.from({ length: 4 }).map((_, i) => (
-        <div
-          key={i}
-          className="border border-[var(--rule)] p-6 space-y-4"
-          style={{ background: "var(--paper-raised)" }}
-        >
-          <div className="h-5 w-1/2 rounded" style={{ background: "var(--rule-strong)", opacity: 0.5 }} />
-          <div className="h-3 w-1/3 rounded" style={{ background: "var(--rule)", opacity: 0.7 }} />
-          <div className="h-12 w-full rounded" style={{ background: "var(--rule)", opacity: 0.4 }} />
-          <div className="h-8 w-2/3 rounded" style={{ background: "var(--rule-strong)", opacity: 0.35 }} />
-        </div>
+        <BezelCard key={i} innerClassName="p-6 sm:p-7 space-y-5">
+          <div className="flex items-start justify-between gap-4 animate-pulse">
+            <div className="flex items-center gap-3.5 min-w-0 flex-1">
+              <div className="h-12 w-12 rounded-2xl bg-[var(--paper-deep)] shrink-0" />
+              <div className="space-y-2 flex-1">
+                <div className="h-5 w-44 rounded-lg bg-[var(--paper-deep)]" />
+                <div className="h-3.5 w-32 rounded-lg bg-[var(--paper-deep)]" />
+              </div>
+            </div>
+            <div className="h-7 w-28 rounded-full bg-[var(--paper-deep)] shrink-0" />
+          </div>
+          <div className="space-y-2 animate-pulse">
+            <div className="h-3.5 w-full rounded-lg bg-[var(--paper-deep)]" />
+            <div className="h-3.5 w-4/5 rounded-lg bg-[var(--paper-deep)]" />
+          </div>
+          <div className="flex items-center justify-between pt-2 animate-pulse">
+            <div className="h-4 w-32 rounded-lg bg-[var(--paper-deep)]" />
+            <div className="h-10 w-32 rounded-full bg-[var(--paper-deep)]" />
+          </div>
+        </BezelCard>
       ))}
     </div>
   );
@@ -102,148 +125,92 @@ export default function FacultyDirectory() {
     });
   }, [items, q, gateFilter, departmentFilter]);
 
-  const totalWorks = useMemo(
-    () => items.reduce((sum, f) => sum + f.totalMaterialsCount, 0),
-    [items]
-  );
-  const unlockedCount = useMemo(
-    () => items.filter((f) => f.dmUnlocked).length,
-    [items]
-  );
+  const hasFilters = Boolean(q.trim() || gateFilter !== "ALL" || departmentFilter !== "ALL");
+
+  const resetFilters = () => {
+    setQ("");
+    setGateFilter("ALL");
+    setDepartmentFilter("ALL");
+  };
 
   return (
-    <main>
+    <main className="min-h-[100dvh]">
       <PageIntro
-        index="02"
-        kicker="FACULTY HUB · READING PROTOCOL & AI INTERVIEW"
-        title={
-          <>
-            Read the work.{" "}
-            <span style={{ color: "var(--ink-soft)" }}>Earn the conversation.</span>
-          </>
-        }
-        lede="Explore professors and research labs across InsightNest. Complete each faculty member's required prerequisite readings to unlock direct messaging and rehearse with an AI interview simulator grounded in their published works."
-        meta={loading ? "LOADING…" : `${filtered.length} OF ${items.length} FACULTY`}
+        index="Faculty"
+        kicker="Directory"
+        title="Connect with faculty"
+        lede="Read a professor's key works to unlock direct messaging and practice mock interviews."
+        meta={loading ? "Loading..." : `${filtered.length} of ${items.length} professors`}
       />
 
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-28 space-y-8">
-        {/* Protocol Summary Strip */}
-        <div
-          className="grid grid-cols-1 md:grid-cols-3 gap-px border border-[var(--rule-strong)]"
-          style={{ background: "var(--rule)" }}
-        >
-          <div className="p-5 flex items-start gap-4" style={{ background: "var(--paper-raised)" }}>
-            <BookOpen className="w-5 h-5 shrink-0 mt-0.5" style={{ color: "var(--gold)" }} />
-            <div>
-              <div className="mono" style={{ color: "var(--gold)", fontSize: 10 }}>
-                STEP 01 · PREREQUISITE READING
-              </div>
-              <div className="serif mt-1" style={{ fontSize: "1.05rem" }}>
-                {totalWorks} uploaded papers &amp; lab guides
-              </div>
-              <p className="mt-1 text-xs" style={{ color: "var(--ink-soft)" }}>
-                Read each professor&apos;s curated foundation works directly on-platform.
-              </p>
-            </div>
-          </div>
-
-          <div className="p-5 flex items-start gap-4" style={{ background: "var(--paper-raised)" }}>
-            <Unlock className="w-5 h-5 shrink-0 mt-0.5" style={{ color: "var(--moss)" }} />
-            <div>
-              <div className="mono" style={{ color: "var(--moss)", fontSize: 10 }}>
-                STEP 02 · DIRECT MESSAGE GATE
-              </div>
-              <div className="serif mt-1" style={{ fontSize: "1.05rem" }}>
-                {session.signedIn
-                  ? `${unlockedCount} of ${items.length} professors unlocked`
-                  : "Sign in to track unlock progress"}
-              </div>
-              <p className="mt-1 text-xs" style={{ color: "var(--ink-soft)" }}>
-                Direct messaging opens automatically once you complete required readings.
-              </p>
-            </div>
-          </div>
-
-          <div className="p-5 flex items-start gap-4" style={{ background: "var(--paper-raised)" }}>
-            <Sparkles className="w-5 h-5 shrink-0 mt-0.5" style={{ color: "var(--oxford)" }} />
-            <div>
-              <div className="mono" style={{ color: "var(--oxford)", fontSize: 10 }}>
-                STEP 03 · GEMINI INTERVIEW PREP
-              </div>
-              <div className="serif mt-1" style={{ fontSize: "1.05rem" }}>
-                Work-grounded screening simulation
-              </div>
-              <p className="mt-1 text-xs" style={{ color: "var(--ink-soft)" }}>
-                Practice answering paper-specific questions and generate an outreach brief.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Search & Filter Controls */}
-        <div
-          className="border border-[var(--rule-strong)] p-5 md:p-6 space-y-5"
-          style={{ background: "var(--paper-raised)" }}
-        >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-end">
-            <div className="lg:col-span-6">
-              <div className="field-underline flex items-center gap-3" style={{ paddingTop: 0 }}>
-                <Search className="w-4 h-4 shrink-0" style={{ color: "var(--ink-faint)" }} />
-                <input
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  placeholder="Search by professor, lab, institution, expertise, or research topic…"
-                  aria-label="Search faculty directory"
-                  style={{ fontSize: "1.05rem" }}
-                />
-              </div>
+      <section className="max-w-[1280px] mx-auto px-5 sm:px-8 pb-28 space-y-8">
+        {/* Single-Row Search & Filter Toolbar */}
+        <BezelCard innerClassName="p-3 sm:p-4">
+          <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+            {/* Search */}
+            <div className="flex-1 min-w-0 flex items-center gap-2.5 rounded-xl bg-[var(--paper)] px-3.5 py-2.5 ring-1 ring-[var(--rule)] focus-within:ring-2 focus-within:ring-[var(--oxford)] transition-shadow duration-300">
+              <Search className="h-4 w-4 shrink-0 text-[var(--ink-faint)]" strokeWidth={1.75} aria-hidden="true" />
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search by professor, lab, institution, or topic..."
+                aria-label="Search faculty directory"
+                className="w-full min-w-0 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none"
+              />
+              {q && (
+                <button
+                  type="button"
+                  onClick={() => setQ("")}
+                  aria-label="Clear search"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-faint)] hover:bg-[var(--paper-deep)] hover:text-[var(--ink)] transition-colors"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+              )}
             </div>
 
-            <div className="lg:col-span-3">
-              <label className="mono block mb-1.5" style={{ fontSize: 10, color: "var(--ink-faint)" }}>
-                DEPARTMENT
-              </label>
+            {/* Department dropdown */}
+            <div className="lg:w-56 shrink-0">
               <select
                 value={departmentFilter}
                 onChange={(e) => setDepartmentFilter(e.target.value)}
-                className="w-full border border-[var(--rule-strong)] px-3 py-2 text-sm"
-                style={{ background: "var(--paper)", color: "var(--ink)" }}
+                aria-label="Filter by department"
+                className="w-full rounded-xl bg-[var(--paper)] px-3.5 py-2.5 text-sm text-[var(--ink)] ring-1 ring-[var(--rule)] focus:ring-2 focus:ring-[var(--oxford)] outline-none transition-shadow duration-300"
               >
-                <option value="ALL" style={{ background: "var(--paper-raised)", color: "var(--ink)" }}>
-                  All departments ({departments.length})
-                </option>
+                <option value="ALL">All departments ({departments.length})</option>
                 {departments.map((d) => (
-                  <option
-                    key={d}
-                    value={d}
-                    style={{ background: "var(--paper-raised)", color: "var(--ink)" }}
-                  >
+                  <option key={d} value={d}>
                     {d}
                   </option>
                 ))}
               </select>
             </div>
 
-            <div className="lg:col-span-3 flex flex-wrap gap-2 lg:justify-end">
+            {/* Compact Segmented Pill Filter */}
+            <div
+              role="group"
+              aria-label="Filter by messaging status"
+              className="inline-flex items-center rounded-full bg-[var(--paper-deep)] p-1 ring-1 ring-[var(--rule)] shrink-0 self-start lg:self-auto"
+            >
               {(
                 [
                   { k: "ALL", label: "All" },
-                  { k: "UNLOCKED", label: "DM Unlocked" },
-                  { k: "LOCKED", label: "Reading Required" },
+                  { k: "UNLOCKED", label: "Unlocked" },
+                  { k: "LOCKED", label: "Reading required" },
                 ] as const
               ).map((f) => {
                 const active = gateFilter === f.k;
                 return (
                   <button
                     key={f.k}
+                    type="button"
+                    aria-pressed={active}
                     onClick={() => setGateFilter(f.k)}
-                    className="mono px-3 py-2 border transition-colors"
-                    style={{
-                      fontSize: 10,
-                      borderColor: active ? "var(--ink)" : "var(--rule-strong)",
-                      background: active ? "var(--ink)" : "transparent",
-                      color: active ? "var(--paper)" : "var(--ink-soft)",
-                    }}
+                    className={`rounded-full px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-all duration-300 active:scale-[0.98] ${
+                      active
+                        ? "bg-[var(--ink)] text-[var(--paper)] shadow-sm"
+                        : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                    }`}
                   >
                     {f.label}
                   </button>
@@ -251,49 +218,35 @@ export default function FacultyDirectory() {
               })}
             </div>
           </div>
-        </div>
+        </BezelCard>
 
         {/* Directory Listing */}
         {loading && <DirectorySkeleton />}
 
         {!loading && error && (
-          <div
-            className="border border-[var(--rule-strong)] p-8 flex flex-col items-center gap-4 text-center"
-            style={{ background: "var(--paper-raised)" }}
-          >
-            <div className="mono" style={{ color: "var(--oxblood)", fontSize: 11 }}>
-              {error}
-            </div>
-            <button onClick={load} className="btn-ink btn-ghost">
-              <span>Retry</span>
-            </button>
-          </div>
+          <CleanEmptyState
+            title="Could not load faculty directory"
+            description={error}
+            action={
+              <PillButton variant="ghost" onClick={load}>
+                Try again
+              </PillButton>
+            }
+          />
         )}
 
         {!loading && !error && filtered.length === 0 && (
-          <div
-            className="border border-[var(--rule)] p-12 text-center space-y-3"
-            style={{ background: "var(--paper-raised)" }}
-          >
-            <div className="mono" style={{ color: "var(--ink-faint)" }}>
-              NO MATCHING FACULTY FOUND
-            </div>
-            <p className="text-sm" style={{ color: "var(--ink-soft)" }}>
-              Try clearing your search query or switching the reading gate filter.
-            </p>
-            {(q || gateFilter !== "ALL" || departmentFilter !== "ALL") && (
-              <button
-                onClick={() => {
-                  setQ("");
-                  setGateFilter("ALL");
-                  setDepartmentFilter("ALL");
-                }}
-                className="btn-ink btn-ghost mt-2"
-              >
-                <span>Reset filters</span>
-              </button>
-            )}
-          </div>
+          <CleanEmptyState
+            title="No matching faculty found"
+            description="Try a different search keyword or reset your active department and reading filters."
+            action={
+              hasFilters ? (
+                <PillButton variant="ghost" onClick={resetFilters}>
+                  Reset filters
+                </PillButton>
+              ) : undefined
+            }
+          />
         )}
 
         {!loading && !error && filtered.length > 0 && (
@@ -315,173 +268,119 @@ function FacultyCard({
   faculty: FacultyDirectoryItemDto;
   signedIn: boolean;
 }) {
-  const initials = faculty.fullName
-    .split(/\s+/)
-    .filter((w) => !w.endsWith("."))
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase() ?? "")
-    .join("") || "F";
-
-  const interests = (faculty.profile?.researchInterests ?? "")
-    .split(/[,;]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .slice(0, 4);
-
+  const initials = getInitials(faculty.fullName);
   const reqTotal = faculty.requiredMaterialsCount;
   const reqRead = faculty.readRequiredCount;
-  const pct = reqTotal === 0 ? 100 : Math.min(100, Math.round((reqRead / reqTotal) * 100));
+  const remaining = Math.max(0, reqTotal - reqRead);
+
+  const affiliation = [faculty.profile?.department, faculty.institution]
+    .filter(Boolean)
+    .join(" · ");
+
+  const focusSummary =
+    faculty.profile?.bio?.trim() ||
+    faculty.profile?.expertise?.trim() ||
+    faculty.profile?.researchInterests?.trim() ||
+    "Explore research papers, lab guides, and mock interview practice in this faculty hub.";
+
+  const metaParts = [
+    faculty.labs.length > 0 ? faculty.labs[0] : null,
+    faculty.totalMaterialsCount > 0
+      ? `${faculty.totalMaterialsCount} ${faculty.totalMaterialsCount === 1 ? "work" : "works"}`
+      : null,
+    faculty.projects.length > 0
+      ? `${faculty.projects.length} open ${faculty.projects.length === 1 ? "project" : "projects"}`
+      : null,
+  ].filter(Boolean);
 
   return (
-    <article
-      className="border border-[var(--rule-strong)] p-6 flex flex-col justify-between gap-5 transition-colors hover:border-[var(--gold)]"
-      style={{ background: "var(--paper-raised)" }}
-    >
-      <div className="space-y-4">
-        {/* Top Row: Identity + Gate Pill */}
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div className="flex items-start gap-3.5 min-w-0">
-            <div
-              className="w-12 h-12 shrink-0 border border-[var(--ink)] flex items-center justify-center serif"
-              style={{ fontSize: 18, background: "var(--paper)" }}
-            >
-              {initials}
-            </div>
-            <div className="min-w-0">
-              <a
-                href={`#/faculty/${faculty.userId}`}
-                className="serif hover:text-[var(--gold)] transition-colors block truncate"
-                style={{ fontSize: "1.3rem", lineHeight: 1.2 }}
+    <article className="h-full">
+      <BezelCard
+        interactive
+        className="h-full"
+        innerClassName="p-6 sm:p-7 flex flex-col justify-between gap-6"
+      >
+        <div className="space-y-4">
+          {/* Identity + Status Pill */}
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div
+                aria-hidden="true"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-sm font-bold tracking-tight"
+                style={{
+                  background: "color-mix(in srgb, var(--oxford) 10%, var(--paper))",
+                  color: "var(--oxford)",
+                  boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--oxford) 18%, transparent)",
+                }}
               >
-                {faculty.fullName}
-              </a>
-              <div className="mono mt-1 flex flex-wrap items-center gap-x-2 gap-y-1" style={{ fontSize: 10, color: "var(--ink-soft)" }}>
-                {faculty.profile?.department && <span>{faculty.profile.department}</span>}
-                {faculty.institution && (
-                  <span>
-                    {faculty.profile?.department ? "· " : ""}
-                    {faculty.institution}
-                  </span>
+                {initials}
+              </div>
+
+              <div className="min-w-0">
+                <a
+                  href={`#/faculty/${faculty.userId}`}
+                  className="block truncate text-lg font-semibold tracking-tight text-[var(--ink)] hover:text-[var(--oxford)] transition-colors"
+                >
+                  {faculty.fullName}
+                </a>
+                {affiliation && (
+                  <p className="mt-0.5 truncate text-sm text-[var(--ink-soft)]">
+                    {affiliation}
+                  </p>
                 )}
               </div>
             </div>
-          </div>
 
-          {/* Reading Gate Progress Pill */}
-          {faculty.dmUnlocked ? (
-            <span
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 border mono shrink-0"
-              style={{
-                fontSize: 10,
-                borderColor: "var(--moss)",
-                color: "var(--moss)",
-                background: "color-mix(in srgb, var(--moss) 10%, transparent)",
-              }}
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              {reqTotal === 0 ? "DM OPEN" : `DM UNLOCKED · ${reqRead}/${reqTotal}`}
-            </span>
-          ) : (
-            <span
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 border mono shrink-0"
-              style={{
-                fontSize: 10,
-                borderColor: "var(--gold)",
-                color: "var(--gold)",
-                background: "color-mix(in srgb, var(--gold) 10%, transparent)",
-              }}
-            >
-              <Lock className="w-3.5 h-3.5" />
-              {signedIn ? `LOCKED · ${reqRead}/${reqTotal} READ` : `${reqTotal} REQUIRED READS`}
-            </span>
-          )}
-        </div>
-
-        {/* Expertise & Labs */}
-        {(faculty.profile?.expertise || faculty.labs.length > 0) && (
-          <div className="space-y-1.5">
-            {faculty.profile?.expertise && (
-              <div className="flex items-center gap-2 text-sm">
-                <GraduationCap className="w-4 h-4 shrink-0" style={{ color: "var(--gold)" }} />
-                <span style={{ color: "var(--ink)" }}>{faculty.profile.expertise}</span>
-              </div>
-            )}
-            {faculty.labs.length > 0 && (
-              <div className="flex items-center gap-2 text-xs" style={{ color: "var(--ink-soft)" }}>
-                <FlaskConical className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--oxford)" }} />
-                <span>{faculty.labs.join(" · ")}</span>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Bio excerpt */}
-        {faculty.profile?.bio && (
-          <p className="text-sm line-clamp-2" style={{ color: "var(--ink-soft)" }}>
-            {faculty.profile.bio}
-          </p>
-        )}
-
-        {/* Interest chips */}
-        {interests.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {interests.map((topic) => (
+            {faculty.dmUnlocked ? (
               <span
-                key={topic}
-                className="mono px-2 py-0.5 border border-[var(--rule)]"
-                style={{ fontSize: 9, color: "var(--ink-soft)", background: "var(--paper)" }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap"
+                style={{
+                  background: "color-mix(in srgb, var(--moss) 12%, transparent)",
+                  color: "var(--moss)",
+                }}
               >
-                {topic}
+                <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                DM unlocked
               </span>
-            ))}
-          </div>
-        )}
-
-        {/* Reading Gate Progress Bar + Counts */}
-        <div className="pt-3 border-t border-[var(--rule)] space-y-2">
-          <div className="flex items-center justify-between mono" style={{ fontSize: 10, color: "var(--ink-soft)" }}>
-            <span>
-              {faculty.totalMaterialsCount} UPLOADED WORK{faculty.totalMaterialsCount === 1 ? "" : "S"} ·{" "}
-              {faculty.projects.length} ACTIVE PROJECT{faculty.projects.length === 1 ? "" : "S"}
-            </span>
-            {reqTotal > 0 && (
-              <span style={{ color: faculty.dmUnlocked ? "var(--moss)" : "var(--gold)" }}>
-                {signedIn ? `${pct}% PREREQUISITES` : `${reqTotal} PREREQUISITE${reqTotal === 1 ? "" : "S"}`}
+            ) : (
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-medium text-[var(--ink-soft)] whitespace-nowrap">
+                <Lock className="h-3.5 w-3.5 text-[var(--ink-faint)]" strokeWidth={1.75} aria-hidden="true" />
+                {signedIn
+                  ? `${remaining} ${remaining === 1 ? "reading" : "readings"} left`
+                  : `${reqTotal} ${reqTotal === 1 ? "reading" : "readings"} required`}
               </span>
             )}
           </div>
-          {reqTotal > 0 && (
-            <div className="h-1.5 w-full overflow-hidden" style={{ background: "var(--paper-deep)" }}>
-              <div
-                className="h-full transition-all duration-300"
-                style={{
-                  width: `${signedIn ? pct : 0}%`,
-                  background: faculty.dmUnlocked ? "var(--moss)" : "var(--gold)",
-                }}
-              />
+
+          {/* Concise 2-line research focus */}
+          <p className="line-clamp-2 text-sm leading-relaxed text-[var(--ink-soft)]">
+            {focusSummary}
+          </p>
+
+          {/* Subtle single-line lab & activity meta */}
+          {metaParts.length > 0 && (
+            <div className="flex items-center gap-2 text-xs text-[var(--ink-faint)]">
+              <FlaskConical className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate">{metaParts.join(" · ")}</span>
             </div>
           )}
         </div>
-      </div>
 
-      {/* Footer CTAs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-        <a
-          href={`#/faculty/${faculty.userId}?tab=interview`}
-          className="inline-flex items-center gap-1.5 mono hover:text-[var(--gold)] transition-colors"
-          style={{ fontSize: 10, color: "var(--oxford)" }}
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          PRACTICE AI INTERVIEW
-        </a>
+        {/* Clean Footer CTAs: 1 primary pill + 1 subtle text link */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[var(--rule)]">
+          <a
+            href={`#/faculty/${faculty.userId}?tab=interview`}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ink-soft)] hover:text-[var(--oxford)] transition-colors whitespace-nowrap"
+          >
+            <Sparkles className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            Practice interview
+          </a>
 
-        <a href={`#/faculty/${faculty.userId}`} className="btn-ink btn-gold">
-          <span className="inline-flex items-center gap-2">
-            Open Faculty Hub
-            <ArrowRight className="w-3.5 h-3.5" />
-          </span>
-        </a>
-      </div>
+          <PillLink href={`#/faculty/${faculty.userId}`} variant="primary">
+            Open hub
+          </PillLink>
+        </div>
+      </BezelCard>
     </article>
   );
 }
