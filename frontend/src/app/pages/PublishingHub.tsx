@@ -466,7 +466,7 @@ export default function PublishingHub() {
                 <div className="min-w-0">
                   <div
                     className="font-mono text-[10px] uppercase tracking-[0.16em]"
-                    style={{ color: active ? "var(--gold-soft)" : "var(--gold)" }}
+                    style={{ color: active ? "color-mix(in srgb, var(--paper) 78%, transparent)" : "var(--gold)" }}
                   >
                     {item.index} · {item.meta}
                   </div>
@@ -474,7 +474,7 @@ export default function PublishingHub() {
                 </div>
                 <TabIcon
                   className="h-5 w-5 shrink-0"
-                  style={{ color: active ? "var(--gold-soft)" : "var(--ink-soft)" }}
+                  style={{ color: active ? "var(--paper)" : "var(--ink-soft)" }}
                   aria-hidden="true"
                 />
               </button>
