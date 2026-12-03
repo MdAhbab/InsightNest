@@ -17,6 +17,7 @@ import FundingDetail from "./pages/FundingDetail";
 import Blogs from "./pages/Blogs";
 import BlogDetail from "./pages/BlogDetail";
 import PublishingHub from "./pages/PublishingHub";
+import Pricing from "./pages/Pricing";
 import AIWorkspace from "./pages/AIWorkspace";
 import Universities from "./pages/Universities";
 import UniversityDetail from "./pages/UniversityDetail";
@@ -59,6 +60,7 @@ const ROUTES = [
   { pattern: "/blogs", Component: Blogs },
   { pattern: "/blogs/:id", Component: BlogDetail },
   { pattern: "/publishing", Component: PublishingHub },
+  { pattern: "/pricing", Component: Pricing },
   { pattern: "/ai", Component: AIWorkspace },
   { pattern: "/universities", Component: Universities },
   { pattern: "/universities/:id", Component: UniversityDetail },

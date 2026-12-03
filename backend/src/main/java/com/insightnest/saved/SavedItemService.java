@@ -1,7 +1,10 @@
 package com.insightnest.saved;
 
+import com.insightnest.community.BlogPostRepository;
 import com.insightnest.exception.ApiException;
+import com.insightnest.funding.FundingCampaignRepository;
 import com.insightnest.program.ProgramRepository;
+import com.insightnest.publishing.AcademicVenueRepository;
 import com.insightnest.research.ResearchProjectRepository;
 import com.insightnest.resource.LibraryResourceRepository;
 import com.insightnest.saved.dto.SavedItemRequest;
@@ -25,6 +28,9 @@ public class SavedItemService {
     private final ResearchProjectRepository researchProjectRepository;
     private final WebinarRepository webinarRepository;
     private final LibraryResourceRepository libraryResourceRepository;
+    private final BlogPostRepository blogPostRepository;
+    private final FundingCampaignRepository fundingCampaignRepository;
+    private final AcademicVenueRepository academicVenueRepository;
 
     public SavedItemService(SavedItemRepository savedItemRepository,
                             UserService userService,
@@ -33,7 +39,10 @@ public class SavedItemService {
                             ScholarshipRepository scholarshipRepository,
                             ResearchProjectRepository researchProjectRepository,
                             WebinarRepository webinarRepository,
-                            LibraryResourceRepository libraryResourceRepository) {
+                            LibraryResourceRepository libraryResourceRepository,
+                            BlogPostRepository blogPostRepository,
+                            FundingCampaignRepository fundingCampaignRepository,
+                            AcademicVenueRepository academicVenueRepository) {
         this.savedItemRepository = savedItemRepository;
         this.userService = userService;
         this.universityRepository = universityRepository;
@@ -42,6 +51,9 @@ public class SavedItemService {
         this.researchProjectRepository = researchProjectRepository;
         this.webinarRepository = webinarRepository;
         this.libraryResourceRepository = libraryResourceRepository;
+        this.blogPostRepository = blogPostRepository;
+        this.fundingCampaignRepository = fundingCampaignRepository;
+        this.academicVenueRepository = academicVenueRepository;
     }
 
     public List<SavedItem> listMine() {
@@ -77,7 +89,9 @@ public class SavedItemService {
             case RESEARCH_PROJECT -> researchProjectRepository.existsById(id);
             case WEBINAR -> webinarRepository.existsById(id);
             case RESOURCE -> libraryResourceRepository.existsById(id);
-            case BLOG_POST, FUNDING_CAMPAIGN, VENUE -> id != null && id > 0;
+            case BLOG_POST -> blogPostRepository.existsById(id);
+            case FUNDING_CAMPAIGN -> fundingCampaignRepository.existsById(id);
+            case VENUE -> academicVenueRepository.existsById(id);
         };
     }
 }

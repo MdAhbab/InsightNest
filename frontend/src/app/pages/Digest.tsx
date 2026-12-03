@@ -124,6 +124,7 @@ export default function Digest() {
       case "SCHOLARSHIP": return `#/scholarships/${item.id}`;
       case "WEBINAR": return `#/webinars/${item.id}`;
       case "RESEARCH_PROJECT": return `#/research/${item.id}`;
+      case "SUBMISSION_PLAN": return "#/publishing";
       default: return "#/";
     }
   };
