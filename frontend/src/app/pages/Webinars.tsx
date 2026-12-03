@@ -1,18 +1,38 @@
 import { useCallback, useEffect, useState } from "react";
-import { Calendar, Clock, PlayCircle, User } from "lucide-react";
+import {
+  Bookmark,
+  Calendar,
+  CalendarCheck,
+  CalendarPlus,
+  Clock,
+  PlayCircle,
+  User,
+} from "lucide-react";
 import { PageIntro } from "../components/PageIntro";
 import { ApiError } from "../api/client";
-import { fmtDate } from "../api/format";
-import { webinarsList, type WebinarDto } from "../api/endpoints";
+import { fmtDateTimeRange } from "../api/format";
+import {
+  webinarRegistrationsMe,
+  webinarsList,
+  type WebinarDto,
+} from "../api/endpoints";
+import {
+  downloadIcsFile,
+  ScrollableTabRow,
+} from "../components/AcademicPrimitives";
 import {
   BezelCard,
   CleanEmptyState,
   PillButton,
   PillLink,
 } from "../components/DesignPrimitives";
+import { useToast } from "../components/Toast";
+import { useSavedItems } from "../hooks/useSavedItems";
+import { useSession } from "../providers/SessionProvider";
 
-function safeDate(iso?: string | null): string {
-  return iso ? fmtDate(iso) : "Date TBA";
+function safeScheduleRange(iso?: string | null, durationMinutes?: number | null): string {
+  if (!iso || !iso.trim()) return "Schedule TBA";
+  return fmtDateTimeRange(iso, durationMinutes);
 }
 
 function isUpcomingWebinar(w: WebinarDto): boolean {
@@ -20,7 +40,7 @@ function isUpcomingWebinar(w: WebinarDto): boolean {
   if (w.status === "PAST" || w.status === "COMPLETED") return false;
   if (w.scheduledAt) {
     const d = new Date(w.scheduledAt);
-    return !isNaN(d.getTime()) && d > new Date();
+    return !Number.isNaN(d.getTime()) && d > new Date();
   }
   return false;
 }
@@ -42,7 +62,12 @@ function Skeleton() {
 }
 
 export default function Webinars() {
+  const { session } = useSession();
+  const toast = useToast();
+  const { isSaved, toggle: toggleSaved } = useSavedItems();
+
   const [items, setItems] = useState<WebinarDto[]>([]);
+  const [registeredIds, setRegisteredIds] = useState<Set<number>>(new Set());
   const [filter, setFilter] = useState<"all" | "upcoming" | "past">("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -53,28 +78,87 @@ export default function Webinars() {
     try {
       const data = await webinarsList({ page: 0, size: 100 });
       setItems(data.content);
+
+      if (session.signedIn && session.role === "Learner") {
+        try {
+          const regs = await webinarRegistrationsMe();
+          const activeSet = new Set<number>();
+          for (const r of regs) {
+            if (r.status === "REGISTERED" && r.webinar?.id != null) {
+              activeSet.add(r.webinar.id);
+            }
+          }
+          setRegisteredIds(activeSet);
+        } catch {
+          // Non-fatal if registrations endpoint is unavailable
+        }
+      } else {
+        setRegisteredIds(new Set());
+      }
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Failed to load webinars.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [session.signedIn, session.role]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
+
+  const handleDownloadIcs = (wb: WebinarDto) => {
+    if (!wb.scheduledAt) {
+      toast("Calendar date is not yet finalized for this session.", "info");
+      return;
+    }
+    const hostLabel = [wb.host?.fullName, wb.speakerAffiliation].filter(Boolean).join(", ");
+    downloadIcsFile(`insightnest-webinar-${wb.id}.ics`, [
+      {
+        uid: `insightnest-webinar-${wb.id}@insightnest.org`,
+        title: wb.title,
+        startIso: wb.scheduledAt,
+        durationMinutes: wb.durationMinutes ?? 60,
+        description: [
+          hostLabel ? `Host: ${hostLabel}` : null,
+          wb.description ?? null,
+          wb.meetingLink ? `Meeting link: ${wb.meetingLink}` : null,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+        location: wb.meetingLink || "InsightNest Online Seminar Room",
+      },
+    ]);
+    toast("Downloaded .ics calendar invite", "ok");
+  };
+
+  const handleToggleBookmark = async (wb: WebinarDto) => {
+    const wasSaved = isSaved("WEBINAR", wb.id);
+    await toggleSaved("WEBINAR", wb.id, {
+      title: wb.title,
+      subtitle: wb.speakerAffiliation ?? wb.host?.fullName ?? "Academic Webinar",
+      deadline: wb.scheduledAt ?? undefined,
+      route: `#/webinars/${wb.id}`,
+    });
+    if (session.signedIn) {
+      toast(
+        wasSaved ? "Removed from Sentinel digest" : "Saved webinar to Sentinel digest",
+        wasSaved ? "info" : "ok"
+      );
+    }
+  };
 
   const upcoming = items.filter(isUpcomingWebinar);
   const past = items.filter((w) => !isUpcomingWebinar(w));
-  const visible = filter === "upcoming" ? upcoming : filter === "past" ? past : [...upcoming, ...past];
+  const visible =
+    filter === "upcoming" ? upcoming : filter === "past" ? past : [...upcoming, ...past];
 
   return (
-    <>
+    <main>
       <PageIntro
         index="Events"
         kicker="Webinars & Office Hours"
-        title={<>Live talks and recorded sessions.</>}
-        lede="Join admissions officers, scholarship trustees, and faculty supervisors for Q&A sessions and research briefings."
+        title="Live colloquia, briefings, and recorded sessions"
+        lede="Join admissions officers, scholarship trustees, and faculty supervisors for live Q&A briefings with explicit UTC timezones and one-click calendar invites."
         meta={loading ? "Loading..." : `${items.length} sessions`}
       />
 
@@ -86,7 +170,7 @@ export default function Webinars() {
             title="Could not load webinars"
             description={error}
             action={
-              <PillButton variant="ghost" onClick={load}>
+              <PillButton variant="ghost" withIcon={false} onClick={load}>
                 Retry
               </PillButton>
             }
@@ -96,9 +180,9 @@ export default function Webinars() {
 
       {!loading && !error && (
         <section className="mx-auto max-w-[1280px] px-5 pb-24 sm:px-8">
-          {/* Filter bar */}
+          {/* Filter & Cross-Links Bar */}
           <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
-            <div className="inline-flex gap-1 rounded-full bg-[var(--paper-deep)] p-1">
+            <ScrollableTabRow ariaLabel="Webinar schedule filters">
               {(
                 [
                   ["all", `All (${items.length})`],
@@ -111,19 +195,19 @@ export default function Webinars() {
                   <button
                     key={key}
                     type="button"
+                    aria-selected={active}
                     onClick={() => setFilter(key)}
-                    className="rounded-full px-4 py-2 text-xs font-semibold transition-all"
-                    style={{
-                      background: active ? "var(--paper-raised)" : "transparent",
-                      color: active ? "var(--ink)" : "var(--ink-soft)",
-                      boxShadow: active ? "var(--bezel-shadow)" : "none",
-                    }}
+                    className={`rounded-full px-4 py-2 text-xs font-semibold transition-all ${
+                      active
+                        ? "bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs ring-1 ring-[var(--rule-strong)]"
+                        : "bg-[var(--paper-raised)] text-[var(--ink-soft)] ring-1 ring-[var(--rule)] hover:text-[var(--ink)]"
+                    }`}
                   >
                     {label}
                   </button>
                 );
               })}
-            </div>
+            </ScrollableTabRow>
 
             <div className="flex flex-wrap gap-2.5">
               <PillLink href="#/faculty" variant="ghost">
@@ -151,30 +235,62 @@ export default function Webinars() {
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
               {visible.map((wb) => {
                 const isUp = isUpcomingWebinar(wb);
+                const isReserved = registeredIds.has(wb.id);
+                const saved = isSaved("WEBINAR", wb.id);
                 const refCode = `WB-${String(wb.id).padStart(4, "0")}`;
+
                 return (
                   <BezelCard key={wb.id} interactive innerClassName="flex h-full flex-col p-6">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span
-                        className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
-                        style={{
-                          color: isUp ? "var(--oxford)" : "var(--ink-soft)",
-                          background: isUp
-                            ? "color-mix(in srgb, var(--oxford) 12%, var(--paper-raised))"
-                            : "var(--paper-deep)",
-                        }}
-                      >
-                        {isUp ? (
-                          <Calendar className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                        ) : (
-                          <PlayCircle className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                            isUp
+                              ? "bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-raised))] text-[var(--oxford)]"
+                              : "bg-[var(--paper-deep)] text-[var(--ink-soft)]"
+                          }`}
+                        >
+                          {isUp ? (
+                            <Calendar className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          ) : (
+                            <PlayCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          )}
+                          <span>{isUp ? "Upcoming" : "Archived"}</span>
+                        </span>
+
+                        {isReserved && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--moss)_13%,var(--paper-raised))] px-2.5 py-1 text-xs font-semibold text-[var(--moss)] ring-1 ring-[color-mix(in_srgb,var(--moss)_32%,transparent)]">
+                            <CalendarCheck className="h-3.5 w-3.5" strokeWidth={1.85} />
+                            <span>Seat reserved</span>
+                          </span>
                         )}
-                        {isUp ? "Upcoming" : "Archived"}
-                      </span>
-                      <span className="font-mono text-xs text-[var(--ink-faint)]">{refCode}</span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs tabular-nums text-[var(--ink-faint)]">
+                          {refCode}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleBookmark(wb)}
+                          aria-pressed={saved}
+                          aria-label={saved ? "Remove from Sentinel" : "Save webinar"}
+                          className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
+                            saved
+                              ? "border-[color-mix(in_srgb,var(--oxford)_35%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-raised))] text-[var(--oxford)]"
+                              : "border-[var(--rule)] bg-[var(--paper)] text-[var(--ink-soft)] hover:text-[var(--oxford)]"
+                          }`}
+                        >
+                          <Bookmark
+                            className="h-3.5 w-3.5"
+                            strokeWidth={1.75}
+                            fill={saved ? "currentColor" : "none"}
+                          />
+                        </button>
+                      </div>
                     </div>
 
-                    <h2 className="mt-4 !text-xl !font-bold !leading-snug text-[var(--ink)]">
+                    <h2 className="serif mt-4 text-xl font-medium leading-snug text-[var(--ink)] sm:text-2xl">
                       <a
                         href={`#/webinars/${wb.id}`}
                         className="transition-colors hover:text-[var(--oxford)]"
@@ -183,39 +299,62 @@ export default function Webinars() {
                       </a>
                     </h2>
 
-                    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[var(--ink-soft)]">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Calendar className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
-                        {safeDate(wb.scheduledAt)}
-                      </span>
-                      {wb.durationMinutes && (
-                        <span className="inline-flex items-center gap-1.5">
-                          <Clock className="h-3.5 w-3.5 text-[var(--ink-faint)]" strokeWidth={1.75} />
-                          {wb.durationMinutes} min
+                    {/* Explicit Start-End Time + Timezone */}
+                    <div className="mt-3 space-y-1.5 text-xs text-[var(--ink-soft)]">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span className="inline-flex items-center gap-1.5 font-mono font-medium tabular-nums text-[var(--ink)]">
+                          <Calendar className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+                          {safeScheduleRange(wb.scheduledAt, wb.durationMinutes)}
                         </span>
-                      )}
+                        {wb.durationMinutes != null && wb.durationMinutes > 0 && (
+                          <span className="inline-flex items-center gap-1 font-mono tabular-nums text-[var(--ink-faint)]">
+                            <Clock className="h-3 w-3" strokeWidth={1.75} />
+                            {wb.durationMinutes} min
+                          </span>
+                        )}
+                      </div>
+
                       {wb.host?.fullName && (
-                        <span className="inline-flex items-center gap-1.5">
-                          <User className="h-3.5 w-3.5 text-[var(--ink-faint)]" strokeWidth={1.75} />
-                          {wb.host.fullName}
-                          {wb.speakerAffiliation ? `, ${wb.speakerAffiliation}` : ""}
-                        </span>
+                        <div className="inline-flex items-center gap-1.5 text-[var(--ink-soft)]">
+                          <User className="h-3.5 w-3.5 shrink-0 text-[var(--ink-faint)]" strokeWidth={1.75} />
+                          <span>
+                            {wb.host.fullName}
+                            {wb.speakerAffiliation ? `, ${wb.speakerAffiliation}` : ""}
+                          </span>
+                        </div>
                       )}
                     </div>
 
                     {wb.description && (
-                      <p className="mt-3 line-clamp-2 !text-sm text-[var(--ink-soft)]">
+                      <p className="mt-3 line-clamp-2 text-sm leading-relaxed text-[var(--ink-soft)]">
                         {wb.description}
                       </p>
                     )}
 
                     <div className="mt-auto pt-5">
-                      <PillLink
-                        href={`#/webinars/${wb.id}`}
-                        variant={isUp ? "accent" : "ghost"}
-                      >
-                        {isUp ? "Reserve a seat" : "Watch recording"}
-                      </PillLink>
+                      <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--rule)] pt-4">
+                        <PillLink
+                          href={`#/webinars/${wb.id}`}
+                          variant={isUp && !isReserved ? "accent" : "ghost"}
+                        >
+                          {isUp
+                            ? isReserved
+                              ? "View registration"
+                              : "Reserve a seat"
+                            : "Session details"}
+                        </PillLink>
+
+                        {wb.scheduledAt && (
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadIcs(wb)}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+                          >
+                            <CalendarPlus className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+                            <span>Download .ics</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </BezelCard>
                 );
@@ -224,6 +363,6 @@ export default function Webinars() {
           )}
         </section>
       )}
-    </>
+    </main>
   );
 }

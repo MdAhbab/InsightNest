@@ -1,417 +1,493 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, KeyRound, ShieldAlert } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  ArrowRight,
+  Bell,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  KeyRound,
+  Link2,
+  Lock,
+  LogOut,
+  Shield,
+  ShieldAlert,
+  UserCheck,
+} from "lucide-react";
 import { useSession, type Role } from "../providers/SessionProvider";
-import { useTheme } from "../providers/ThemeProvider";
+import { useTheme, type ThemeMode } from "../providers/ThemeProvider";
 import { useToast } from "../components/Toast";
 import { useRouter } from "../router";
 import { Confirm, DField, DGrid } from "../components/ActionDrawer";
 import { ApiError } from "../api/client";
 import {
+  DEFAULT_USER_PREFERENCES,
+  universitiesList,
   usersChangePassword,
-  facultyProfileGet,
-  facultyProfilePut,
-  type FacultyProfileDto,
+  usersDeactivate,
+  usersExportDossier,
+  usersPatchMyInstitution,
+  usersRevokeAllSessions,
+  usersSettingsGet,
+  usersSettingsUpdate,
+  type AccountSettingsDto,
+  type UniversityDto,
+  type UserPreferencesDto,
 } from "../api/endpoints";
-import { BezelCard, CleanEmptyState, PillButton } from "../components/DesignPrimitives";
+import {
+  getAcademicInitials,
+  OrcidBadge,
+  ScrollableTabRow,
+} from "../components/AcademicPrimitives";
+import { BezelCard, CleanEmptyState, PillButton, PillLink } from "../components/DesignPrimitives";
+import { PageIntro } from "../components/PageIntro";
 
-type Cat = { k: string; label: string; group: "Shared" | "Role" | "Danger" };
+type SectionKey = "profile" | "identifiers" | "preferences" | "privacy" | "security";
 
-const SHARED: Cat[] = [
-  { k: "account", label: "Account", group: "Shared" },
-  { k: "security", label: "Security", group: "Shared" },
-  { k: "notifications", label: "Notifications", group: "Shared" },
-  { k: "privacy", label: "Privacy", group: "Shared" },
-  { k: "appearance", label: "Appearance", group: "Shared" },
-  { k: "language", label: "Language & region", group: "Shared" },
-  { k: "connections", label: "Connected services", group: "Shared" },
-  { k: "data", label: "Data & export", group: "Shared" },
+interface SectionDef {
+  id: SectionKey;
+  label: string;
+  shortLabel: string;
+  icon: typeof UserCheck;
+}
+
+const SECTIONS: SectionDef[] = [
+  { id: "profile", label: "Profile & Dossier", shortLabel: "Profile", icon: UserCheck },
+  { id: "identifiers", label: "Scholarly IDs & Links", shortLabel: "Scholarly IDs", icon: Link2 },
+  { id: "preferences", label: "Notifications & Workspace", shortLabel: "Workspace", icon: Bell },
+  { id: "privacy", label: "Privacy & Outreach", shortLabel: "Privacy", icon: Lock },
+  { id: "security", label: "Security, Data & Account", shortLabel: "Security & Data", icon: Shield },
 ];
 
-const ROLE_EXTRAS: Record<Role, Cat[]> = {
-  Learner: [
-    { k: "applications", label: "Application defaults", group: "Role" },
-    { k: "sentinel", label: "Sentinel digest", group: "Role" },
-    { k: "counsellor", label: "Counsellor", group: "Role" },
-  ],
-  Faculty: [
-    { k: "lab", label: "Lab profile", group: "Role" },
-    { k: "exam", label: "Examination defaults", group: "Role" },
-    { k: "autodecline", label: "Auto-decline policy", group: "Role" },
-    { k: "hours", label: "Office hours", group: "Role" },
-    { k: "team", label: "Team & delegates", group: "Role" },
-  ],
-  Rep: [
-    { k: "institution", label: "Institution profile", group: "Role" },
-    { k: "policy", label: "Listings policy", group: "Role" },
-    { k: "brand", label: "Brand assets", group: "Role" },
-    { k: "team", label: "Team", group: "Role" },
-  ],
-  Funder: [],
-  Admin: [
-    { k: "editor", label: "Admin profile", group: "Role" },
-    { k: "audit", label: "Audit subscriptions", group: "Role" },
-    { k: "org", label: "Platform policies", group: "Role" },
-  ],
-};
-
-const DANGER: Cat[] = [{ k: "danger", label: "Danger zone", group: "Danger" }];
-
-export default function Settings() {
-  const { session } = useSession();
-  const { query } = useRouter();
-  const [active, setActive] = useState(query.get("s") ?? "account");
-
-  useEffect(() => {
-    const fromQuery = query.get("s");
-    if (fromQuery) setActive(fromQuery);
-  }, [query]);
-
-  const cats = [...SHARED, ...ROLE_EXTRAS[session.role], ...DANGER];
-
-  return (
-    <main className="mx-auto max-w-[1280px] px-5 pb-24 pt-24 sm:px-8 md:pt-28">
-      <header className="pb-8">
-        <span className="inline-flex items-center rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-semibold text-[var(--oxford)]">
-          {session.role} Settings
-        </span>
-        <h1 className="mt-3 !text-[clamp(2rem,4vw,3.1rem)] !font-bold !leading-[1.08] text-[var(--ink)]">
-          Account &amp; workspace settings.
-        </h1>
-        <p className="mt-2 max-w-[58ch] !text-sm text-[var(--ink-soft)] sm:!text-base">
-          Manage security, notifications, appearance, and role preferences across InsightNest.
-        </p>
-      </header>
-
-      <section className="grid grid-cols-12 gap-6 lg:gap-8">
-        <aside className="sticky-rail col-span-12 space-y-5 lg:col-span-3">
-          <BezelCard innerClassName="p-5">
-            <div className="flex items-center gap-3.5">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--paper-deep)] text-lg font-bold text-[var(--oxford)]">
-                {session.initial}
-              </div>
-              <div className="min-w-0">
-                <div className="truncate text-sm font-semibold text-[var(--ink)]">{session.name}</div>
-                <div className="truncate text-xs text-[var(--ink-faint)]">{session.email}</div>
-              </div>
-            </div>
-            <a
-              href="#/profile/me"
-              className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)] hover:underline"
-            >
-              View public profile
-              <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            </a>
-          </BezelCard>
-
-          {/* Mobile pills */}
-          <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto pb-1 lg:hidden">
-            {cats.map((c) => {
-              const isAct = active === c.k;
-              return (
-                <button
-                  key={c.k}
-                  type="button"
-                  onClick={() => setActive(c.k)}
-                  className="shrink-0 rounded-full px-4 py-2 text-xs font-semibold transition-all"
-                  style={{
-                    background: isAct ? "var(--ink)" : "var(--paper-raised)",
-                    color: isAct ? "var(--paper)" : "var(--ink-soft)",
-                    boxShadow: isAct ? "none" : "inset 0 0 0 1px var(--rule-strong)",
-                  }}
-                >
-                  {c.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Desktop nav */}
-          <BezelCard className="hidden lg:block" innerClassName="p-3">
-            <nav aria-label="Settings sections" className="space-y-5">
-              {(["Shared", "Role", "Danger"] as const).map((g) => {
-                const items = cats.filter((c) => c.group === g);
-                if (items.length === 0) return null;
-                return (
-                  <div key={g}>
-                    <div className="px-3 pb-1.5 text-[11px] font-semibold text-[var(--ink-faint)]">
-                      {g === "Shared" ? "General" : g === "Role" ? `${session.role} options` : "Caution"}
-                    </div>
-                    <ul className="space-y-0.5">
-                      {items.map((c) => {
-                        const isAct = active === c.k;
-                        return (
-                          <li key={c.k}>
-                            <button
-                              type="button"
-                              onClick={() => setActive(c.k)}
-                              className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium transition-colors"
-                              style={{
-                                background: isAct
-                                  ? "color-mix(in srgb, var(--oxford) 10%, var(--paper-raised))"
-                                  : "transparent",
-                                color: isAct
-                                  ? "var(--oxford)"
-                                  : g === "Danger"
-                                  ? "var(--oxblood)"
-                                  : "var(--ink-soft)",
-                              }}
-                            >
-                              <span>{c.label}</span>
-                              {isAct && (
-                                <span
-                                  className="h-1.5 w-1.5 rounded-full"
-                                  style={{ background: "var(--oxford)" }}
-                                />
-                              )}
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                );
-              })}
-            </nav>
-          </BezelCard>
-        </aside>
-
-        <div className="col-span-12 lg:col-span-9">
-          <SectionRouter active={active} role={session.role} />
-        </div>
-      </section>
-    </main>
-  );
-}
-
-function SectionShell({
-  title,
-  sub,
-  badge,
-  children,
-  save = true,
-  saving = false,
-  onSave,
-}: {
-  title: string;
-  sub: string;
-  badge?: string;
-  children: ReactNode;
-  save?: boolean;
-  saving?: boolean;
-  onSave?: () => void;
-}) {
-  const toast = useToast();
-  return (
-    <BezelCard innerClassName="p-0 overflow-hidden">
-      <header className="border-b border-[var(--rule)] px-6 py-6 sm:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="!text-xl !font-bold text-[var(--ink)] sm:!text-2xl">{title}</h2>
-          {badge && (
-            <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-medium text-[var(--ink-soft)]">
-              {badge}
-            </span>
-          )}
-        </div>
-        <p className="mt-1.5 max-w-[60ch] !text-sm text-[var(--ink-soft)]">{sub}</p>
-      </header>
-      <div className="space-y-5 px-6 py-6 sm:px-8">{children}</div>
-      {save && (
-        <footer className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--rule)] bg-[var(--paper)] px-6 py-4 sm:px-8">
-          <PillButton
-            variant="ghost"
-            withIcon={false}
-            onClick={() => toast("Reverted unsaved changes", "info")}
-          >
-            Revert
-          </PillButton>
-          <PillButton
-            variant="accent"
-            withIcon={false}
-            disabled={saving}
-            onClick={onSave ?? (() => toast("Settings saved", "ok"))}
-          >
-            {saving ? "Saving..." : "Save changes"}
-          </PillButton>
-        </footer>
-      )}
-    </BezelCard>
-  );
-}
-
-function Row({
-  label,
-  hint,
-  right,
-}: {
-  label: string;
-  hint?: string;
-  right?: ReactNode;
-}) {
-  return (
-    <div className="grid grid-cols-12 items-center gap-4 border-b border-[var(--rule)] py-4 last:border-b-0">
-      <div className="col-span-12 min-w-0 md:col-span-7">
-        <div className="text-sm font-semibold text-[var(--ink)]">{label}</div>
-        {hint && <div className="mt-0.5 text-xs text-[var(--ink-soft)]">{hint}</div>}
-      </div>
-      <div className="col-span-12 flex flex-wrap items-center justify-start gap-3 md:col-span-5 md:justify-end">
-        {right}
-      </div>
-    </div>
-  );
-}
-
-function Toggle({ checked, onChange }: { checked: boolean; onChange: (b: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      onClick={() => onChange(!checked)}
-      role="switch"
-      aria-checked={checked}
-      className="relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors"
-      style={{
-        background: checked ? "var(--oxford)" : "var(--rule-strong)",
-      }}
-    >
-      <span
-        className="inline-block h-4 w-4 rounded-full transition-transform"
-        style={{
-          background: "var(--paper-raised)",
-          transform: checked ? "translateX(22px)" : "translateX(4px)",
-        }}
-      />
-    </button>
-  );
-}
-
-function Seg<T extends string>({
-  value,
-  options,
-  onChange,
-}: {
-  value: T;
-  options: readonly T[];
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div className="inline-flex flex-wrap gap-1 rounded-full bg-[var(--paper-deep)] p-1">
-      {options.map((o) => {
-        const active = value === o;
-        return (
-          <button
-            type="button"
-            key={o}
-            onClick={() => onChange(o)}
-            className="whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition-all"
-            style={{
-              background: active ? "var(--paper-raised)" : "transparent",
-              color: active ? "var(--ink)" : "var(--ink-soft)",
-              boxShadow: active ? "var(--bezel-shadow)" : "none",
-            }}
-          >
-            {o}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function SectionRouter({ active, role }: { active: string; role: Role }) {
-  switch (active) {
+function resolveSectionParam(raw: string | null): SectionKey {
+  if (!raw) return "profile";
+  switch (raw.trim().toLowerCase()) {
+    case "profile":
     case "account":
-      return <Account />;
-    case "security":
-      return <Security />;
-    case "notifications":
-      return <Notifications role={role} />;
-    case "privacy":
-      return <Privacy />;
-    case "appearance":
-      return <Appearance />;
-    case "language":
-      return <Language />;
-    case "connections":
-      return <Connections />;
-    case "data":
-      return <Data />;
-    case "danger":
-      return <Danger />;
-    case "applications":
-      return <Applications />;
-    case "sentinel":
-      return <Sentinel />;
-    case "counsellor":
-      return <CounsellorPrefs />;
     case "lab":
-      return <LabProfile />;
-    case "exam":
-      return <ExamDefaults />;
-    case "autodecline":
-      return <AutoDecline />;
-    case "hours":
-      return <Hours />;
-    case "team":
-      return role === "Faculty" ? <FacultyTeam /> : <RepTeam />;
     case "institution":
-      return <Institution />;
-    case "policy":
-      return <ListingsPolicy />;
-    case "brand":
-      return <Brand />;
     case "editor":
-      return <EditorProfile />;
-    case "audit":
-      return <Audit />;
-    case "org":
-      return <OrgPolicies />;
+    case "hours":
+      return "profile";
+    case "identifiers":
+    case "connections":
+      return "identifiers";
+    case "preferences":
+    case "notifications":
+    case "appearance":
+    case "sentinel":
+    case "applications":
+    case "counsellor":
+      return "preferences";
+    case "privacy":
+      return "privacy";
+    case "security":
+    case "data":
+    case "danger":
+      return "security";
     default:
-      return <Account />;
+      return "profile";
   }
 }
 
-function Account() {
-  const { session } = useSession();
-  return (
-    <SectionShell
-      title="Account"
-      sub="Your verified identity details displayed across applications and messages."
-      badge="Managed by account"
-      save={false}
-    >
-      <DGrid>
-        <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4">
-          <div className="text-xs font-semibold text-[var(--ink-faint)]">Display name</div>
-          <div className="mt-1 text-sm font-semibold text-[var(--ink)]">{session.name}</div>
-          <p className="mt-1.5 !text-xs text-[var(--ink-soft)]">
-            Read-only in this release. Contact support to update your legal display name.
-          </p>
-        </div>
-        <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4">
-          <div className="text-xs font-semibold text-[var(--ink-faint)]">Email address</div>
-          <div className="mt-1 text-sm font-semibold text-[var(--ink)]">{session.email}</div>
-          <p className="mt-1.5 !text-xs text-[var(--ink-soft)]">
-            Primary login and notification address for your account.
-          </p>
-        </div>
-      </DGrid>
-    </SectionShell>
-  );
+interface SettingsDraft {
+  fullName: string;
+  academicTitle: string;
+  institution: string;
+  department: string;
+  bio: string;
+  // Scholarly identifiers
+  orcidId: string;
+  googleScholarUrl: string;
+  githubUrl: string;
+  websiteUrl: string;
+  linkedInUrl: string;
+  // Learner fields
+  nationality: string;
+  cgpa: string;
+  ieltsScore: string;
+  educationHistory: string;
+  projects: string;
+  learnerPublications: string;
+  hobbies: string;
+  // Faculty fields
+  expertise: string;
+  acceptingStudents: boolean;
+  intakeNote: string;
+  officeHours: string;
+  researchInterests: string;
+  taughtCourses: string;
+  facultyPublications: string;
+  // Funder fields
+  funderOrganization: string;
+  funderTicketRange: string;
+  funderFocusAreas: string;
+  // Rep / Admin
+  representedUniversityId: number | null;
+  // Preferences
+  preferences: UserPreferencesDto;
 }
 
-function Security() {
-  const toast = useToast();
-  const [twofa, setTwofa] = useState(true);
-  const [pwk, setPwk] = useState(true);
-  const [signOutAll, setSignOutAll] = useState(false);
+const ORCID_RE = /^\d{4}-\d{4}-\d{4}-\d{3}[\dXx]$/;
 
-  const [pwOpen, setPwOpen] = useState(false);
+function cleanOrcidInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  return trimmed.replace(/^https?:\/\/orcid\.org\//i, "").trim().toUpperCase();
+}
+
+function isValidOptionalUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  try {
+    const u = new URL(trimmed);
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function buildDraftFromSettings(data: AccountSettingsDto): SettingsDraft {
+  const sp = data.scholarlyProfile ?? { acceptingStudents: false };
+  const lp = data.learnerProfile ?? {};
+  const fp = data.facultyProfile ?? {};
+  const prefs = { ...DEFAULT_USER_PREFERENCES, ...(data.preferences ?? {}) };
+
+  return {
+    fullName: data.user.fullName ?? "",
+    academicTitle: sp.academicTitle ?? "",
+    institution: sp.institution ?? data.user.representedUniversityName ?? "",
+    department: sp.department ?? fp.department ?? "",
+    bio: sp.bio ?? fp.bio ?? lp.bio ?? "",
+    orcidId: sp.orcidId ?? "",
+    googleScholarUrl: sp.googleScholarUrl ?? "",
+    githubUrl: sp.githubUrl ?? "",
+    websiteUrl: sp.websiteUrl ?? fp.website ?? "",
+    linkedInUrl: sp.linkedInUrl ?? fp.linkedIn ?? "",
+    nationality: lp.nationality ?? "",
+    cgpa: lp.cgpa ?? "",
+    ieltsScore: lp.ieltsScore ?? "",
+    educationHistory: lp.educationHistory ?? "",
+    projects: lp.projects ?? "",
+    learnerPublications: lp.publications ?? "",
+    hobbies: lp.hobbies ?? "",
+    expertise: fp.expertise ?? "",
+    acceptingStudents: Boolean(sp.acceptingStudents),
+    intakeNote: sp.intakeNote ?? "",
+    officeHours: sp.officeHours ?? "",
+    researchInterests: fp.researchInterests ?? "",
+    taughtCourses: fp.taughtCourses ?? "",
+    facultyPublications: fp.publications ?? "",
+    funderOrganization: sp.funderOrganization ?? "",
+    funderTicketRange: sp.funderTicketRange ?? "",
+    funderFocusAreas: sp.funderFocusAreas ?? "",
+    representedUniversityId: data.user.representedUniversityId ?? null,
+    preferences: {
+      ...prefs,
+      sentinelHorizonDays: [7, 14, 30].includes(Number(prefs.sentinelHorizonDays))
+        ? Number(prefs.sentinelHorizonDays)
+        : 14,
+      digestCadence: prefs.digestCadence === "OFF" ? "OFF" : "WEEKLY",
+      profileVisibility: prefs.profileVisibility === "MEMBERS_ONLY" ? "MEMBERS_ONLY" : "PUBLIC",
+      allowDirectMessages:
+        prefs.allowDirectMessages === "FOLLOWING_ONLY" ? "FOLLOWING_ONLY" : "ANYONE",
+      counsellorStyle:
+        prefs.counsellorStyle === "CONCISE" || prefs.counsellorStyle === "DETAILED"
+          ? prefs.counsellorStyle
+          : "ACADEMIC",
+      defaultStatementTemplate: prefs.defaultStatementTemplate ?? "",
+    },
+  };
+}
+
+function computeCompleteness(draft: SettingsDraft, role: Role): { pct: number; hint: string } {
+  const checks: { ok: boolean; label: string }[] = [
+    { ok: Boolean(draft.fullName.trim()), label: "Add your full name" },
+    { ok: Boolean(draft.academicTitle.trim()), label: "Add an academic title" },
+    {
+      ok: Boolean(draft.institution.trim() || draft.representedUniversityId != null),
+      label: "Specify your institution",
+    },
+    { ok: Boolean(draft.bio.trim()), label: "Write a short scholarly biography" },
+    {
+      ok: Boolean(
+        draft.orcidId.trim() ||
+          draft.googleScholarUrl.trim() ||
+          draft.githubUrl.trim() ||
+          draft.websiteUrl.trim() ||
+          draft.linkedInUrl.trim()
+      ),
+      label: "Link ORCID, Google Scholar, or website",
+    },
+  ];
+
+  if (role === "Learner") {
+    checks.push(
+      { ok: Boolean(draft.educationHistory.trim()), label: "Add your education history" },
+      { ok: Boolean(draft.projects.trim() || draft.hobbies.trim()), label: "List research projects or interests" }
+    );
+  } else if (role === "Faculty") {
+    checks.push(
+      { ok: Boolean(draft.researchInterests.trim() || draft.expertise.trim()), label: "Add research interests" },
+      { ok: Boolean(draft.facultyPublications.trim()), label: "Add selected publications" }
+    );
+  } else if (role === "Funder") {
+    checks.push(
+      { ok: Boolean(draft.funderOrganization.trim()), label: "Add your grantmaking organization" },
+      { ok: Boolean(draft.funderFocusAreas.trim()), label: "Specify priority funding areas" }
+    );
+  } else if (role === "Rep") {
+    checks.push({
+      ok: draft.representedUniversityId != null,
+      label: "Bind your represented university",
+    });
+  }
+
+  const completed = checks.filter((c) => c.ok).length;
+  const pct = Math.round((completed / checks.length) * 100);
+  const nextMissing = checks.find((c) => !c.ok)?.label ?? "Your scholarly dossier is complete";
+  return { pct, hint: nextMissing };
+}
+
+function escapeCsvCell(val: unknown): string {
+  const s = val == null ? "" : String(val);
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+function triggerBlobDownload(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export default function Settings() {
+  const { session, refreshSession, logout } = useSession();
+  const { theme, themeMode, setThemeMode } = useTheme();
+  const { query } = useRouter();
+  const toast = useToast();
+
+  const [active, setActive] = useState<SectionKey>(() => resolveSectionParam(query.get("s")));
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [email, setEmail] = useState(session.email);
+  const [userId, setUserId] = useState<number>(session.user?.id ?? 0);
+  const [activeSessionCount, setActiveSessionCount] = useState(1);
+
+  const [baseline, setBaseline] = useState<SettingsDraft | null>(null);
+  const [draft, setDraft] = useState<SettingsDraft | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [validationError, setValidationError] = useState("");
+
+  const [universities, setUniversities] = useState<UniversityDto[]>([]);
+
+  // Security & Account actions state
   const [curPw, setCurPw] = useState("");
   const [newPw, setNewPw] = useState("");
-  const [newPw2, setNewPw2] = useState("");
-  const [pwErr, setPwErr] = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
   const [pwBusy, setPwBusy] = useState(false);
+  const [pwErr, setPwErr] = useState("");
 
-  const doChangePassword = useCallback(async () => {
+  const [revokeConfirmOpen, setRevokeConfirmOpen] = useState(false);
+  const [revoking, setRevoking] = useState(false);
+  const [exportingJson, setExportingJson] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
+
+  const [deactivateOpen, setDeactivateOpen] = useState(false);
+  const [deactivatePw, setDeactivatePw] = useState("");
+  const [deactivateBusy, setDeactivateBusy] = useState(false);
+  const [deactivateErr, setDeactivateErr] = useState("");
+
+  useEffect(() => {
+    const param = query.get("s");
+    if (param) {
+      setActive(resolveSectionParam(param));
+    }
+  }, [query]);
+
+  const selectSection = (sec: SectionKey) => {
+    setActive(sec);
+    setValidationError("");
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", `#/settings?s=${sec}`);
+    }
+  };
+
+  const loadSettings = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const data = await usersSettingsGet();
+      const built = buildDraftFromSettings(data);
+      setEmail(data.user.email);
+      setUserId(data.user.id);
+      setActiveSessionCount(Math.max(1, data.activeSessionCount || 1));
+      setBaseline(built);
+      setDraft(structuredClone(built));
+
+      if (data.user.roles.includes("UNIVERSITY_REP") || session.role === "Rep") {
+        try {
+          const uniPage = await universitiesList({ page: 0, size: 100 });
+          setUniversities(uniPage.content);
+        } catch {
+          // Non-fatal if university list is temporarily unreachable
+        }
+      }
+    } catch (e) {
+      setLoadError(e instanceof ApiError ? e.message : "Could not load account settings.");
+    } finally {
+      setLoading(false);
+    }
+  }, [session.role]);
+
+  useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+
+  const isDirty = useMemo(() => {
+    if (!draft || !baseline) return false;
+    return JSON.stringify(draft) !== JSON.stringify(baseline);
+  }, [draft, baseline]);
+
+  const updatePref = <K extends keyof UserPreferencesDto>(key: K, val: UserPreferencesDto[K]) => {
+    setDraft((prev) =>
+      prev ? { ...prev, preferences: { ...prev.preferences, [key]: val } } : prev
+    );
+  };
+
+  const handleRevert = () => {
+    if (!baseline) return;
+    setDraft(structuredClone(baseline));
+    setValidationError("");
+    toast("Restored saved settings baseline", "info");
+  };
+
+  const handleSave = async () => {
+    if (!draft || !baseline) return;
+    setValidationError("");
+
+    if (!draft.fullName.trim()) {
+      setValidationError("Full name cannot be blank.");
+      return;
+    }
+
+    const normalizedOrcid = cleanOrcidInput(draft.orcidId);
+    if (normalizedOrcid && !ORCID_RE.test(normalizedOrcid)) {
+      setValidationError("ORCID iD must match 0000-0000-0000-0000 (16 digits, optional X check character).");
+      if (active !== "identifiers") selectSection("identifiers");
+      return;
+    }
+
+    const urlChecks: [string, string][] = [
+      ["Google Scholar URL", draft.googleScholarUrl],
+      ["GitHub / Repository URL", draft.githubUrl],
+      ["Website URL", draft.websiteUrl],
+      ["LinkedIn URL", draft.linkedInUrl],
+    ];
+    for (const [label, value] of urlChecks) {
+      if (!isValidOptionalUrl(value)) {
+        setValidationError(`${label} must begin with https:// or http://.`);
+        if (active !== "identifiers") selectSection("identifiers");
+        return;
+      }
+    }
+
+    setSaving(true);
+    try {
+      if (
+        session.role === "Rep" &&
+        draft.representedUniversityId !== baseline.representedUniversityId
+      ) {
+        await usersPatchMyInstitution({ universityId: draft.representedUniversityId });
+      }
+
+      const selectedUniName =
+        session.role === "Rep" && draft.representedUniversityId != null
+          ? universities.find((u) => u.id === draft.representedUniversityId)?.name ??
+            draft.institution.trim()
+          : draft.institution.trim();
+
+      const updated = await usersSettingsUpdate({
+        fullName: draft.fullName.trim(),
+        scholarlyProfile: {
+          academicTitle: draft.academicTitle.trim(),
+          institution: selectedUniName,
+          department: draft.department.trim(),
+          bio: draft.bio.trim(),
+          orcidId: normalizedOrcid,
+          googleScholarUrl: draft.googleScholarUrl.trim(),
+          githubUrl: draft.githubUrl.trim(),
+          websiteUrl: draft.websiteUrl.trim(),
+          linkedInUrl: draft.linkedInUrl.trim(),
+          acceptingStudents: draft.acceptingStudents,
+          intakeNote: draft.intakeNote.trim(),
+          officeHours: draft.officeHours.trim(),
+          funderOrganization: draft.funderOrganization.trim(),
+          funderTicketRange: draft.funderTicketRange.trim(),
+          funderFocusAreas: draft.funderFocusAreas.trim(),
+        },
+        ...(session.role === "Learner"
+          ? {
+              learnerProfile: {
+                nationality: draft.nationality.trim(),
+                cgpa: draft.cgpa.trim(),
+                ieltsScore: draft.ieltsScore.trim(),
+                educationHistory: draft.educationHistory.trim(),
+                projects: draft.projects.trim(),
+                publications: draft.learnerPublications.trim(),
+                hobbies: draft.hobbies.trim(),
+                bio: draft.bio.trim(),
+              },
+            }
+          : {}),
+        ...(session.role === "Faculty"
+          ? {
+              facultyProfile: {
+                expertise: draft.expertise.trim(),
+                researchInterests: draft.researchInterests.trim(),
+                department: draft.department.trim(),
+                website: draft.websiteUrl.trim(),
+                linkedIn: draft.linkedInUrl.trim(),
+                taughtCourses: draft.taughtCourses.trim(),
+                publications: draft.facultyPublications.trim(),
+                bio: draft.bio.trim(),
+              },
+            }
+          : {}),
+        preferences: draft.preferences,
+      });
+
+      const nextBaseline = buildDraftFromSettings({
+        ...updated,
+        user: {
+          ...updated.user,
+          representedUniversityId:
+            session.role === "Rep"
+              ? draft.representedUniversityId
+              : updated.user.representedUniversityId,
+        },
+      });
+      setBaseline(nextBaseline);
+      setDraft(structuredClone(nextBaseline));
+      setActiveSessionCount(Math.max(1, updated.activeSessionCount || activeSessionCount));
+      await refreshSession();
+      toast("Settings saved to your account", "ok");
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Could not save settings.", "err");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handlePasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
     setPwErr("");
     if (!curPw) {
       setPwErr("Enter your current password.");
@@ -421,1463 +497,1339 @@ function Security() {
       setPwErr("New password must be at least 8 characters.");
       return;
     }
-    if (newPw !== newPw2) {
-      setPwErr("Passwords do not match.");
+    if (newPw !== confirmPw) {
+      setPwErr("New password confirmation does not match.");
       return;
     }
     setPwBusy(true);
     try {
       await usersChangePassword({ currentPassword: curPw, newPassword: newPw });
-      toast("Password changed successfully.", "ok");
-      setPwOpen(false);
       setCurPw("");
       setNewPw("");
-      setNewPw2("");
-    } catch (e) {
-      setPwErr(e instanceof ApiError ? e.message : "Failed to change password.");
+      setConfirmPw("");
+      toast("Password updated", "ok");
+    } catch (err) {
+      setPwErr(err instanceof ApiError ? err.message : "Could not update password.");
     } finally {
       setPwBusy(false);
     }
-  }, [curPw, newPw, newPw2, toast]);
-
-  const sessions = [
-    { d: "Current browser session", w: "Active now", at: "This device" },
-    { d: "Mobile web session", w: "Last seen 2 hours ago", at: "Mobile" },
-    { d: "Institutional workstation", w: "Last seen 3 days ago", at: "Desktop" },
-  ];
-
-  const inputClasses =
-    "mt-1.5 w-full rounded-xl border border-[var(--rule-strong)] bg-[var(--paper)] px-4 py-2.5 text-sm text-[var(--ink)] focus:border-[var(--oxford)] focus:outline-none";
-
-  return (
-    <SectionShell
-      title="Security"
-      sub="Update your password and review authentication safeguards."
-      save={false}
-    >
-      <Row
-        label="Password"
-        hint="Change your sign-in password immediately."
-        right={
-          <PillButton variant="ghost" withIcon={false} onClick={() => setPwOpen(true)}>
-            Change password
-          </PillButton>
-        }
-      />
-      <Row
-        label="Two-factor authentication"
-        hint="Preview preference (local device only in this edition)."
-        right={<Toggle checked={twofa} onChange={setTwofa} />}
-      />
-      <Row
-        label="Passkey sign-in"
-        hint="Preview preference (local device only in this edition)."
-        right={<Toggle checked={pwk} onChange={setPwk} />}
-      />
-      <Row
-        label="Recovery codes"
-        hint="Backup codes for lost-device recovery."
-        right={
-          <button
-            type="button"
-            onClick={() => toast("Recovery code downloads are not enabled in this edition.", "info")}
-            className="rounded-full border border-[var(--rule-strong)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink-soft)] hover:text-[var(--oxford)]"
-          >
-            Download
-          </button>
-        }
-      />
-
-      <div className="pt-2">
-        <div className="mb-3 text-xs font-semibold text-[var(--ink-faint)]">
-          Recent sessions
-        </div>
-        <ul className="divide-y divide-[var(--rule)] rounded-2xl border border-[var(--rule)] px-4">
-          {sessions.map((s) => (
-            <li key={s.d} className="flex flex-wrap items-center justify-between gap-3 py-3.5 text-sm">
-              <div>
-                <div className="font-semibold text-[var(--ink)]">{s.d}</div>
-                <div className="text-xs text-[var(--ink-soft)]">
-                  {s.at} · {s.w}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => toast("Remote session revocation is not enabled in this edition.", "info")}
-                className="text-xs font-semibold text-[var(--ink-soft)] hover:text-[var(--oxblood)]"
-              >
-                Sign out
-              </button>
-            </li>
-          ))}
-        </ul>
-        <button
-          type="button"
-          onClick={() => setSignOutAll(true)}
-          className="mt-4 text-xs font-semibold hover:underline"
-          style={{ color: "var(--oxblood)" }}
-        >
-          Sign out of all devices
-        </button>
-      </div>
-
-      {pwOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="pw-modal-title"
-          className="fixed inset-0 z-[90] flex items-center justify-center p-4 backdrop-blur-sm"
-          style={{ background: "rgba(9, 13, 22, 0.68)" }}
-          onClick={() => setPwOpen(false)}
-        >
-          <div className="w-full max-w-md" onClick={(e) => e.stopPropagation()}>
-            <BezelCard innerClassName="p-6 sm:p-7">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--oxford)]">
-                <KeyRound className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                Change password
-              </div>
-              <h3 id="pw-modal-title" className="mt-2 !text-xl !font-bold text-[var(--ink)]">Update your password</h3>
-              <div className="mt-5 space-y-4">
-                <div>
-                  <label htmlFor="sec-cur-pw" className="block text-xs font-semibold text-[var(--ink)]">
-                    Current password
-                  </label>
-                  <input
-                    id="sec-cur-pw"
-                    type="password"
-                    value={curPw}
-                    onChange={(e) => setCurPw(e.target.value)}
-                    autoComplete="current-password"
-                    className={inputClasses}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="sec-new-pw" className="block text-xs font-semibold text-[var(--ink)]">
-                    New password (min 8 characters)
-                  </label>
-                  <input
-                    id="sec-new-pw"
-                    type="password"
-                    value={newPw}
-                    onChange={(e) => setNewPw(e.target.value)}
-                    autoComplete="new-password"
-                    className={inputClasses}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="sec-new-pw2" className="block text-xs font-semibold text-[var(--ink)]">
-                    Confirm new password
-                  </label>
-                  <input
-                    id="sec-new-pw2"
-                    type="password"
-                    value={newPw2}
-                    onChange={(e) => setNewPw2(e.target.value)}
-                    autoComplete="new-password"
-                    className={inputClasses}
-                  />
-                </div>
-                {pwErr && (
-                  <p className="!text-xs font-medium" style={{ color: "var(--oxblood)" }}>
-                    {pwErr}
-                  </p>
-                )}
-              </div>
-              <div className="mt-6 flex justify-end gap-3">
-                <PillButton variant="ghost" withIcon={false} onClick={() => setPwOpen(false)}>
-                  Cancel
-                </PillButton>
-                <PillButton
-                  variant="accent"
-                  withIcon={false}
-                  disabled={pwBusy}
-                  onClick={doChangePassword}
-                >
-                  {pwBusy ? "Saving..." : "Update password"}
-                </PillButton>
-              </div>
-            </BezelCard>
-          </div>
-        </div>
-      )}
-
-      <Confirm
-        open={signOutAll}
-        onClose={() => setSignOutAll(false)}
-        onConfirm={() => toast("Remote sign-out is not enabled in this edition.", "info")}
-        title="Sign out of all devices?"
-        body="You will remain signed in on this browser."
-        confirmLabel="Sign out everywhere"
-        danger
-      />
-    </SectionShell>
-  );
-}
-
-function Notifications({ role }: { role: Role }) {
-  const [emailDigest, setEmailDigest] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("in.notif.emailDigest") ?? "true");
-    } catch {
-      return true;
-    }
-  });
-  const [inApp, setInApp] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("in.notif.inApp") ?? "true");
-    } catch {
-      return true;
-    }
-  });
-  const [silentHours, setSilentHours] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("in.notif.silentHours") ?? "true");
-    } catch {
-      return true;
-    }
-  });
-  const [cadence, setCadence] = useState<"Daily" | "Weekly" | "Off">(
-    () => (localStorage.getItem("in.notif.cadence") as "Daily" | "Weekly" | "Off") ?? "Weekly"
-  );
-  const toast = useToast();
-
-  const save = () => {
-    localStorage.setItem("in.notif.emailDigest", JSON.stringify(emailDigest));
-    localStorage.setItem("in.notif.inApp", JSON.stringify(inApp));
-    localStorage.setItem("in.notif.silentHours", JSON.stringify(silentHours));
-    localStorage.setItem("in.notif.cadence", cadence);
-    toast("Notification preferences saved on this device", "ok");
   };
 
-  return (
-    <SectionShell
-      title="Notifications"
-      sub="Choose what updates reach your inbox and when."
-      badge="Saved on this device"
-      onSave={save}
-    >
-      <Row
-        label="In-app notifications"
-        hint="Unread badges and dashboard notification feed."
-        right={<Toggle checked={inApp} onChange={setInApp} />}
-      />
-      <Row
-        label="Email digest"
-        hint={`Receive a ${cadence.toLowerCase()} summary at your email address.`}
-        right={
-          <div className="flex flex-wrap items-center gap-3">
-            <Seg value={cadence} options={["Daily", "Weekly", "Off"] as const} onChange={setCadence} />
-            <Toggle checked={emailDigest} onChange={setEmailDigest} />
-          </div>
-        }
-      />
-      <Row
-        label="Quiet hours"
-        hint="Mute notifications between 22:00 and 07:00 local time."
-        right={<Toggle checked={silentHours} onChange={setSilentHours} />}
-      />
-
-      <div className="pt-2">
-        <div className="mb-2 text-xs font-semibold text-[var(--ink-faint)]">
-          Topics
-        </div>
-        {(
-          [
-            ["Replies to direct messages", true, "Always"],
-            ["New matches for your profile", true, "Daily"],
-            ["Approaching deadlines", true, "Weekly"],
-            ["Webinar reminders", true, "24 hours prior"],
-            ["Forum replies on followed threads", false, "Off"],
-            ...(role === "Faculty"
-              ? [["New collaboration requests", true, "Always"] as [string, boolean, string]]
-              : []),
-            ...(role === "Rep"
-              ? [["New candidate enquiries", true, "Always"] as [string, boolean, string]]
-              : []),
-            ...(role === "Admin"
-              ? [["Items flagged for review", true, "Always"] as [string, boolean, string]]
-              : []),
-          ] as [string, boolean, string][]
-        ).map(([t, on, when]) => (
-          <NotifLine key={t} label={t} defaultOn={on} when={when} />
-        ))}
-      </div>
-    </SectionShell>
-  );
-}
-
-function NotifLine({
-  label,
-  defaultOn,
-  when,
-}: {
-  label: string;
-  defaultOn: boolean;
-  when: string;
-}) {
-  const [on, setOn] = useState(defaultOn);
-  return <Row label={label} hint={`Cadence: ${when}`} right={<Toggle checked={on} onChange={setOn} />} />;
-}
-
-function Privacy() {
-  const [visibility, setVisibility] = useState<"Public" | "Members only" | "Private">(
-    () =>
-      (localStorage.getItem("in.priv.visibility") as "Public" | "Members only" | "Private") ??
-      "Public"
-  );
-  const [writeMe, setWriteMe] = useState<"Anyone" | "Members" | "Mutuals">(
-    () => (localStorage.getItem("in.priv.writeMe") as "Anyone" | "Members" | "Mutuals") ?? "Members"
-  );
-  const [searchable, setSearchable] = useState(() => {
+  const handleRevokeAllSessions = async () => {
+    setRevoking(true);
     try {
-      return JSON.parse(localStorage.getItem("in.priv.searchable") ?? "true");
-    } catch {
-      return true;
+      const res = await usersRevokeAllSessions();
+      setActiveSessionCount(1);
+      toast(
+        res.revokedCount > 0
+          ? `Signed out ${res.revokedCount} other active session${res.revokedCount === 1 ? "" : "s"}`
+          : "All other sessions are already signed out",
+        "ok"
+      );
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Could not revoke sessions.", "err");
+    } finally {
+      setRevoking(false);
     }
-  });
-  const [analytics, setAnalytics] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("in.priv.analytics") ?? "false");
-    } catch {
-      return false;
-    }
-  });
-  const toast = useToast();
-
-  const save = () => {
-    localStorage.setItem("in.priv.visibility", visibility);
-    localStorage.setItem("in.priv.writeMe", writeMe);
-    localStorage.setItem("in.priv.searchable", JSON.stringify(searchable));
-    localStorage.setItem("in.priv.analytics", JSON.stringify(analytics));
-    toast("Privacy preferences saved on this device", "ok");
   };
 
-  return (
-    <SectionShell
-      title="Privacy"
-      sub="Control who can view your profile and start conversations with you."
-      badge="Saved on this device"
-      onSave={save}
-    >
-      <Row
-        label="Profile visibility"
-        hint="Controls who sees your public profile page."
-        right={
-          <Seg
-            value={visibility}
-            options={["Public", "Members only", "Private"] as const}
-            onChange={setVisibility}
-          />
-        }
-      />
-      <Row
-        label="Direct messages"
-        hint="Choose who can open a new message thread with you."
-        right={
-          <Seg
-            value={writeMe}
-            options={["Anyone", "Members", "Mutuals"] as const}
-            onChange={setWriteMe}
-          />
-        }
-      />
-      <Row
-        label="Searchable in directory"
-        hint="Allow your name to appear in public directory searches."
-        right={<Toggle checked={searchable} onChange={setSearchable} />}
-      />
-      <Row
-        label="Anonymous usage analytics"
-        hint="Help improve InsightNest without collecting personal identifiers."
-        right={<Toggle checked={analytics} onChange={setAnalytics} />}
-      />
-    </SectionShell>
-  );
-}
-
-function Appearance() {
-  const { theme, toggle } = useTheme();
-  const [pref, setPref] = useState<"System" | "Light" | "Dark">(
-    theme === "dark" ? "Dark" : "Light"
-  );
-  const [reduced, setReduced] = useState(false);
-  const [density, setDensity] = useState<"Comfortable" | "Compact">("Comfortable");
-
-  return (
-    <SectionShell
-      title="Appearance"
-      sub="Switch between Studio Light and Deep Obsidian Dark themes."
-      save={false}
-    >
-      <Row
-        label="Color theme"
-        hint="Applied immediately across every page."
-        right={
-          <Seg
-            value={pref}
-            options={["System", "Light", "Dark"] as const}
-            onChange={(v) => {
-              setPref(v);
-              if (v === "Light" && theme === "dark") toggle();
-              if (v === "Dark" && theme === "light") toggle();
-            }}
-          />
-        }
-      />
-      <Row
-        label="Reduce motion"
-        hint="Minimize page transitions and animated reveals."
-        right={<Toggle checked={reduced} onChange={setReduced} />}
-      />
-      <Row
-        label="Layout density"
-        hint="Comfortable spacing for reading or compact spacing for dense tables."
-        right={
-          <Seg
-            value={density}
-            options={["Comfortable", "Compact"] as const}
-            onChange={setDensity}
-          />
-        }
-      />
-    </SectionShell>
-  );
-}
-
-function Language() {
-  const [lang, setLang] = useState<"English (UK)" | "English (US)" | "Français" | "Deutsch">(
-    () => (localStorage.getItem("in.lang.lang") as "English (UK)") ?? "English (UK)"
-  );
-  const [region, setRegion] = useState(() => localStorage.getItem("in.lang.region") ?? "United Kingdom");
-  const [tz, setTz] = useState(
-    () => localStorage.getItem("in.lang.tz") ?? "Europe/London (UTC+1)"
-  );
-  const [dateFmt, setDateFmt] = useState<"YYYY.MM.DD" | "DD MMM YYYY" | "MMM DD, YYYY">("YYYY.MM.DD");
-  const toast = useToast();
-
-  const save = () => {
-    localStorage.setItem("in.lang.lang", lang);
-    localStorage.setItem("in.lang.region", region);
-    localStorage.setItem("in.lang.tz", tz);
-    toast("Language & region saved on this device", "ok");
+  const handleExportJson = async () => {
+    setExportingJson(true);
+    try {
+      const dossier = await usersExportDossier();
+      const json = JSON.stringify(dossier, null, 2);
+      triggerBlobDownload(
+        `insightnest-dossier-${userId || "me"}.json`,
+        json,
+        "application/json;charset=utf-8"
+      );
+      toast("Downloaded JSON academic dossier", "ok");
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Could not export JSON dossier.", "err");
+    } finally {
+      setExportingJson(false);
+    }
   };
 
-  const selectClass =
-    "rounded-xl border border-[var(--rule-strong)] bg-[var(--paper)] px-3 py-2 text-xs font-medium text-[var(--ink)] focus:border-[var(--oxford)] focus:outline-none";
+  const handleExportCsv = async () => {
+    setExportingCsv(true);
+    try {
+      const dossier = await usersExportDossier();
+      const rows: string[][] = [
+        ["Category", "Title", "Institution or Funder", "Status", "Deadline", "Recorded Date", "Route"],
+      ];
 
-  return (
-    <SectionShell
-      title="Language & region"
-      sub="Customize date format, time zone, and display locale."
-      badge="Saved on this device"
-      onSave={save}
-    >
-      <Row
-        label="Interface language"
-        right={
-          <Seg
-            value={lang}
-            options={["English (UK)", "English (US)", "Français", "Deutsch"] as const}
-            onChange={setLang}
-          />
-        }
-      />
-      <Row
-        label="Region"
-        right={
-          <select value={region} onChange={(e) => setRegion(e.target.value)} className={selectClass}>
-            {[
-              "United Kingdom",
-              "United States",
-              "Switzerland",
-              "Germany",
-              "France",
-              "Netherlands",
-              "Japan",
-              "Singapore",
-              "Canada",
-              "Bangladesh",
-            ].map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
-        }
-      />
-      <Row
-        label="Time zone"
-        right={
-          <select value={tz} onChange={(e) => setTz(e.target.value)} className={selectClass}>
-            {[
-              "Europe/London (UTC+1)",
-              "Europe/Zurich (UTC+2)",
-              "America/New_York (UTC-4)",
-              "Asia/Tokyo (UTC+9)",
-              "Asia/Dhaka (UTC+6)",
-            ].map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
-        }
-      />
-      <Row
-        label="Date format"
-        right={
-          <Seg
-            value={dateFmt}
-            options={["YYYY.MM.DD", "DD MMM YYYY", "MMM DD, YYYY"] as const}
-            onChange={setDateFmt}
-          />
-        }
-      />
-    </SectionShell>
-  );
-}
-
-function Connections() {
-  const services = [
-    { n: "ORCID", sub: "Academic researcher identifier", connected: true },
-    { n: "Google Scholar", sub: "Publication citations and metrics", connected: true },
-    { n: "GitHub", sub: "Open-source repositories and datasets", connected: true },
-    { n: "Overleaf", sub: "LaTeX manuscripts and drafts", connected: false },
-    { n: "Zotero", sub: "Reference library sync", connected: false },
-    { n: "Google Calendar", sub: "Webinars and office hours", connected: true },
-  ];
-  return (
-    <SectionShell
-      title="Connected services"
-      sub="Academic tools linked to your workspace."
-      badge="Preview only"
-      save={false}
-    >
-      {services.map((s) => (
-        <Connection key={s.n} {...s} />
-      ))}
-    </SectionShell>
-  );
-}
-
-function Connection({ n, sub, connected }: { n: string; sub: string; connected: boolean }) {
-  const [c, setC] = useState(connected);
-  const toast = useToast();
-  return (
-    <Row
-      label={n}
-      hint={sub}
-      right={
-        <button
-          type="button"
-          onClick={() => {
-            setC(!c);
-            toast(c ? `Disconnected ${n}` : `Connected ${n} (local preview)`, c ? "info" : "ok");
-          }}
-          className="rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors"
-          style={{
-            borderColor: c ? "var(--oxford)" : "var(--rule-strong)",
-            color: c ? "var(--oxford)" : "var(--ink-soft)",
-          }}
-        >
-          {c ? "Connected" : "Connect"}
-        </button>
+      for (const s of dossier.savedItems ?? []) {
+        rows.push([
+          `Saved (${s.itemType})`,
+          s.title ?? `${s.itemType} #${s.itemId}`,
+          s.subtitle ?? "",
+          "Saved",
+          s.deadline ?? "",
+          s.createdAt ?? "",
+          s.route ?? "",
+        ]);
       }
-    />
-  );
-}
 
-function Data() {
-  const toast = useToast();
-  return (
-    <SectionShell
-      title="Data & export"
-      sub="Download copies of your saved opportunities, applications, and message archives."
-      badge="Coming soon"
-      save={false}
-    >
-      <Row
-        label="Export summary as PDF"
-        hint="Printable overview of saved items, applications, and threads."
-        right={
-          <PillButton
-            variant="ghost"
-            withIcon={false}
-            onClick={() => toast("PDF export is not enabled in this edition.", "info")}
-          >
-            Generate
-          </PillButton>
-        }
-      />
-      <Row
-        label="Export deadlines as CSV"
-        hint="Spreadsheet copy of saved programmes, scholarships, and deadlines."
-        right={
-          <PillButton
-            variant="ghost"
-            withIcon={false}
-            onClick={() => toast("CSV export is not enabled in this edition.", "info")}
-          >
-            Download
-          </PillButton>
-        }
-      />
-      <Row
-        label="Frequently asked questions"
-        hint="Review what data is stored for your account and how it is protected."
-        right={
-          <a
-            href="#/faq"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--oxford)] hover:underline"
-          >
-            Read FAQ <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
-          </a>
-        }
-      />
-    </SectionShell>
-  );
-}
+      for (const pa of dossier.programApplications ?? []) {
+        rows.push([
+          "Program Application",
+          pa.program?.name ?? "Degree Programme",
+          pa.program?.university?.name ?? "",
+          pa.status ?? "",
+          pa.program?.applicationDeadline ?? "",
+          pa.createdAt ?? "",
+          pa.program?.id ? `#/programs/${pa.program.id}` : "",
+        ]);
+      }
 
-function Danger() {
-  const { signOut } = useSession();
-  const toast = useToast();
-  const [showOut, setShowOut] = useState(false);
-  const [showDeact, setShowDeact] = useState(false);
-  const [showDel, setShowDel] = useState(false);
+      for (const sa of dossier.scholarshipApplications ?? []) {
+        rows.push([
+          "Scholarship Application",
+          sa.scholarship?.title ?? "Scholarship",
+          sa.scholarship?.funder ?? "",
+          sa.status ?? "",
+          sa.scholarship?.deadline ?? "",
+          sa.createdAt ?? "",
+          sa.scholarship?.id ? `#/scholarships/${sa.scholarship.id}` : "",
+        ]);
+      }
 
-  return (
-    <SectionShell
-      title="Danger zone"
-      sub="Session sign-out and irreversible account lifecycle actions."
-      badge="Caution"
-      save={false}
-    >
-      <div
-        className="flex items-start gap-3 rounded-2xl border p-4 text-xs"
-        style={{
-          borderColor: "color-mix(in srgb, var(--oxblood) 30%, transparent)",
-          background: "color-mix(in srgb, var(--oxblood) 7%, var(--paper-raised))",
-          color: "var(--oxblood)",
-        }}
-      >
-        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-        <span>
-          Account deactivation and permanent deletion are restricted to administrator requests in this release.
-        </span>
-      </div>
-
-      <Row
-        label="Sign out of session"
-        hint="Ends your active session on this browser."
-        right={
-          <PillButton variant="ghost" withIcon={false} onClick={() => setShowOut(true)}>
-            Sign out
-          </PillButton>
-        }
-      />
-      <Row
-        label="Deactivate account"
-        hint="Temporarily hide your public profile and pause active listings."
-        right={
-          <button
-            type="button"
-            onClick={() => setShowDeact(true)}
-            className="rounded-full border px-4 py-2 text-xs font-semibold transition-colors"
-            style={{ borderColor: "var(--oxblood)", color: "var(--oxblood)" }}
-          >
-            Deactivate
-          </button>
-        }
-      />
-      <Row
-        label="Delete account permanently"
-        hint="Remove your profile, applications, and direct messages permanently."
-        right={
-          <button
-            type="button"
-            onClick={() => setShowDel(true)}
-            className="rounded-full border px-4 py-2 text-xs font-semibold transition-colors"
-            style={{ borderColor: "var(--oxblood)", color: "var(--oxblood)" }}
-          >
-            Delete account
-          </button>
-        }
-      />
-
-      <Confirm
-        open={showOut}
-        onClose={() => setShowOut(false)}
-        onConfirm={() => {
-          signOut();
-          window.location.hash = "#/";
-        }}
-        title="Sign out now?"
-        body="You will need to sign in again to access your dashboard and private messages."
-        confirmLabel="Sign out"
-        danger
-      />
-      <Confirm
-        open={showDeact}
-        onClose={() => setShowDeact(false)}
-        onConfirm={() => toast("Deactivation is not enabled in this edition.", "info")}
-        title="Deactivate your account?"
-        body="Please contact platform support to request account deactivation."
-        confirmLabel="Acknowledge"
-        danger
-      />
-      <Confirm
-        open={showDel}
-        onClose={() => setShowDel(false)}
-        onConfirm={() => toast("Self-service deletion is not enabled in this edition.", "info")}
-        title="Delete your account permanently?"
-        body="Please contact platform support to submit a permanent deletion request."
-        confirmLabel="Acknowledge"
-        danger
-      />
-    </SectionShell>
-  );
-}
-
-function Applications() {
-  const [autoFill, setAutoFill] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("in.app.autoFill") ?? "true");
-    } catch {
-      return true;
-    }
-  });
-  const [savedRefs, setSavedRefs] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("in.app.savedRefs") ?? "true");
-    } catch {
-      return true;
-    }
-  });
-  const [defaultStatement, setDefaultStatement] = useState(
-    () =>
-      localStorage.getItem("in.app.defaultStatement") ??
-      "Concise, methodologically clear, grounded in prior project work."
-  );
-  const toast = useToast();
-
-  const save = () => {
-    localStorage.setItem("in.app.autoFill", JSON.stringify(autoFill));
-    localStorage.setItem("in.app.savedRefs", JSON.stringify(savedRefs));
-    localStorage.setItem("in.app.defaultStatement", defaultStatement);
-    toast("Application defaults saved on this device", "ok");
-  };
-
-  return (
-    <SectionShell
-      title="Application defaults"
-      sub="Preferences used when starting a new programme or scholarship application."
-      badge="Saved on this device"
-      onSave={save}
-    >
-      <Row
-        label="Auto-fill identity & education"
-        hint="Prefill your saved background into new applications."
-        right={<Toggle checked={autoFill} onChange={setAutoFill} />}
-      />
-      <Row
-        label="Reuse academic references"
-        hint="Keep referee details available across applications unless overridden."
-        right={<Toggle checked={savedRefs} onChange={setSavedRefs} />}
-      />
-      <DField
-        label="Default statement style"
-        value={defaultStatement}
-        onChange={setDefaultStatement}
-        textarea
-      />
-    </SectionShell>
-  );
-}
-
-function Sentinel() {
-  const [active, setActive] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("in.sentinel.active") ?? "true");
-    } catch {
-      return true;
-    }
-  });
-  const [day, setDay] = useState<"Monday" | "Wednesday" | "Friday" | "Sunday">(
-    () => (localStorage.getItem("in.sentinel.day") as "Monday") ?? "Monday"
-  );
-  const [horizon, setHorizon] = useState<"7 days" | "14 days" | "30 days">(
-    () => (localStorage.getItem("in.sentinel.horizon") as "14 days") ?? "14 days"
-  );
-  const [include, setInclude] = useState({
-    programmes: true,
-    scholarships: true,
-    research: true,
-    webinars: false,
-  });
-  const toast = useToast();
-
-  const save = () => {
-    localStorage.setItem("in.sentinel.active", JSON.stringify(active));
-    localStorage.setItem("in.sentinel.day", day);
-    localStorage.setItem("in.sentinel.horizon", horizon);
-    toast("Sentinel preferences saved on this device", "ok");
-  };
-
-  return (
-    <SectionShell
-      title="Sentinel digest"
-      sub="Weekly bulletin of deadlines approaching across your saved items."
-      badge="Saved on this device"
-      onSave={save}
-    >
-      <Row
-        label="Subscribe to Sentinel"
-        hint="Receive a structured deadline briefing on your chosen day."
-        right={<Toggle checked={active} onChange={setActive} />}
-      />
-      <Row
-        label="Delivery day"
-        right={
-          <Seg
-            value={day}
-            options={["Monday", "Wednesday", "Friday", "Sunday"] as const}
-            onChange={setDay}
-          />
-        }
-      />
-      <Row
-        label="Look-ahead window"
-        right={
-          <Seg
-            value={horizon}
-            options={["7 days", "14 days", "30 days"] as const}
-            onChange={setHorizon}
-          />
-        }
-      />
-      <div className="pt-2">
-        <div className="mb-2 text-xs font-semibold text-[var(--ink-faint)]">
-          Include in digest
-        </div>
-        {(["programmes", "scholarships", "research", "webinars"] as const).map((k) => (
-          <Row
-            key={k}
-            label={k[0].toUpperCase() + k.slice(1)}
-            right={
-              <Toggle
-                checked={include[k]}
-                onChange={(b) => setInclude({ ...include, [k]: b })}
-              />
-            }
-          />
-        ))}
-      </div>
-    </SectionShell>
-  );
-}
-
-function CounsellorPrefs() {
-  const [tone, setTone] = useState<"Academic" | "Direct" | "Encouraging">(
-    () => (localStorage.getItem("in.counsellor.tone") as "Academic") ?? "Academic"
-  );
-  const [length, setLength] = useState<"Brief" | "Standard" | "Detailed">(
-    () => (localStorage.getItem("in.counsellor.length") as "Standard") ?? "Standard"
-  );
-  const [cite, setCite] = useState(true);
-  const [memory, setMemory] = useState(true);
-  const toast = useToast();
-
-  const save = () => {
-    localStorage.setItem("in.counsellor.tone", tone);
-    localStorage.setItem("in.counsellor.length", length);
-    toast("Counsellor preferences saved on this device", "ok");
-  };
-
-  return (
-    <SectionShell
-      title="Counsellor preferences"
-      sub="Customize how the academic advisor formats responses and citations."
-      badge="Saved on this device"
-      onSave={save}
-    >
-      <Row
-        label="Tone"
-        right={
-          <Seg
-            value={tone}
-            options={["Academic", "Direct", "Encouraging"] as const}
-            onChange={setTone}
-          />
-        }
-      />
-      <Row
-        label="Response length"
-        right={
-          <Seg
-            value={length}
-            options={["Brief", "Standard", "Detailed"] as const}
-            onChange={setLength}
-          />
-        }
-      />
-      <Row
-        label="Always cite catalogue sources"
-        hint="Link recommendations directly to university, programme, and scholarship entries."
-        right={<Toggle checked={cite} onChange={setCite} />}
-      />
-      <Row
-        label="Remember session context"
-        hint="Retain recent questions within your advisory conversation."
-        right={<Toggle checked={memory} onChange={setMemory} />}
-      />
-    </SectionShell>
-  );
-}
-
-function LabProfile() {
-  const toast = useToast();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [v, setV] = useState<FacultyProfileDto>({});
-  const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const p = await facultyProfileGet();
-      setV(p);
+      const csvBody = rows.map((r) => r.map(escapeCsvCell).join(",")).join("\r\n");
+      triggerBlobDownload(
+        `insightnest-deadlines-applications-${userId || "me"}.csv`,
+        csvBody,
+        "text/csv;charset=utf-8"
+      );
+      toast("Exported saved deadlines & applications CSV", "ok");
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Failed to load lab profile.");
+      toast(e instanceof ApiError ? e.message : "Could not export CSV.", "err");
     } finally {
-      setLoading(false);
+      setExportingCsv(false);
     }
-  }, []);
+  };
 
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  const save = async () => {
-    setBusy(true);
+  const handleDeactivate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDeactivateErr("");
+    if (!deactivatePw) {
+      setDeactivateErr("Confirm your current password to deactivate this account.");
+      return;
+    }
+    setDeactivateBusy(true);
     try {
-      const updated = await facultyProfilePut(v);
-      setV(updated);
-      toast("Lab profile saved", "ok");
-    } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Failed to save lab profile.", "err");
+      await usersDeactivate({ currentPassword: deactivatePw });
+      await logout();
+      toast("Your account has been deactivated", "info");
+      window.location.hash = "#/";
+    } catch (err) {
+      setDeactivateErr(err instanceof ApiError ? err.message : "Could not deactivate account.");
     } finally {
-      setBusy(false);
+      setDeactivateBusy(false);
     }
   };
 
   if (loading) {
     return (
-      <BezelCard>
-        <div className="space-y-4 py-4">
-          {[80, 60, 45].map((w) => (
-            <div
-              key={w}
-              className="h-4 rounded-full motion-safe:animate-pulse"
-              style={{ background: "var(--rule-strong)", width: `${w}%`, opacity: 0.55 }}
-            />
-          ))}
-        </div>
-      </BezelCard>
+      <main className="mx-auto max-w-[1280px] px-5 pb-24 pt-28 sm:px-8">
+        <BezelCard innerClassName="p-8">
+          <div className="space-y-4 motion-safe:animate-pulse" aria-busy="true">
+            <div className="h-4 w-36 rounded-full bg-[var(--paper-deep)]" />
+            <div className="h-8 w-72 rounded-xl bg-[var(--paper-deep)]" />
+            <div className="h-4 w-2/3 rounded-lg bg-[var(--paper-deep)]" />
+          </div>
+        </BezelCard>
+      </main>
     );
   }
 
-  if (error) {
+  if (loadError || !draft) {
     return (
-      <CleanEmptyState
-        title="Could not load lab profile"
-        description={error}
-        action={
-          <PillButton variant="ghost" onClick={load}>
-            Retry
-          </PillButton>
-        }
-      />
-    );
-  }
-
-  return (
-    <SectionShell
-      title="Lab profile"
-      sub="Public academic details shown on your Faculty Hub and project cards."
-      badge="Synced with server"
-      saving={busy}
-      onSave={save}
-    >
-      <DGrid>
-        <DField
-          label="Area of expertise"
-          value={v.expertise ?? ""}
-          onChange={(t) => setV({ ...v, expertise: t })}
-        />
-        <DField
-          label="Department"
-          value={v.department ?? ""}
-          onChange={(t) => setV({ ...v, department: t })}
-        />
-      </DGrid>
-      <DGrid>
-        <DField
-          label="Website"
-          value={v.website ?? ""}
-          onChange={(t) => setV({ ...v, website: t })}
-        />
-        <DField
-          label="LinkedIn"
-          value={v.linkedIn ?? ""}
-          onChange={(t) => setV({ ...v, linkedIn: t })}
-        />
-      </DGrid>
-      <DField
-        label="Short biography"
-        value={v.bio ?? ""}
-        onChange={(t) => setV({ ...v, bio: t })}
-        textarea
-      />
-      <DField
-        label="Research interests (comma-separated)"
-        value={v.researchInterests ?? ""}
-        onChange={(t) => setV({ ...v, researchInterests: t })}
-      />
-      <DField
-        label="Courses taught"
-        value={v.taughtCourses ?? ""}
-        onChange={(t) => setV({ ...v, taughtCourses: t })}
-      />
-    </SectionShell>
-  );
-}
-
-function ExamDefaults() {
-  const [length, setLength] = useState<"30 min" | "60 min" | "90 min">("60 min");
-  const [grading, setGrading] = useState<"5-point" | "Pass/Fail" | "Letter">("5-point");
-  const [anonymous, setAnonymous] = useState(true);
-  const [carry, setCarry] = useState(true);
-  return (
-    <SectionShell
-      title="Examination defaults"
-      sub="Default screening template preferences for new lab openings."
-      badge="Saved on this device"
-    >
-      <Row
-        label="Screening length"
-        right={
-          <Seg value={length} options={["30 min", "60 min", "90 min"] as const} onChange={setLength} />
-        }
-      />
-      <Row
-        label="Grading scheme"
-        right={
-          <Seg
-            value={grading}
-            options={["5-point", "Pass/Fail", "Letter"] as const}
-            onChange={setGrading}
-          />
-        }
-      />
-      <Row
-        label="Anonymous review"
-        hint="Hide applicant names during initial screening."
-        right={<Toggle checked={anonymous} onChange={setAnonymous} />}
-      />
-      <Row
-        label="Reuse template across openings"
-        hint="Carry your default question set onto new research projects."
-        right={<Toggle checked={carry} onChange={setCarry} />}
-      />
-      <div className="pt-2">
-        <a
-          href="#/researcher?tab=exam"
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)] hover:underline"
-        >
-          Edit screening question set <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
-        </a>
-      </div>
-    </SectionShell>
-  );
-}
-
-function AutoDecline() {
-  const [enabled, setEnabled] = useState(true);
-  const [minGpa, setMinGpa] = useState("3.20");
-  const [gapYears, setGapYears] = useState("3");
-  const [requireRefs, setRequireRefs] = useState(true);
-  const [requireAbstract, setRequireAbstract] = useState(false);
-
-  return (
-    <SectionShell
-      title="Auto-decline policy"
-      sub="Pre-screening preferences applied to incoming collaboration requests."
-      badge="Saved on this device"
-    >
-      <Row
-        label="Auto-decline ineligible candidates"
-        hint="Send a polite status notice when baseline criteria are not met."
-        right={<Toggle checked={enabled} onChange={setEnabled} />}
-      />
-      <DGrid>
-        <DField label="Minimum GPA (or equivalent)" value={minGpa} onChange={setMinGpa} />
-        <DField label="Maximum gap years since last degree" value={gapYears} onChange={setGapYears} />
-      </DGrid>
-      <Row
-        label="Require two academic referees"
-        right={<Toggle checked={requireRefs} onChange={setRequireRefs} />}
-      />
-      <Row
-        label="Require a 300-word abstract"
-        right={<Toggle checked={requireAbstract} onChange={setRequireAbstract} />}
-      />
-    </SectionShell>
-  );
-}
-
-function Hours() {
-  const [slots, setSlots] = useState([
-    { d: "Monday", at: "Unavailable", open: false },
-    { d: "Tuesday", at: "14:00 to 16:00 CET", open: true },
-    { d: "Wednesday", at: "Unavailable", open: false },
-    { d: "Thursday", at: "11:00 to 12:30 CET", open: true },
-    { d: "Friday", at: "10:00 to 11:30 CET", open: true },
-  ]);
-
-  return (
-    <SectionShell
-      title="Office hours"
-      sub="Weekly windows when prospective candidates may book an introductory conversation."
-      badge="Saved on this device"
-    >
-      <ul className="divide-y divide-[var(--rule)]">
-        {slots.map((s, idx) => (
-          <li key={s.d} className="flex flex-wrap items-center justify-between gap-3 py-3.5 text-sm">
-            <div>
-              <div className="font-semibold text-[var(--ink)]">{s.d}</div>
-              <div className="text-xs text-[var(--ink-soft)]">{s.at}</div>
-            </div>
-            <Toggle
-              checked={s.open}
-              onChange={(checked) =>
-                setSlots((prev) =>
-                  prev.map((item, i) => (i === idx ? { ...item, open: checked } : item))
-                )
-              }
-            />
-          </li>
-        ))}
-      </ul>
-    </SectionShell>
-  );
-}
-
-function FacultyTeam() {
-  const team = [
-    { n: "Dr. Mariana Costa", r: "Co-PI", perms: "Edit openings, review requests" },
-    { n: "Dr. Lars Holmberg", r: "Postdoctoral Fellow", perms: "Review requests" },
-    { n: "Yuki Tanaka", r: "PhD Candidate", perms: "View only" },
-  ];
-  return (
-    <SectionShell
-      title="Team & delegates"
-      sub="Lab members who assist with project updates and applicant screening."
-      badge="Preview only"
-      save={false}
-    >
-      <ul className="divide-y divide-[var(--rule)]">
-        {team.map((t) => (
-          <li key={t.n} className="flex flex-wrap items-center justify-between gap-3 py-3.5 text-sm">
-            <div>
-              <div className="font-semibold text-[var(--ink)]">{t.n}</div>
-              <div className="text-xs text-[var(--ink-soft)]">{t.r}</div>
-            </div>
-            <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-medium text-[var(--ink-soft)]">
-              {t.perms}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </SectionShell>
-  );
-}
-
-function Institution() {
-  const [v, setV] = useState(() => {
-    try {
-      const stored = localStorage.getItem("in.rep.institution");
-      if (stored) return JSON.parse(stored);
-    } catch {
-      // ignore
-    }
-    return {
-      name: "Trinity College, Cambridge",
-      short: "Trinity",
-      founded: "1546",
-      contact: "admissions@trin.cam.ac.uk",
-      desc: "A constituent college of the University of Cambridge.",
-    };
-  });
-  const toast = useToast();
-
-  const save = () => {
-    localStorage.setItem("in.rep.institution", JSON.stringify(v));
-    toast("Institution profile saved on this device", "ok");
-  };
-
-  return (
-    <SectionShell
-      title="Institution profile"
-      sub="Identity details displayed alongside your institutional listings."
-      badge="Saved on this device"
-      onSave={save}
-    >
-      <DGrid>
-        <DField label="Institution name" value={v.name} onChange={(t) => setV({ ...v, name: t })} />
-        <DField label="Short code" value={v.short} onChange={(t) => setV({ ...v, short: t })} />
-      </DGrid>
-      <DGrid>
-        <DField label="Founded" value={v.founded} onChange={(t) => setV({ ...v, founded: t })} />
-        <DField
-          label="Public contact"
-          value={v.contact}
-          onChange={(t) => setV({ ...v, contact: t })}
-        />
-      </DGrid>
-      <DField
-        label="Description"
-        value={v.desc}
-        onChange={(t) => setV({ ...v, desc: t })}
-        textarea
-      />
-    </SectionShell>
-  );
-}
-
-function ListingsPolicy() {
-  const [autoPub, setAutoPub] = useState(false);
-  const [reqEditor, setReqEditor] = useState(true);
-  const [archive, setArchive] = useState("Archive after deadline");
-
-  return (
-    <SectionShell
-      title="Listings policy"
-      sub="Publishing defaults for programmes and scholarships managed by your office."
-      badge="Saved on this device"
-    >
-      <Row
-        label="Auto-publish new listings"
-        hint="Publish immediately instead of starting in draft state."
-        right={<Toggle checked={autoPub} onChange={setAutoPub} />}
-      />
-      <Row
-        label="Require editorial review"
-        hint="Hold new listings for review before public listing."
-        right={<Toggle checked={reqEditor} onChange={setReqEditor} />}
-      />
-      <Row
-        label="After deadline passes"
-        right={
-          <Seg
-            value={archive}
-            options={["Archive after deadline", "Keep visible", "Unpublish"] as const}
-            onChange={setArchive}
-          />
-        }
-      />
-    </SectionShell>
-  );
-}
-
-function Brand() {
-  const toast = useToast();
-  return (
-    <SectionShell
-      title="Brand assets"
-      sub="Institutional crests and banner images shown on university listings."
-      badge="Preview only"
-      save={false}
-    >
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        {[
-          { l: "Crest (SVG)", file: "institution-crest.svg" },
-          { l: "Wordmark", file: "institution-wordmark.svg" },
-          { l: "Primary campus banner", file: "campus-primary.jpg" },
-          { l: "Secondary banner", file: "campus-secondary.jpg" },
-        ].map((b) => (
-          <figure key={b.l} className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-3">
-            <div className="flex aspect-[4/3] items-center justify-center rounded-xl bg-[var(--paper-deep)]">
-              <span className="text-xl font-bold text-[var(--ink-faint)]">IN</span>
-            </div>
-            <div className="mt-2 truncate text-xs font-medium text-[var(--ink)]">{b.l}</div>
-            <div className="truncate text-[11px] text-[var(--ink-faint)]">{b.file}</div>
-            <button
-              type="button"
-              onClick={() => toast("Asset uploads are not enabled in this edition.", "info")}
-              className="mt-2 rounded-full border border-[var(--rule-strong)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ink-soft)]"
-            >
-              Replace
-            </button>
-          </figure>
-        ))}
-      </div>
-    </SectionShell>
-  );
-}
-
-function RepTeam() {
-  const team = [
-    { n: "Dr. H. Rosenthal", r: "Director of Admissions", perms: "Owner" },
-    { n: "Sarah Knight", r: "Outreach Officer", perms: "Edit listings, reply to enquiries" },
-    { n: "James Bartlett", r: "Scholarships Officer", perms: "Manage scholarships" },
-  ];
-  return (
-    <SectionShell
-      title="Admissions team"
-      sub="Staff members who manage programmes and candidate enquiries."
-      badge="Preview only"
-      save={false}
-    >
-      <ul className="divide-y divide-[var(--rule)]">
-        {team.map((t) => (
-          <li key={t.n} className="flex flex-wrap items-center justify-between gap-3 py-3.5 text-sm">
-            <div>
-              <div className="font-semibold text-[var(--ink)]">{t.n}</div>
-              <div className="text-xs text-[var(--ink-soft)]">{t.r}</div>
-            </div>
-            <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-medium text-[var(--ink-soft)]">
-              {t.perms}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </SectionShell>
-  );
-}
-
-function EditorProfile() {
-  const { session } = useSession();
-  const [v, setV] = useState({
-    name: session.name,
-    title: "Platform Administrator",
-    byline: session.name
-      .split(" ")
-      .map((w) => w[0])
-      .join("")
-      .toUpperCase(),
-    signoff: "InsightNest Editorial Team",
-  });
-  return (
-    <SectionShell
-      title="Admin profile"
-      sub="Display signature used on administrative notices."
-      badge="Saved on this device"
-    >
-      <DGrid>
-        <DField label="Display name" value={v.name} onChange={(t) => setV({ ...v, name: t })} />
-        <DField label="Title" value={v.title} onChange={(t) => setV({ ...v, title: t })} />
-      </DGrid>
-      <DGrid>
-        <DField
-          label="Initials"
-          value={v.byline}
-          onChange={(t) => setV({ ...v, byline: t })}
-        />
-        <DField
-          label="Sign-off"
-          value={v.signoff}
-          onChange={(t) => setV({ ...v, signoff: t })}
-        />
-      </DGrid>
-    </SectionShell>
-  );
-}
-
-function Audit() {
-  const [prefs, setPrefs] = useState<Record<string, boolean>>({
-    "New university added": true,
-    "Listing edited by a representative": true,
-    "Listing unpublished": true,
-    "Forum thread flagged": true,
-    "User account suspended": true,
-    "Resource uploaded": false,
-    "Settings updated": true,
-  });
-
-  return (
-    <SectionShell
-      title="Audit subscriptions"
-      sub="Choose which platform governance events trigger alerts."
-      badge="Saved on this device"
-    >
-      {Object.entries(prefs).map(([label, checked]) => (
-        <Row
-          key={label}
-          label={label}
-          right={
-            <Toggle
-              checked={checked}
-              onChange={(val) => setPrefs((prev) => ({ ...prev, [label]: val }))}
-            />
+      <main className="mx-auto max-w-[1280px] px-5 pb-24 pt-28 sm:px-8">
+        <CleanEmptyState
+          title="Could not load account settings"
+          description={loadError || "Please check your connection and try again."}
+          action={
+            <PillButton variant="primary" withIcon={false} onClick={loadSettings}>
+              Retry
+            </PillButton>
           }
         />
-      ))}
-    </SectionShell>
+      </main>
+    );
+  }
+
+  const displayName = draft.fullName.trim() || session.name || "Scholar";
+  const initials = getAcademicInitials(displayName);
+  const completeness = computeCompleteness(draft, session.role);
+  const normalizedOrcid = cleanOrcidInput(draft.orcidId);
+  const orcidValid = Boolean(normalizedOrcid && ORCID_RE.test(normalizedOrcid));
+
+  return (
+    <main className="pb-24">
+      <PageIntro
+        kicker={`${session.role} Workspace`}
+        title="Account & workspace settings"
+        lede="Manage your scholarly dossier, verified research identifiers, notification cadence, privacy rules, and portable account data."
+        meta={isDirty ? "Unsaved changes" : "Synced with server"}
+      />
+
+      <section className="mx-auto grid max-w-[1280px] grid-cols-12 gap-6 px-5 sm:px-8 lg:gap-8">
+        {/* Left Navigation & Completeness Sidebar */}
+        <aside className="sticky-rail col-span-12 space-y-4 lg:col-span-3">
+          <BezelCard innerClassName="p-5">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[color-mix(in_srgb,var(--oxford)_26%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_10%,var(--paper-deep))] font-mono text-base font-semibold tracking-tight text-[var(--oxford)]">
+                {initials}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-semibold text-[var(--ink)]">
+                  {displayName}
+                </div>
+                <div className="mt-0.5 break-all font-mono text-[11.5px] leading-snug text-[var(--ink-faint)]">
+                  {email}
+                </div>
+              </div>
+            </div>
+
+            {/* Scholarly Profile Completeness Meter */}
+            <div className="mt-4 border-t border-[var(--rule)] pt-4">
+              <div className="flex items-baseline justify-between gap-2 text-xs">
+                <span className="font-medium text-[var(--ink-soft)]">Dossier completeness</span>
+                <span className="font-mono font-semibold tabular-nums text-[var(--oxford)]">
+                  {completeness.pct}%
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--paper-deep)]">
+                <div
+                  className="h-full rounded-full bg-[var(--oxford)] transition-all duration-300"
+                  style={{ width: `${completeness.pct}%` }}
+                />
+              </div>
+              <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--ink-faint)]">
+                {completeness.hint}
+              </p>
+            </div>
+
+            <div className="mt-4 flex items-center justify-between border-t border-[var(--rule)] pt-3.5">
+              <a
+                href="#/profile/me"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)] hover:underline"
+              >
+                <span>View public dossier</span>
+                <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </a>
+              {isDirty && (
+                <span className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-deep))] px-2 py-0.5 font-mono text-[10.5px] font-medium text-[var(--oxford)]">
+                  Edited
+                </span>
+              )}
+            </div>
+          </BezelCard>
+
+          {/* Mobile horizontal section tabs */}
+          <div className="lg:hidden">
+            <ScrollableTabRow ariaLabel="Settings sections">
+              {SECTIONS.map((sec) => {
+                const isAct = active === sec.id;
+                const Icon = sec.icon;
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isAct}
+                    onClick={() => selectSection(sec.id)}
+                    className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-all ${
+                      isAct
+                        ? "bg-[var(--paper-elevated)] text-[var(--oxford)] ring-1 ring-[color-mix(in_srgb,var(--oxford)_40%,var(--rule-strong))]"
+                        : "bg-[var(--paper-raised)] text-[var(--ink-soft)] ring-1 ring-[var(--rule)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>{sec.shortLabel}</span>
+                  </button>
+                );
+              })}
+            </ScrollableTabRow>
+          </div>
+
+          {/* Desktop vertical navigation */}
+          <BezelCard className="hidden lg:block" innerClassName="p-2.5">
+            <nav aria-label="Settings sections">
+              <ul className="space-y-1">
+                {SECTIONS.map((sec) => {
+                  const isAct = active === sec.id;
+                  const Icon = sec.icon;
+                  return (
+                    <li key={sec.id}>
+                      <button
+                        type="button"
+                        aria-current={isAct ? "page" : undefined}
+                        onClick={() => selectSection(sec.id)}
+                        className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition-colors ${
+                          isAct
+                            ? "bg-[color-mix(in_srgb,var(--oxford)_11%,var(--paper-elevated))] text-[var(--oxford)]"
+                            : "text-[var(--ink-soft)] hover:bg-[var(--paper-deep)] hover:text-[var(--ink)]"
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2.5">
+                          <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          <span>{sec.label}</span>
+                        </span>
+                        {isAct && (
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--oxford)]"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </nav>
+          </BezelCard>
+        </aside>
+
+        {/* Right Active Section Panel */}
+        <div className="col-span-12 space-y-6 lg:col-span-9">
+          {validationError && (
+            <div
+              role="alert"
+              className="rounded-2xl border border-[color-mix(in_srgb,var(--oxblood)_35%,var(--rule))] bg-[color-mix(in_srgb,var(--oxblood)_9%,var(--paper-raised))] px-4 py-3 text-sm font-medium text-[var(--oxblood)]"
+            >
+              {validationError}
+            </div>
+          )}
+
+          {active === "profile" && (
+            <SettingsPanel
+              title="Profile & Dossier"
+              subtitle="Academic identity, institutional affiliation, and role-specific CV records displayed on your dossier."
+              isDirty={isDirty}
+              saving={saving}
+              onRevert={handleRevert}
+              onSave={handleSave}
+            >
+              <DGrid>
+                <DField
+                  label="Full name"
+                  required
+                  value={draft.fullName}
+                  onChange={(v) => setDraft({ ...draft, fullName: v })}
+                  placeholder="Dr. Farhan Rahman"
+                  hint="Updates your navigation header and authored publications immediately on save."
+                />
+                <div className="space-y-1.5">
+                  <span className="block text-[13px] font-medium text-[var(--ink-soft)]">
+                    Verified email address
+                  </span>
+                  <div className="flex min-h-[42px] items-center justify-between gap-2 rounded-xl bg-[var(--paper-deep)] px-3.5 py-2 ring-1 ring-[var(--rule)]">
+                    <span className="break-all font-mono text-xs text-[var(--ink)]">{email}</span>
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--moss)_12%,var(--paper-raised))] px-2 py-0.5 text-[11px] font-semibold text-[var(--moss)]">
+                      <CheckCircle2 className="h-3 w-3" strokeWidth={2} />
+                      Verified
+                    </span>
+                  </div>
+                  <p className="text-xs text-[var(--ink-faint)]">
+                    Primary login and institutional verification address.
+                  </p>
+                </div>
+              </DGrid>
+
+              <DGrid>
+                <DField
+                  label="Academic title or standing"
+                  value={draft.academicTitle}
+                  onChange={(v) => setDraft({ ...draft, academicTitle: v })}
+                  placeholder={
+                    session.role === "Faculty"
+                      ? "Associate Professor of Computer Science"
+                      : session.role === "Funder"
+                      ? "Senior Program Officer"
+                      : session.role === "Rep"
+                      ? "Director of Graduate Admissions"
+                      : "MSc Applicant / Final-Year BSc Scholar"
+                  }
+                />
+                <DField
+                  label="Primary institution"
+                  value={draft.institution}
+                  onChange={(v) => setDraft({ ...draft, institution: v })}
+                  placeholder="Bangladesh University of Engineering and Technology (BUET)"
+                />
+              </DGrid>
+
+              <DField
+                label="Department, lab, or division"
+                value={draft.department}
+                onChange={(v) => setDraft({ ...draft, department: v })}
+                placeholder="Department of Computer Science & Engineering"
+              />
+
+              <DField
+                label={
+                  session.role === "Admin"
+                    ? "Editorial governance & stewardship biography"
+                    : "Scholarly biography & statement"
+                }
+                textarea
+                value={draft.bio}
+                onChange={(v) => setDraft({ ...draft, bio: v })}
+                placeholder="Summarize your research agenda, methodological focus, or institutional mandate..."
+              />
+
+              {/* Role-Specific Persisted Fields */}
+              {session.role === "Learner" && (
+                <div className="space-y-5 border-t border-[var(--rule)] pt-6">
+                  <div>
+                    <h3 className="serif text-lg font-medium text-[var(--ink)]">
+                      Applicant academic record
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[var(--ink-soft)]">
+                      Used across your public CV, AI Counsellor context, and one-click programme applications.
+                    </p>
+                  </div>
+                  <DGrid>
+                    <DField
+                      label="Nationality"
+                      value={draft.nationality}
+                      onChange={(v) => setDraft({ ...draft, nationality: v })}
+                      placeholder="Bangladeshi"
+                    />
+                    <DField
+                      label="CGPA / Academic standing"
+                      value={draft.cgpa}
+                      onChange={(v) => setDraft({ ...draft, cgpa: v })}
+                      placeholder="3.88 / 4.00"
+                    />
+                  </DGrid>
+                  <DGrid>
+                    <DField
+                      label="English proficiency (IELTS / TOEFL)"
+                      value={draft.ieltsScore}
+                      onChange={(v) => setDraft({ ...draft, ieltsScore: v })}
+                      placeholder="IELTS 8.0 (L 8.5, R 8.5, W 7.5, S 7.5)"
+                    />
+                    <DField
+                      label="Research interests & co-curriculars"
+                      value={draft.hobbies}
+                      onChange={(v) => setDraft({ ...draft, hobbies: v })}
+                      placeholder="Comma-separated, e.g. Hydrological ML, Open Datasets, Scientific Computing"
+                    />
+                  </DGrid>
+                  <DField
+                    label="Education history"
+                    textarea
+                    value={draft.educationHistory}
+                    onChange={(v) => setDraft({ ...draft, educationHistory: v })}
+                    placeholder="B.Sc. in Computer Science & Engineering, BUET (2022 - 2026)"
+                  />
+                  <DField
+                    label="Research projects & thesis work"
+                    textarea
+                    value={draft.projects}
+                    onChange={(v) => setDraft({ ...draft, projects: v })}
+                    placeholder="Undergraduate thesis or open-source research contributions..."
+                  />
+                  <DField
+                    label="Publications & preprints (one citation per line)"
+                    textarea
+                    value={draft.learnerPublications}
+                    onChange={(v) => setDraft({ ...draft, learnerPublications: v })}
+                    placeholder="Jahan, N. et al. (2026). Sensor calibration for urban flood forecasting. arXiv preprint."
+                  />
+                </div>
+              )}
+
+              {session.role === "Faculty" && (
+                <div className="space-y-5 border-t border-[var(--rule)] pt-6">
+                  <div>
+                    <h3 className="serif text-lg font-medium text-[var(--ink)]">
+                      Supervision, lab & bibliography
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[var(--ink-soft)]">
+                      Displayed on your Faculty Hub and public academic CV. Existing publications are preserved on every save.
+                    </p>
+                  </div>
+                  <SettingRow
+                    label="Accepting graduate students"
+                    hint="Show an emerald intake badge on the Faculty Directory and your dossier."
+                    right={
+                      <SwitchToggle
+                        checked={draft.acceptingStudents}
+                        onChange={(b) => setDraft({ ...draft, acceptingStudents: b })}
+                        label="Accepting graduate students"
+                      />
+                    }
+                  />
+                  <DGrid>
+                    <DField
+                      label="Supervision intake note"
+                      value={draft.intakeNote}
+                      onChange={(v) => setDraft({ ...draft, intakeNote: v })}
+                      placeholder="Recruiting 2 MSc/PhD students for Autumn 2027"
+                    />
+                    <DField
+                      label="Office hours (include timezone)"
+                      value={draft.officeHours}
+                      onChange={(v) => setDraft({ ...draft, officeHours: v })}
+                      placeholder="Tuesdays 15:00-17:00 UTC+6"
+                    />
+                  </DGrid>
+                  <DGrid>
+                    <DField
+                      label="Primary expertise"
+                      value={draft.expertise}
+                      onChange={(v) => setDraft({ ...draft, expertise: v })}
+                      placeholder="Statistical Machine Learning & Climate Informatics"
+                    />
+                    <DField
+                      label="Research keywords"
+                      value={draft.researchInterests}
+                      onChange={(v) => setDraft({ ...draft, researchInterests: v })}
+                      placeholder="Comma-separated, e.g. Causal Inference, Spatio-Temporal Modelling"
+                    />
+                  </DGrid>
+                  <DField
+                    label="Taught courses"
+                    textarea
+                    value={draft.taughtCourses}
+                    onChange={(v) => setDraft({ ...draft, taughtCourses: v })}
+                    placeholder="CSE 471: Statistical Learning; CSE 604: Probabilistic Graphical Models"
+                  />
+                  <DField
+                    label="Selected publications (one reference per line)"
+                    textarea
+                    value={draft.facultyPublications}
+                    onChange={(v) => setDraft({ ...draft, facultyPublications: v })}
+                    placeholder="Rahman, F. & Akter, S. (2025). Calibrated ensemble flood forecasting. Water Resources Research."
+                  />
+                </div>
+              )}
+
+              {session.role === "Funder" && (
+                <div className="space-y-5 border-t border-[var(--rule)] pt-6">
+                  <div>
+                    <h3 className="serif text-lg font-medium text-[var(--ink)]">
+                      Philanthropy & grantmaking mandate
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[var(--ink-soft)]">
+                      Shared with principal investigators when you unlock NDA dossiers or award milestone tranches.
+                    </p>
+                  </div>
+                  <DGrid>
+                    <DField
+                      label="Foundation or grantmaking organization"
+                      value={draft.funderOrganization}
+                      onChange={(v) => setDraft({ ...draft, funderOrganization: v })}
+                      placeholder="Bengal Climate & Science Initiative"
+                    />
+                    <DField
+                      label="Typical grant ticket range"
+                      value={draft.funderTicketRange}
+                      onChange={(v) => setDraft({ ...draft, funderTicketRange: v })}
+                      placeholder="$5,000 - $50,000 USD"
+                    />
+                  </DGrid>
+                  <DField
+                    label="Priority funding focus areas"
+                    textarea
+                    value={draft.funderFocusAreas}
+                    onChange={(v) => setDraft({ ...draft, funderFocusAreas: v })}
+                    placeholder="Climate adaptation, open-hardware diagnostics, public health, reproducible AI"
+                  />
+                </div>
+              )}
+
+              {session.role === "Rep" && (
+                <div className="space-y-5 border-t border-[var(--rule)] pt-6">
+                  <div>
+                    <h3 className="serif text-lg font-medium text-[var(--ink)]">
+                      Represented university & admissions desk
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[var(--ink-soft)]">
+                      Scopes your Representative Portal programmes and applicant review queue.
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="rep-uni-select"
+                      className="block text-[13px] font-medium text-[var(--ink-soft)]"
+                    >
+                      Represented university
+                    </label>
+                    <select
+                      id="rep-uni-select"
+                      value={draft.representedUniversityId ?? ""}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          representedUniversityId: e.target.value ? Number(e.target.value) : null,
+                        })
+                      }
+                      className="w-full rounded-xl bg-[var(--paper)] px-3.5 py-2.5 text-[16px] text-[var(--ink)] ring-1 ring-[var(--rule-strong)] focus:outline-none focus:ring-2 focus:ring-[var(--oxford)] sm:text-sm"
+                    >
+                      <option value="">Unassigned (select university)</option>
+                      {universities.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} ({u.country})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <DGrid>
+                    <DField
+                      label="Admissions office hours"
+                      value={draft.officeHours}
+                      onChange={(v) => setDraft({ ...draft, officeHours: v })}
+                      placeholder="Mon-Thu 10:00-16:00 UTC+6"
+                    />
+                    <DField
+                      label="Current admissions cycle note"
+                      value={draft.intakeNote}
+                      onChange={(v) => setDraft({ ...draft, intakeNote: v })}
+                      placeholder="Autumn 2027 international scholarship applications open"
+                    />
+                  </DGrid>
+                </div>
+              )}
+
+              {session.role === "Admin" && (
+                <div className="space-y-4 border-t border-[var(--rule)] pt-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="serif text-lg font-medium text-[var(--ink)]">
+                        Editorial & governance desk
+                      </h3>
+                      <p className="mt-0.5 text-xs text-[var(--ink-soft)]">
+                        Configure administrative desk hours and jump to catalogue governance.
+                      </p>
+                    </div>
+                    <PillLink href="#/admin" variant="ghost">
+                      Open Admin Portal
+                    </PillLink>
+                  </div>
+                  <DField
+                    label="Governance desk hours"
+                    value={draft.officeHours}
+                    onChange={(v) => setDraft({ ...draft, officeHours: v })}
+                    placeholder="Daily 09:00-18:00 UTC"
+                  />
+                </div>
+              )}
+            </SettingsPanel>
+          )}
+
+          {active === "identifiers" && (
+            <SettingsPanel
+              title="Scholarly IDs & Links"
+              subtitle="Attach persistent researcher identifiers and verified external repositories to your public dossier."
+              isDirty={isDirty}
+              saving={saving}
+              onRevert={handleRevert}
+              onSave={handleSave}
+            >
+              <div className="space-y-2">
+                <label
+                  htmlFor="settings-orcid"
+                  className="block text-[13px] font-medium text-[var(--ink-soft)]"
+                >
+                  ORCID iD
+                </label>
+                <input
+                  id="settings-orcid"
+                  type="text"
+                  value={draft.orcidId}
+                  onChange={(e) => setDraft({ ...draft, orcidId: e.target.value })}
+                  placeholder="0000-0002-1825-0097"
+                  className="w-full rounded-xl bg-[var(--paper)] px-3.5 py-2.5 font-mono text-[16px] text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:outline-none focus:ring-2 focus:ring-[var(--oxford)] sm:text-sm"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <p className="text-xs text-[var(--ink-faint)]">
+                    16-digit ISO identifier (`0000-0000-0000-0000`) or full `https://orcid.org/...` URL.
+                  </p>
+                  {orcidValid && <OrcidBadge orcid={normalizedOrcid} />}
+                  {normalizedOrcid && !orcidValid && (
+                    <span className="font-mono text-xs text-[var(--oxblood)]">
+                      Expected format: 0000-0002-1825-0097
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <DGrid>
+                <DField
+                  label="Google Scholar profile URL"
+                  type="url"
+                  value={draft.googleScholarUrl}
+                  onChange={(v) => setDraft({ ...draft, googleScholarUrl: v })}
+                  placeholder="https://scholar.google.com/citations?user=..."
+                />
+                <DField
+                  label="GitHub, Zenodo, or OSF URL"
+                  type="url"
+                  value={draft.githubUrl}
+                  onChange={(v) => setDraft({ ...draft, githubUrl: v })}
+                  placeholder="https://github.com/username"
+                />
+              </DGrid>
+
+              <DGrid>
+                <DField
+                  label="Personal or lab website"
+                  type="url"
+                  value={draft.websiteUrl}
+                  onChange={(v) => setDraft({ ...draft, websiteUrl: v })}
+                  placeholder="https://lab.example.edu"
+                />
+                <DField
+                  label="LinkedIn URL"
+                  type="url"
+                  value={draft.linkedInUrl}
+                  onChange={(v) => setDraft({ ...draft, linkedInUrl: v })}
+                  placeholder="https://www.linkedin.com/in/username"
+                />
+              </DGrid>
+            </SettingsPanel>
+          )}
+
+          {active === "preferences" && (
+            <SettingsPanel
+              title="Notifications & Workspace"
+              subtitle="Configure reading theme, Deadline Sentinel horizon, digest cadence, and role workflow defaults."
+              isDirty={isDirty}
+              saving={saving}
+              onRevert={handleRevert}
+              onSave={handleSave}
+            >
+              <SettingRow
+                label="Interface appearance"
+                hint={`Active canvas: ${theme === "dark" ? "Obsidian Athenaeum (Dark)" : "Porcelain Studio (Light)"}. Applied immediately on this device.`}
+                right={
+                  <SegmentedControl<ThemeMode>
+                    value={themeMode}
+                    options={[
+                      { value: "light", label: "Light" },
+                      { value: "dark", label: "Dark" },
+                      { value: "system", label: "System" },
+                    ]}
+                    onChange={setThemeMode}
+                  />
+                }
+              />
+
+              <SettingRow
+                label="In-app notifications"
+                hint="Display unread badges and deliver activity alerts in the header notification feed."
+                right={
+                  <SwitchToggle
+                    checked={draft.preferences.inAppNotifications}
+                    onChange={(b) => updatePref("inAppNotifications", b)}
+                    label="In-app notifications"
+                  />
+                }
+              />
+
+              <SettingRow
+                label="Deadline Sentinel monitoring"
+                hint="Track approaching programme, scholarship, webinar, and grant deadlines from your saved items."
+                right={
+                  <SwitchToggle
+                    checked={draft.preferences.sentinelEnabled}
+                    onChange={(b) => updatePref("sentinelEnabled", b)}
+                    label="Deadline Sentinel monitoring"
+                  />
+                }
+              />
+
+              <SettingRow
+                label="Sentinel look-ahead window"
+                hint="How many days ahead Sentinel flags approaching deadlines as urgent."
+                right={
+                  <SegmentedControl<"7" | "14" | "30">
+                    value={String(draft.preferences.sentinelHorizonDays) as "7" | "14" | "30"}
+                    options={[
+                      { value: "7", label: "7 days" },
+                      { value: "14", label: "14 days" },
+                      { value: "30", label: "30 days" },
+                    ]}
+                    onChange={(v) => updatePref("sentinelHorizonDays", Number(v))}
+                  />
+                }
+              />
+
+              <SettingRow
+                label="Scheduled deadline digest"
+                hint="Single cadence control for automated Sentinel digest delivery."
+                right={
+                  <SegmentedControl<"WEEKLY" | "OFF">
+                    value={draft.preferences.digestCadence}
+                    options={[
+                      { value: "WEEKLY", label: "Weekly" },
+                      { value: "OFF", label: "Off" },
+                    ]}
+                    onChange={(v) => updatePref("digestCadence", v)}
+                  />
+                }
+              />
+
+              <div className="space-y-1 border-t border-[var(--rule)] pt-5">
+                <div className="pb-1 text-xs font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+                  Notification topics
+                </div>
+                <SettingRow
+                  label="Direct messages & supervisor enquiries"
+                  hint="Notify when a scholar, PI, funder, or admissions officer replies."
+                  right={
+                    <SwitchToggle
+                      checked={draft.preferences.notifyDirectMessages}
+                      onChange={(b) => updatePref("notifyDirectMessages", b)}
+                      label="Direct messages notifications"
+                    />
+                  }
+                />
+                <SettingRow
+                  label="Application & review status changes"
+                  hint="Notify when an application or lab join request changes status or requests info."
+                  right={
+                    <SwitchToggle
+                      checked={draft.preferences.notifyApplicationUpdates}
+                      onChange={(b) => updatePref("notifyApplicationUpdates", b)}
+                      label="Application updates notifications"
+                    />
+                  }
+                />
+                <SettingRow
+                  label="Community discussions & followers"
+                  hint="Notify on forum answers, accepted solutions, blog comments, and new followers."
+                  right={
+                    <SwitchToggle
+                      checked={draft.preferences.notifyCommunityActivity}
+                      onChange={(b) => updatePref("notifyCommunityActivity", b)}
+                      label="Community activity notifications"
+                    />
+                  }
+                />
+              </div>
+
+              {session.role === "Learner" && (
+                <div className="space-y-5 border-t border-[var(--rule)] pt-6">
+                  <div>
+                    <h3 className="serif text-lg font-medium text-[var(--ink)]">
+                      Applicant & AI Counsellor defaults
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[var(--ink-soft)]">
+                      Streamline programme applications and tailor AI advisor responses.
+                    </p>
+                  </div>
+                  <SettingRow
+                    label="Auto-fill applications from dossier"
+                    hint="Pre-populate education summary and statement starter in programme and scholarship drawers."
+                    right={
+                      <SwitchToggle
+                        checked={draft.preferences.autoFillApplications}
+                        onChange={(b) => updatePref("autoFillApplications", b)}
+                        label="Auto-fill applications"
+                      />
+                    }
+                  />
+                  <SettingRow
+                    label="AI Counsellor guidance style"
+                    hint="Preferred depth and tone when evaluating programmes and scholarships."
+                    right={
+                      <SegmentedControl<"ACADEMIC" | "CONCISE" | "DETAILED">
+                        value={draft.preferences.counsellorStyle}
+                        options={[
+                          { value: "ACADEMIC", label: "Academic" },
+                          { value: "CONCISE", label: "Concise" },
+                          { value: "DETAILED", label: "Detailed" },
+                        ]}
+                        onChange={(v) => updatePref("counsellorStyle", v)}
+                      />
+                    }
+                  />
+                  <DField
+                    label="Default statement of purpose starter template"
+                    textarea
+                    value={draft.preferences.defaultStatementTemplate}
+                    onChange={(v) => updatePref("defaultStatementTemplate", v)}
+                    placeholder="Outline your core research motivation, methodological preparation, and career objective..."
+                  />
+                </div>
+              )}
+
+              {session.role === "Funder" && (
+                <div className="space-y-4 border-t border-[var(--rule)] pt-6">
+                  <h3 className="serif text-lg font-medium text-[var(--ink)]">
+                    Grantmaking defaults
+                  </h3>
+                  <SettingRow
+                    label="Back research anonymously by default"
+                    hint="Pre-check anonymous public attribution when pledging micro-grants or milestone tranches."
+                    right={
+                      <SwitchToggle
+                        checked={draft.preferences.defaultAnonymousPledge}
+                        onChange={(b) => updatePref("defaultAnonymousPledge", b)}
+                        label="Default anonymous pledge"
+                      />
+                    }
+                  />
+                </div>
+              )}
+            </SettingsPanel>
+          )}
+
+          {active === "privacy" && (
+            <SettingsPanel
+              title="Privacy & Outreach"
+              subtitle="Server-enforced visibility and direct-messaging rules across public profiles and community directories."
+              isDirty={isDirty}
+              saving={saving}
+              onRevert={handleRevert}
+              onSave={handleSave}
+            >
+              <SettingRow
+                label="Scholarly dossier visibility"
+                hint="Choose whether guests can view your profile or restrict access to signed-in InsightNest scholars."
+                right={
+                  <SegmentedControl<"PUBLIC" | "MEMBERS_ONLY">
+                    value={draft.preferences.profileVisibility}
+                    options={[
+                      { value: "PUBLIC", label: "Public" },
+                      { value: "MEMBERS_ONLY", label: "Signed-in scholars" },
+                    ]}
+                    onChange={(v) => updatePref("profileVisibility", v)}
+                  />
+                }
+              />
+
+              <SettingRow
+                label="Show in community scholar directory"
+                hint="Include your profile in 'People to follow' and collaborator discovery panels."
+                right={
+                  <SwitchToggle
+                    checked={draft.preferences.showInCommunityDirectory}
+                    onChange={(b) => updatePref("showInCommunityDirectory", b)}
+                    label="Show in community directory"
+                  />
+                }
+              />
+
+              <SettingRow
+                label="Direct message permissions"
+                hint="Control who can initiate a new direct message conversation with you."
+                right={
+                  <SegmentedControl<"ANYONE" | "FOLLOWING_ONLY">
+                    value={draft.preferences.allowDirectMessages}
+                    options={[
+                      { value: "ANYONE", label: "Anyone signed in" },
+                      { value: "FOLLOWING_ONLY", label: "People I follow" },
+                    ]}
+                    onChange={(v) => updatePref("allowDirectMessages", v)}
+                  />
+                }
+              />
+            </SettingsPanel>
+          )}
+
+          {active === "security" && (
+            <div className="space-y-6">
+              {/* Authentication & Sessions */}
+              <BezelCard innerClassName="p-6 sm:p-8 space-y-6">
+                <header className="border-b border-[var(--rule)] pb-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                    <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    Authentication & active sessions
+                  </div>
+                  <h2 className="serif mt-1.5 text-xl font-medium text-[var(--ink)] sm:text-2xl">
+                    Password & device sessions
+                  </h2>
+                  <p className="mt-1 text-sm text-[var(--ink-soft)]">
+                    Update your sign-in password or revoke refresh tokens on other browsers.
+                  </p>
+                </header>
+
+                <form onSubmit={handlePasswordChange} className="space-y-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <DField
+                      label="Current password"
+                      type="password"
+                      value={curPw}
+                      onChange={setCurPw}
+                      placeholder="Current password"
+                    />
+                    <DField
+                      label="New password"
+                      type="password"
+                      value={newPw}
+                      onChange={setNewPw}
+                      placeholder="Minimum 8 characters"
+                    />
+                    <DField
+                      label="Confirm new password"
+                      type="password"
+                      value={confirmPw}
+                      onChange={setConfirmPw}
+                      placeholder="Repeat new password"
+                    />
+                  </div>
+                  {pwErr && (
+                    <p role="alert" className="text-xs font-medium text-[var(--oxblood)]">
+                      {pwErr}
+                    </p>
+                  )}
+                  <div className="flex justify-end">
+                    <PillButton
+                      type="submit"
+                      variant="primary"
+                      withIcon={false}
+                      disabled={pwBusy}
+                    >
+                      {pwBusy ? "Updating..." : "Update password"}
+                    </PillButton>
+                  </div>
+                </form>
+
+                <div className="border-t border-[var(--rule)] pt-6">
+                  <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)] p-4 sm:p-5">
+                    <div>
+                      <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                        <span>Active refresh sessions</span>
+                        <span className="rounded-full bg-[var(--paper-raised)] px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-[var(--oxford)] ring-1 ring-[var(--rule)]">
+                          {activeSessionCount}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-[var(--ink-soft)]">
+                        Revoking sessions invalidates stored refresh tokens across other signed-in browsers.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <PillButton
+                        variant="ghost"
+                        withIcon={false}
+                        disabled={revoking}
+                        onClick={() => setRevokeConfirmOpen(true)}
+                      >
+                        {revoking ? "Revoking..." : "Sign out all other sessions"}
+                      </PillButton>
+                      <PillButton
+                        variant="ghost"
+                        withIcon={false}
+                        onClick={async () => {
+                          await logout();
+                          window.location.hash = "#/";
+                        }}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          Sign out of this browser
+                        </span>
+                      </PillButton>
+                    </div>
+                  </div>
+                </div>
+              </BezelCard>
+
+              {/* Portable Academic Data Exports */}
+              <BezelCard innerClassName="p-6 sm:p-8 space-y-5">
+                <header className="border-b border-[var(--rule)] pb-4">
+                  <h2 className="serif text-xl font-medium text-[var(--ink)] sm:text-2xl">
+                    Academic data portability
+                  </h2>
+                  <p className="mt-1 text-sm text-[var(--ink-soft)]">
+                    Download your complete scholarly record, applications, saved items, and authored posts in open formats.
+                  </p>
+                </header>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-5">
+                    <div>
+                      <h3 className="text-sm font-semibold text-[var(--ink)]">
+                        Complete JSON Dossier
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-[var(--ink-soft)]">
+                        Machine-readable archive containing your user record, scholarly profile, preferences, saved items, applications, blog posts, and Q&amp;A threads.
+                      </p>
+                    </div>
+                    <div>
+                      <PillButton
+                        variant="primary"
+                        withIcon={false}
+                        disabled={exportingJson}
+                        onClick={handleExportJson}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          {exportingJson ? "Preparing JSON..." : "Download JSON Dossier"}
+                        </span>
+                      </PillButton>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-5">
+                    <div>
+                      <h3 className="text-sm font-semibold text-[var(--ink)]">
+                        Saved Deadlines &amp; Applications CSV
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-[var(--ink-soft)]">
+                        Spreadsheet-ready ledger of your bookmarked opportunities, deadlines, and submitted programme or scholarship applications.
+                      </p>
+                    </div>
+                    <div>
+                      <PillButton
+                        variant="ghost"
+                        withIcon={false}
+                        disabled={exportingCsv}
+                        onClick={handleExportCsv}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <FileSpreadsheet className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+                          {exportingCsv ? "Exporting CSV..." : "Export Deadlines & Applications CSV"}
+                        </span>
+                      </PillButton>
+                    </div>
+                  </div>
+                </div>
+              </BezelCard>
+
+              {/* Honest Account Deactivation */}
+              <BezelCard innerClassName="p-6 sm:p-8 space-y-4">
+                <header className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="max-w-[58ch]">
+                    <div className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--oxblood)]">
+                      <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      Account deactivation
+                    </div>
+                    <h2 className="serif mt-1.5 text-xl font-medium text-[var(--ink)]">
+                      Deactivate your InsightNest account
+                    </h2>
+                    <p className="mt-1 text-sm leading-relaxed text-[var(--ink-soft)]">
+                      Deactivating disables sign-in, revokes all active tokens, and hides your public dossier immediately. Download your JSON dossier first if you want a local copy of your records.
+                    </p>
+                  </div>
+                  {!deactivateOpen && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeactivateOpen(true);
+                        setDeactivateErr("");
+                        setDeactivatePw("");
+                      }}
+                      className="rounded-full border border-[color-mix(in_srgb,var(--oxblood)_40%,var(--rule))] bg-[color-mix(in_srgb,var(--oxblood)_8%,var(--paper-raised))] px-4 py-2 text-xs font-semibold text-[var(--oxblood)] transition-colors hover:bg-[var(--oxblood)] hover:text-white"
+                    >
+                      Deactivate account
+                    </button>
+                  )}
+                </header>
+
+                {deactivateOpen && (
+                  <form
+                    onSubmit={handleDeactivate}
+                    className="mt-4 space-y-4 rounded-2xl border border-[color-mix(in_srgb,var(--oxblood)_35%,var(--rule))] bg-[var(--paper-deep)] p-5"
+                  >
+                    <p className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                      Enter your current password to confirm account deactivation. You will be signed out immediately.
+                    </p>
+                    <DField
+                      label="Confirm current password"
+                      type="password"
+                      required
+                      value={deactivatePw}
+                      onChange={setDeactivatePw}
+                      placeholder="Current password"
+                    />
+                    {deactivateErr && (
+                      <p role="alert" className="text-xs font-medium text-[var(--oxblood)]">
+                        {deactivateErr}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap justify-end gap-2.5">
+                      <PillButton
+                        variant="ghost"
+                        withIcon={false}
+                        onClick={() => setDeactivateOpen(false)}
+                      >
+                        Cancel
+                      </PillButton>
+                      <button
+                        type="submit"
+                        disabled={deactivateBusy}
+                        className="inline-flex items-center justify-center rounded-full bg-[var(--oxblood)] px-5 py-2.5 text-xs font-semibold text-white transition-opacity hover:opacity-92 disabled:opacity-50"
+                      >
+                        {deactivateBusy ? "Deactivating..." : "Confirm deactivation"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </BezelCard>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <Confirm
+        open={revokeConfirmOpen}
+        onClose={() => setRevokeConfirmOpen(false)}
+        onConfirm={handleRevokeAllSessions}
+        title="Sign out all other sessions?"
+        body="All refresh tokens for other browsers and devices will be revoked immediately."
+        confirmLabel="Revoke sessions"
+        danger
+      />
+    </main>
   );
 }
 
-function OrgPolicies() {
-  const [staff2fa, setStaff2fa] = useState(true);
-  const [regMode, setRegMode] = useState<"Open" | "By invitation" | "Closed">("Open");
-  const [facultyVerify, setFacultyVerify] = useState<"Manual" | "Domain whitelist" | "Automatic">(
-    "Manual"
-  );
-  const [guidelines, setGuidelines] = useState(true);
-  const [retention, setRetention] = useState<"7 days" | "14 days" | "30 days">("14 days");
-
+function SettingsPanel({
+  title,
+  subtitle,
+  isDirty,
+  saving,
+  onRevert,
+  onSave,
+  children,
+}: {
+  title: string;
+  subtitle: string;
+  isDirty: boolean;
+  saving: boolean;
+  onRevert: () => void;
+  onSave: () => void;
+  children: ReactNode;
+}) {
   return (
-    <SectionShell
-      title="Platform policies"
-      sub="Organization-wide governance defaults."
-      badge="Saved on this device"
+    <BezelCard innerClassName="p-0 overflow-hidden">
+      <header className="border-b border-[var(--rule)] px-6 py-6 sm:px-8">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="serif text-xl font-medium tracking-tight text-[var(--ink)] sm:text-2xl">
+            {title}
+          </h2>
+          <span
+            className={`rounded-full px-3 py-1 font-mono text-[11px] font-medium ${
+              isDirty
+                ? "bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-deep))] text-[var(--oxford)]"
+                : "bg-[var(--paper-deep)] text-[var(--ink-faint)]"
+            }`}
+          >
+            {isDirty ? "Unsaved edits" : "Saved"}
+          </span>
+        </div>
+        <p className="mt-1.5 max-w-[64ch] text-sm text-[var(--ink-soft)]">{subtitle}</p>
+      </header>
+
+      <div className="space-y-5 px-6 py-6 sm:px-8">{children}</div>
+
+      <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--rule)] bg-[var(--paper-deep)]/55 px-6 py-4 sm:px-8">
+        <span className="text-xs text-[var(--ink-faint)]">
+          {isDirty ? "You have unsaved changes in your settings draft." : "All changes persisted to your account."}
+        </span>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <PillButton
+            variant="ghost"
+            withIcon={false}
+            disabled={!isDirty || saving}
+            onClick={onRevert}
+          >
+            Revert
+          </PillButton>
+          <PillButton
+            variant="accent"
+            withIcon={false}
+            disabled={saving || !isDirty}
+            onClick={onSave}
+          >
+            {saving ? "Saving..." : "Save changes"}
+          </PillButton>
+        </div>
+      </footer>
+    </BezelCard>
+  );
+}
+
+function SettingRow({
+  label,
+  hint,
+  right,
+}: {
+  label: string;
+  hint?: string;
+  right: ReactNode;
+}) {
+  return (
+    <div className="grid grid-cols-12 items-center gap-4 border-b border-[var(--rule)] py-4 last:border-b-0">
+      <div className="col-span-12 min-w-0 md:col-span-7">
+        <div className="text-sm font-semibold text-[var(--ink)]">{label}</div>
+        {hint && <div className="mt-0.5 text-xs leading-relaxed text-[var(--ink-soft)]">{hint}</div>}
+      </div>
+      <div className="col-span-12 flex flex-wrap items-center justify-start gap-3 md:col-span-5 md:justify-end">
+        {right}
+      </div>
+    </div>
+  );
+}
+
+function SwitchToggle({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className="relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors"
+      style={{
+        background: checked ? "var(--oxford)" : "var(--rule-strong)",
+      }}
     >
-      <Row
-        label="Require two-factor for staff accounts"
-        right={<Toggle checked={staff2fa} onChange={setStaff2fa} />}
+      <span
+        className="inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform"
+        style={{
+          transform: checked ? "translateX(22px)" : "translateX(4px)",
+        }}
       />
-      <Row
-        label="Public registration"
-        right={
-          <Seg
-            value={regMode}
-            options={["Open", "By invitation", "Closed"] as const}
-            onChange={setRegMode}
-          />
-        }
-      />
-      <Row
-        label="Faculty verification"
-        right={
-          <Seg
-            value={facultyVerify}
-            options={["Manual", "Domain whitelist", "Automatic"] as const}
-            onChange={setFacultyVerify}
-          />
-        }
-      />
-      <Row
-        label="Editorial listing review"
-        hint="Review new institutional listings before public display."
-        right={<Toggle checked={guidelines} onChange={setGuidelines} />}
-      />
-      <Row
-        label="Deleted account retention"
-        hint="Grace period before archived accounts are purged."
-        right={
-          <Seg
-            value={retention}
-            options={["7 days", "14 days", "30 days"] as const}
-            onChange={setRetention}
-          />
-        }
-      />
-    </SectionShell>
+    </button>
+  );
+}
+
+function SegmentedControl<T extends string>({
+  value,
+  options,
+  onChange,
+}: {
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (next: T) => void;
+}) {
+  return (
+    <div className="inline-flex flex-wrap gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1">
+      {options.map((opt) => {
+        const active = value === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(opt.value)}
+            className={`whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition-all ${
+              active
+                ? "bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs ring-1 ring-[var(--rule-strong)]"
+                : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+            }`}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
