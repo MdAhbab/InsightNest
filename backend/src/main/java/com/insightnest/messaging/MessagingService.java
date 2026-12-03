@@ -3,11 +3,14 @@ package com.insightnest.messaging;
 import com.insightnest.common.events.AuditEvent;
 import com.insightnest.common.events.NewMessageEvent;
 import com.insightnest.exception.ApiException;
+import com.insightnest.faculty.FacultyGateService;
+import com.insightnest.faculty.dto.GateStatusResponse;
 import com.insightnest.messaging.dto.ConversationSummaryResponse;
 import com.insightnest.messaging.dto.ConversationThreadResponse;
 import com.insightnest.messaging.dto.MessageResponse;
 import com.insightnest.messaging.dto.NewConversationRequest;
 import com.insightnest.messaging.dto.ReplyRequest;
+import com.insightnest.user.Role;
 import com.insightnest.user.User;
 import com.insightnest.user.UserRepository;
 import com.insightnest.user.UserService;
@@ -21,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.stream.Collectors;
 
 @Service
 public class MessagingService {
@@ -29,17 +33,20 @@ public class MessagingService {
     private final UserRepository userRepository;
     private final UserService userService;
     private final ApplicationEventPublisher eventPublisher;
+    private final FacultyGateService facultyGateService;
 
     public MessagingService(ConversationRepository conversationRepository,
                             ConversationMessageRepository messageRepository,
                             UserRepository userRepository,
                             UserService userService,
-                            ApplicationEventPublisher eventPublisher) {
+                            ApplicationEventPublisher eventPublisher,
+                            FacultyGateService facultyGateService) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
         this.userRepository = userRepository;
         this.userService = userService;
         this.eventPublisher = eventPublisher;
+        this.facultyGateService = facultyGateService;
     }
 
     public Page<ConversationSummaryResponse> listMyConversations(Pageable pageable) {
@@ -72,6 +79,27 @@ public class MessagingService {
         } else {
             recipient = userRepository.findByEmail(request.getRecipientEmail().trim().toLowerCase())
                     .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Recipient not found"));
+        }
+
+        // Prerequisite reading gate: non-faculty/non-admin senders must read a professor's required works first.
+        boolean recipientIsFaculty = recipient.getRoles() != null && recipient.getRoles().contains(Role.FACULTY);
+        boolean senderExempt = me.getRoles() != null
+                && (me.getRoles().contains(Role.ADMIN) || me.getRoles().contains(Role.FACULTY));
+        if (recipientIsFaculty && !senderExempt) {
+            GateStatusResponse gate = facultyGateService.checkGate(me, recipient);
+            if (!gate.dmUnlocked()) {
+                String unreadTitles = gate.missingMaterials().stream()
+                        .map(m -> "\"" + m.title() + "\" (" + m.materialType().name().replace('_', ' ') + ")")
+                        .collect(Collectors.joining(", "));
+                throw new ApiException(
+                        HttpStatus.FORBIDDEN,
+                        "Direct messaging " + recipient.getFullName() + " is locked until you read their required prerequisite work"
+                                + (gate.missingMaterials().size() == 1 ? "" : "s")
+                                + " (" + gate.readCount() + "/" + gate.requiredCount() + " completed). Unread: "
+                                + unreadTitles + ". Visit #/faculty/" + recipient.getId()
+                                + " to read and unlock direct messaging."
+                );
+            }
         }
 
         Conversation conv = new Conversation();

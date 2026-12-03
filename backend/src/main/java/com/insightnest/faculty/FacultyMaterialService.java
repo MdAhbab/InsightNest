@@ -1,0 +1,444 @@
+package com.insightnest.faculty;
+
+import com.insightnest.agent.llm.GeminiChatModel;
+import com.insightnest.common.events.AuditEvent;
+import com.insightnest.config.StorageProperties;
+import com.insightnest.exception.ApiException;
+import com.insightnest.faculty.dto.CreateFacultyMaterialRequest;
+import com.insightnest.faculty.dto.FacultyDirectoryItemResponse;
+import com.insightnest.faculty.dto.FacultyHubResponse;
+import com.insightnest.faculty.dto.FacultyMaterialResponse;
+import com.insightnest.faculty.dto.GateStatusResponse;
+import com.insightnest.profile.FacultyProfile;
+import com.insightnest.profile.FacultyProfileRepository;
+import com.insightnest.profile.dto.FacultyProfileResponse;
+import com.insightnest.research.ResearchProject;
+import com.insightnest.research.ResearchProjectRepository;
+import com.insightnest.research.ResearchProjectStatus;
+import com.insightnest.research.dto.ResearchProjectResponse;
+import com.insightnest.user.Role;
+import com.insightnest.user.User;
+import com.insightnest.user.UserRepository;
+import com.insightnest.user.UserService;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.UrlResource;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+@Service
+public class FacultyMaterialService {
+
+    private static final Set<String> ALLOWED_EXTENSIONS = Set.of("pdf", "doc", "docx", "ppt", "pptx", "txt", "md");
+    private static final long MAX_FILE_SIZE_BYTES = 20L * 1024 * 1024;
+
+    private final FacultyMaterialRepository materialRepository;
+    private final FacultyMaterialReadRepository readRepository;
+    private final FacultyGateService gateService;
+    private final UserRepository userRepository;
+    private final UserService userService;
+    private final FacultyProfileRepository facultyProfileRepository;
+    private final ResearchProjectRepository researchProjectRepository;
+    private final StorageProperties storageProperties;
+    private final GeminiChatModel geminiChatModel;
+    private final ApplicationEventPublisher eventPublisher;
+
+    public FacultyMaterialService(FacultyMaterialRepository materialRepository,
+                                  FacultyMaterialReadRepository readRepository,
+                                  FacultyGateService gateService,
+                                  UserRepository userRepository,
+                                  UserService userService,
+                                  FacultyProfileRepository facultyProfileRepository,
+                                  ResearchProjectRepository researchProjectRepository,
+                                  StorageProperties storageProperties,
+                                  GeminiChatModel geminiChatModel,
+                                  ApplicationEventPublisher eventPublisher) {
+        this.materialRepository = materialRepository;
+        this.readRepository = readRepository;
+        this.gateService = gateService;
+        this.userRepository = userRepository;
+        this.userService = userService;
+        this.facultyProfileRepository = facultyProfileRepository;
+        this.researchProjectRepository = researchProjectRepository;
+        this.storageProperties = storageProperties;
+        this.geminiChatModel = geminiChatModel;
+        this.eventPublisher = eventPublisher;
+    }
+
+    @Transactional(readOnly = true)
+    public List<FacultyDirectoryItemResponse> listDirectory(String query) {
+        List<User> faculties = userRepository.findActiveUsers().stream()
+                .filter(u -> u.getRoles().contains(Role.FACULTY))
+                .sorted(Comparator.comparing(User::getFullName, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+
+        if (faculties.isEmpty()) {
+            return List.of();
+        }
+
+        Map<Long, List<FacultyMaterial>> materialsByFaculty = new HashMap<>();
+        for (FacultyMaterial m : materialRepository.findByFacultyInOrderByDisplayOrderAscCreatedAtAsc(faculties)) {
+            if (m.getFaculty() != null) {
+                materialsByFaculty.computeIfAbsent(m.getFaculty().getId(), k -> new ArrayList<>()).add(m);
+            }
+        }
+
+        Optional<User> currentUser = userService.findCurrentUser();
+        Set<Long> myReadMaterialIds = currentUser
+                .map(user -> readRepository.findByReader(user).stream()
+                        .map(r -> r.getMaterial().getId())
+                        .collect(Collectors.toSet()))
+                .orElse(Set.of());
+
+        String normalizedQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        List<FacultyDirectoryItemResponse> items = new ArrayList<>();
+
+        for (User faculty : faculties) {
+            FacultyProfile profile = facultyProfileRepository.findByUser(faculty).orElse(null);
+            List<ResearchProject> activeProjects = researchProjectRepository.findByCreatedBy(faculty).stream()
+                    .filter(p -> p.getStatus() != ResearchProjectStatus.ARCHIVED)
+                    .toList();
+            List<FacultyMaterial> materials = materialsByFaculty.getOrDefault(faculty.getId(), List.of());
+
+            String institution = deriveInstitution(activeProjects);
+            List<String> labs = deriveLabs(activeProjects);
+
+            if (!normalizedQuery.isEmpty() && !matchesQuery(normalizedQuery, faculty, profile, institution, labs, activeProjects, materials)) {
+                continue;
+            }
+
+            List<FacultyMaterial> requiredMaterials = materials.stream()
+                    .filter(FacultyMaterial::isRequiredForContact)
+                    .toList();
+            int requiredCount = requiredMaterials.size();
+            int readRequiredCount = currentUser.isPresent()
+                    ? (int) requiredMaterials.stream().filter(m -> myReadMaterialIds.contains(m.getId())).count()
+                    : 0;
+            boolean dmUnlocked = requiredCount == 0 || (currentUser.isPresent() && readRequiredCount >= requiredCount);
+
+            items.add(new FacultyDirectoryItemResponse(
+                    faculty.getId(),
+                    faculty.getFullName(),
+                    institution,
+                    labs,
+                    FacultyProfileResponse.from(profile),
+                    activeProjects.stream().map(ResearchProjectResponse::from).toList(),
+                    materials.size(),
+                    requiredCount,
+                    readRequiredCount,
+                    dmUnlocked,
+                    currentUser.isPresent()
+            ));
+        }
+
+        return items;
+    }
+
+    @Transactional(readOnly = true)
+    public FacultyHubResponse getFacultyHub(Long facultyId) {
+        User faculty = gateService.resolveActiveFaculty(facultyId);
+        FacultyProfile profile = facultyProfileRepository.findByUser(faculty).orElse(null);
+        List<ResearchProject> activeProjects = researchProjectRepository.findByCreatedBy(faculty).stream()
+                .filter(p -> p.getStatus() != ResearchProjectStatus.ARCHIVED)
+                .toList();
+        List<FacultyMaterial> materials = materialRepository.findByFacultyOrderByDisplayOrderAscCreatedAtAsc(faculty);
+
+        Optional<User> currentUser = userService.findCurrentUser();
+        Map<Long, FacultyMaterialRead> readByMaterialId = currentUser
+                .map(user -> readRepository.findByReaderAndMaterialFaculty(user, faculty).stream()
+                        .collect(Collectors.toMap(r -> r.getMaterial().getId(), r -> r, (a, b) -> a)))
+                .orElse(Map.of());
+
+        List<FacultyMaterialResponse> materialResponses = materials.stream()
+                .map(m -> FacultyMaterialResponse.from(m, readByMaterialId.get(m.getId())))
+                .toList();
+
+        GateStatusResponse gateStatus = gateService.checkGate(currentUser.orElse(null), faculty);
+
+        return new FacultyHubResponse(
+                faculty.getId(),
+                faculty.getFullName(),
+                deriveInstitution(activeProjects),
+                deriveLabs(activeProjects),
+                FacultyProfileResponse.from(profile),
+                activeProjects.stream().map(ResearchProjectResponse::from).toList(),
+                materialResponses,
+                gateStatus,
+                geminiChatModel.isConfigured()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public List<FacultyMaterialResponse> listMyMaterials() {
+        User me = userService.getCurrentUser();
+        return materialRepository.findByFacultyOrderByDisplayOrderAscCreatedAtAsc(me).stream()
+                .map(m -> FacultyMaterialResponse.from(m, null))
+                .toList();
+    }
+
+    @Transactional
+    public FacultyMaterialResponse createMaterial(CreateFacultyMaterialRequest request) {
+        User me = userService.getCurrentUser();
+
+        FacultyMaterial material = new FacultyMaterial();
+        material.setFaculty(me);
+        material.setTitle(request.getTitle().trim());
+        material.setMaterialType(request.getMaterialType() != null ? request.getMaterialType() : FacultyMaterialType.PAPER);
+        material.setPublicationYear(request.getPublicationYear());
+        material.setVenue(trimToNull(request.getVenue()));
+        material.setSummary(request.getSummary().trim());
+        material.setKeyTakeaways(trimToNull(request.getKeyTakeaways()));
+        material.setContentText(request.getContentText().trim());
+        material.setExternalUrl(trimToNull(request.getExternalUrl()));
+        material.setRequiredForContact(request.getRequiredForContact() == null || request.getRequiredForContact());
+        material.setEstimatedReadMinutes(request.getEstimatedReadMinutes() != null
+                ? request.getEstimatedReadMinutes()
+                : estimateReadMinutes(material.getContentText()));
+        material.setDisplayOrder(request.getDisplayOrder() != null
+                ? request.getDisplayOrder()
+                : (int) materialRepository.countByFaculty(me));
+
+        FacultyMaterial saved = materialRepository.save(material);
+        eventPublisher.publishEvent(new AuditEvent(
+                me,
+                "FACULTY_MATERIAL_CREATED",
+                "FacultyMaterial",
+                saved.getId(),
+                saved.getTitle()
+        ));
+        return FacultyMaterialResponse.from(saved, null);
+    }
+
+    @Transactional
+    public FacultyMaterialResponse uploadMaterial(String title,
+                                                  FacultyMaterialType materialType,
+                                                  Integer publicationYear,
+                                                  String venue,
+                                                  String summary,
+                                                  String keyTakeaways,
+                                                  String contentText,
+                                                  String externalUrl,
+                                                  boolean requiredForContact,
+                                                  Integer estimatedReadMinutes,
+                                                  MultipartFile file) {
+        User me = userService.getCurrentUser();
+        if (title == null || title.isBlank()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Title is required");
+        }
+        if (summary == null || summary.isBlank()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Summary is required");
+        }
+
+        String originalName = null;
+        String storedFilePath = null;
+        String resolvedContent = contentText != null ? contentText.trim() : "";
+
+        if (file != null && !file.isEmpty()) {
+            if (file.getSize() > MAX_FILE_SIZE_BYTES) {
+                throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "Uploaded file exceeds the 20 MB limit");
+            }
+            originalName = StringUtils.cleanPath(file.getOriginalFilename() == null ? "material" : file.getOriginalFilename());
+            String extension = StringUtils.getFilenameExtension(originalName);
+            if (extension == null || !ALLOWED_EXTENSIONS.contains(extension.toLowerCase(Locale.ROOT))) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "Allowed file types: PDF, DOC, DOCX, PPT, PPTX, TXT, MD");
+            }
+
+            String basePath = storageProperties.getPath() == null || storageProperties.getPath().isBlank()
+                    ? "storage"
+                    : storageProperties.getPath();
+            Path storageRoot = Paths.get(basePath, "faculty-materials").toAbsolutePath().normalize();
+            String storedName = UUID.randomUUID() + "-" + originalName;
+            try {
+                Files.createDirectories(storageRoot);
+                Path destination = storageRoot.resolve(storedName).normalize();
+                if (!destination.startsWith(storageRoot)) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid file name");
+                }
+                file.transferTo(destination);
+                storedFilePath = destination.toString();
+
+                if (resolvedContent.isBlank() && ("txt".equalsIgnoreCase(extension) || "md".equalsIgnoreCase(extension))) {
+                    resolvedContent = Files.readString(destination, StandardCharsets.UTF_8).trim();
+                }
+            } catch (IOException ex) {
+                throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "File upload failed");
+            }
+        }
+
+        if (resolvedContent.isBlank()) {
+            resolvedContent = summary.trim();
+        }
+
+        FacultyMaterial material = new FacultyMaterial();
+        material.setFaculty(me);
+        material.setTitle(title.trim());
+        material.setMaterialType(materialType != null ? materialType : FacultyMaterialType.PAPER);
+        material.setPublicationYear(publicationYear);
+        material.setVenue(trimToNull(venue));
+        material.setSummary(summary.trim());
+        material.setKeyTakeaways(trimToNull(keyTakeaways));
+        material.setContentText(resolvedContent);
+        material.setExternalUrl(trimToNull(externalUrl));
+        material.setFileName(originalName);
+        material.setFilePath(storedFilePath);
+        material.setRequiredForContact(requiredForContact);
+        material.setEstimatedReadMinutes(estimatedReadMinutes != null
+                ? estimatedReadMinutes
+                : estimateReadMinutes(resolvedContent));
+        material.setDisplayOrder((int) materialRepository.countByFaculty(me));
+
+        FacultyMaterial saved = materialRepository.save(material);
+        eventPublisher.publishEvent(new AuditEvent(
+                me,
+                "FACULTY_MATERIAL_UPLOADED",
+                "FacultyMaterial",
+                saved.getId(),
+                saved.getTitle()
+        ));
+        return FacultyMaterialResponse.from(saved, null);
+    }
+
+    @Transactional
+    public void deleteMaterial(Long id) {
+        User me = userService.getCurrentUser();
+        FacultyMaterial material = materialRepository.findById(id)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Faculty material not found"));
+
+        boolean isOwner = material.getFaculty() != null && material.getFaculty().getId().equals(me.getId());
+        boolean isAdmin = me.getRoles().contains(Role.ADMIN);
+        if (!isOwner && !isAdmin) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "You can only delete your own uploaded materials");
+        }
+
+        readRepository.deleteByMaterial(material);
+
+        if (material.getFilePath() != null && !material.getFilePath().isBlank()) {
+            try {
+                Files.deleteIfExists(Paths.get(material.getFilePath()));
+            } catch (IOException ignored) {
+                // Best-effort cleanup of stored attachment
+            }
+        }
+
+        materialRepository.delete(material);
+        eventPublisher.publishEvent(new AuditEvent(
+                me,
+                "FACULTY_MATERIAL_DELETED",
+                "FacultyMaterial",
+                id,
+                material.getTitle()
+        ));
+    }
+
+    @Transactional(readOnly = true)
+    public FacultyMaterial getDownloadableMaterial(Long id) {
+        FacultyMaterial material = materialRepository.findById(id)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Faculty material not found"));
+        if (material.getFilePath() == null || material.getFilePath().isBlank()) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "No file attachment is stored for this material");
+        }
+        return material;
+    }
+
+    public Resource loadFile(FacultyMaterial material) {
+        try {
+            Path path = Paths.get(material.getFilePath());
+            Resource file = new UrlResource(path.toUri());
+            if (!file.exists()) {
+                throw new ApiException(HttpStatus.NOT_FOUND, "Attached file not found");
+            }
+            return file;
+        } catch (ApiException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "Attached file not found");
+        }
+    }
+
+    private String deriveInstitution(List<ResearchProject> projects) {
+        return projects.stream()
+                .map(ResearchProject::getInstitution)
+                .filter(s -> s != null && !s.isBlank())
+                .findFirst()
+                .orElse(null);
+    }
+
+    private List<String> deriveLabs(List<ResearchProject> projects) {
+        Set<String> labs = new LinkedHashSet<>();
+        for (ResearchProject p : projects) {
+            if (p.getLab() != null && !p.getLab().isBlank()) {
+                labs.add(p.getLab().trim());
+            }
+        }
+        return new ArrayList<>(labs);
+    }
+
+    private boolean matchesQuery(String q,
+                                 User faculty,
+                                 FacultyProfile profile,
+                                 String institution,
+                                 List<String> labs,
+                                 List<ResearchProject> projects,
+                                 List<FacultyMaterial> materials) {
+        if (contains(faculty.getFullName(), q) || contains(institution, q)) {
+            return true;
+        }
+        for (String lab : labs) {
+            if (contains(lab, q)) return true;
+        }
+        if (profile != null && (contains(profile.getDepartment(), q)
+                || contains(profile.getExpertise(), q)
+                || contains(profile.getResearchInterests(), q)
+                || contains(profile.getBio(), q)
+                || contains(profile.getPublications(), q))) {
+            return true;
+        }
+        for (ResearchProject p : projects) {
+            if (contains(p.getTitle(), q) || contains(p.getField(), q) || contains(p.getTags(), q)) {
+                return true;
+            }
+        }
+        for (FacultyMaterial m : materials) {
+            if (contains(m.getTitle(), q) || contains(m.getVenue(), q) || contains(m.getSummary(), q)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean contains(String haystack, String needle) {
+        return haystack != null && haystack.toLowerCase(Locale.ROOT).contains(needle);
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) return null;
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private int estimateReadMinutes(String text) {
+        if (text == null || text.isBlank()) return 5;
+        int words = text.trim().split("\\s+").length;
+        return Math.max(2, Math.min(45, Math.round(words / 180.0f)));
+    }
+}
