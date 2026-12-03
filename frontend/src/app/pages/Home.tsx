@@ -161,8 +161,8 @@ function LiveHome() {
             transition={{ duration: 0.65, ease: EASE_FLUID }}
             className="min-w-0 lg:col-span-6"
           >
-            <h1 className="max-w-[16ch] text-4xl font-bold leading-[1.06] tracking-[-0.035em] text-[var(--ink)] sm:text-5xl lg:text-[3.35rem]">
-              Find your lab, mentor, and funding in one place.
+            <h1 className="max-w-[15ch] text-4xl font-bold leading-[1.06] tracking-[-0.035em] text-[var(--ink)] sm:text-5xl lg:text-[3.35rem]">
+              Find your lab, mentor, and funding.
             </h1>
 
             <p className="mt-5 max-w-[46ch] text-base leading-relaxed text-[var(--ink-soft)] sm:text-[1.0625rem]">

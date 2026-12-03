@@ -181,7 +181,7 @@ public class VenueMatcherService {
     private String buildWhyItFits(AcademicVenue v, ClassicalMlSearchEngine.ScoredMatch match) {
         String kwPart = match.matchedKeywords().isEmpty()
                 ? "broad scope alignment with " + safe(v.getField())
-                : "strong keyword & TF-IDF overlap on " + String.join(", ", match.matchedKeywords().stream().limit(4).toList());
+                : "strong topic and keyword alignment on " + String.join(", ", match.matchedKeywords().stream().limit(4).toList());
         String typeText = v.getVenueType() == VenueType.CONFERENCE ? "peer-reviewed conference" : "archival journal";
         return v.getShortName() + " is a " + safe(v.getQuartileOrTier()) + " " + typeText
                 + " in " + safe(v.getField()) + " showing " + kwPart + ".";

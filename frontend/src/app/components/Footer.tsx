@@ -29,15 +29,9 @@ export function Footer() {
             <a
               href="#/"
               aria-label="InsightNest Home"
-              className="group inline-flex items-center gap-2.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--oxford)]"
+              className="group inline-flex items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--oxford)]"
             >
-              <span
-                aria-hidden="true"
-                className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--oxford)] text-xs font-bold tracking-tight text-[var(--primary-foreground)] transition-transform duration-500 ease-[var(--ease-fluid)] group-hover:scale-105 motion-reduce:transition-none"
-              >
-                IN
-              </span>
-              <span className="text-base font-bold tracking-[-0.025em] text-[var(--ink)]">
+              <span className="text-[17px] font-bold tracking-[-0.03em] text-[var(--ink)] transition-opacity duration-200 group-hover:opacity-85">
                 Insight<span className="font-semibold text-[var(--oxford)]">Nest</span>
               </span>
             </a>
