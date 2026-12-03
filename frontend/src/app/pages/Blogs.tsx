@@ -1,20 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
 import {
-  ArrowRight,
-  BookOpen,
   Clock,
-  Compass,
   FlaskConical,
   Heart,
   HeartHandshake,
   MessageSquare,
-  PenSquare,
   Search,
-  Sparkles,
   Tag,
   UserCheck,
   UserPlus,
-  Users,
   X,
 } from "lucide-react";
 import { ApiError } from "../api/client";
@@ -32,15 +27,15 @@ import {
   communityNetwork,
   communityUnfollow,
 } from "../api/communityApi";
-import { ActionDrawer, DField, DGrid, DSection } from "../components/ActionDrawer";
-import { PageIntro } from "../components/PageIntro";
+import { ActionDrawer } from "../components/ActionDrawer";
+import { BezelCard, CleanEmptyState, PillButton, PillLink } from "../components/DesignPrimitives";
 import { useToast } from "../components/Toast";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useSession } from "../providers/SessionProvider";
 import { useRouter } from "../router";
 
 const CATEGORIES: { value: "ALL" | BlogCategory; label: string }[] = [
-  { value: "ALL", label: "All Notes" },
+  { value: "ALL", label: "All posts" },
   { value: "RESEARCH_NOTE", label: "Research Note" },
   { value: "METHODOLOGY", label: "Methodology" },
   { value: "LAB_STORY", label: "Lab Story" },
@@ -48,25 +43,13 @@ const CATEGORIES: { value: "ALL" | BlogCategory; label: string }[] = [
   { value: "OPEN_SCIENCE", label: "Open Science" },
 ];
 
-function categoryAccent(cat: BlogCategory): string {
-  switch (cat) {
-    case "OPEN_SCIENCE":
-      return "var(--moss)";
-    case "METHODOLOGY":
-      return "var(--oxford)";
-    case "CAREER_GUIDE":
-      return "var(--gold)";
-    case "LAB_STORY":
-      return "var(--oxblood)";
-    default:
-      return "var(--ink-soft)";
-  }
-}
+const FLUID_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
 export default function Blogs() {
   const { query: routeQuery } = useRouter();
   const { session } = useSession();
   const toast = useToast();
+  const reduceMotion = useReducedMotion();
 
   const [query, setQuery] = useState(routeQuery.get("q") ?? "");
   const debouncedQuery = useDebouncedValue(query, 240);
@@ -82,7 +65,7 @@ export default function Blogs() {
   const [followBusyIds, setFollowBusyIds] = useState<Record<number, boolean>>({});
   const [likeBusyIds, setLikeBusyIds] = useState<Record<number, boolean>>({});
 
-  // Publish Note / Blog drawer state
+  // Publish Post drawer state
   const [composeOpen, setComposeOpen] = useState(false);
   const [composePending, setComposePending] = useState(false);
   const [composeError, setComposeError] = useState("");
@@ -118,7 +101,7 @@ export default function Blogs() {
       const data = await communityNetwork();
       setNetwork(data);
     } catch {
-      // Keep sidebar gracefully non-fatal
+      // Keep sidebar non-fatal if network recommendations fail
     } finally {
       setNetworkLoading(false);
     }
@@ -218,7 +201,7 @@ export default function Blogs() {
         linkedProjectId: linkedProjectId.trim() ? Number(linkedProjectId) : null,
         linkedCampaignId: linkedCampaignId.trim() ? Number(linkedCampaignId) : null,
       });
-      toast("Academic note published to the community feed.", "ok");
+      toast("Post published to Academic Blogs.", "ok");
       setComposeOpen(false);
       setTitle("");
       setSummary("");
@@ -241,24 +224,76 @@ export default function Blogs() {
     setActiveTag("");
   };
 
-  return (
-    <main className="pb-24">
-      <PageIntro
-        index="06"
-        kicker="ACADEMIC BLOGS & COMMUNITY NETWORK"
-        title={
-          <>
-            Lab notes, methods &amp; <em>scholarly dispatches.</em>
-          </>
-        }
-        lede="Read candid field reports, reproducible ML checklists, and grad-school guides written by InsightNest faculty and researchers — and follow collaborators across active research circles."
-        meta={loading ? "LOADING…" : `${posts.length} PUBLISHED NOTES`}
-      />
+  const hasFilters = Boolean(query.trim() || category !== "ALL" || activeTag);
+  const topPeople = (network?.suggestedPeople ?? []).slice(0, 5);
+  const circles = network?.activeCircles ?? [];
 
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10">
-        {/* Top Action & Filter Strip */}
-        <div className="pb-6 border-b border-[var(--rule)] flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Blog category filters">
+  return (
+    <main className="min-h-[100dvh] pt-28 sm:pt-32 pb-24">
+      <div className="max-w-[1280px] mx-auto px-5 sm:px-8">
+        {/* Calm Editorial Header */}
+        <motion.header
+          initial={reduceMotion ? false : { opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, ease: FLUID_EASE }}
+          className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-[var(--rule)]"
+        >
+          <div className="max-w-[62ch]">
+            <h1 className="text-3xl sm:text-5xl font-bold tracking-tight leading-[1.08] text-[var(--ink)]">
+              Academic blogs
+            </h1>
+            <p className="mt-3 text-base text-[var(--ink-soft)] leading-relaxed">
+              Field notes, reproducible methods, and candid research guides shared by InsightNest faculty and scholars.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <a
+              href="#/forums"
+              className="rounded-full px-4 py-2.5 text-sm font-medium text-[var(--ink-soft)] hover:text-[var(--ink)] hover:bg-[var(--paper-deep)] transition-colors"
+            >
+              Q&amp;A Forums
+            </a>
+            {session.signedIn ? (
+              <PillButton variant="accent" onClick={() => setComposeOpen(true)}>
+                Write a post
+              </PillButton>
+            ) : (
+              <PillLink href="#/login?next=/blogs" variant="accent">
+                Write a post
+              </PillLink>
+            )}
+          </div>
+        </motion.header>
+
+        {/* Top Bar: Clean Search + Compact Rounded-Full Category Pills */}
+        <div className="mt-7 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="relative w-full lg:max-w-sm">
+            <Search
+              className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--ink-faint)]"
+              strokeWidth={1.65}
+              aria-hidden="true"
+            />
+            <input
+              aria-label="Search blogs and lab notes"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search articles, methods, or authors..."
+              className="w-full h-11 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] pl-11 pr-10 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none transition-colors focus:border-[var(--oxford)]"
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setQuery("")}
+                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-[var(--ink-faint)] hover:text-[var(--ink)]"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={1.65} />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Blog category filters">
             {CATEGORIES.map((c) => {
               const active = category === c.value;
               return (
@@ -266,245 +301,252 @@ export default function Blogs() {
                   key={c.value}
                   type="button"
                   onClick={() => setCategory(c.value)}
-                  className="px-3.5 py-2 text-xs mono border transition-colors"
+                  aria-pressed={active}
+                  className="rounded-full px-3.5 py-2 text-xs font-semibold transition-all duration-300 active:scale-[0.98]"
                   style={{
-                    borderColor: active ? "var(--ink)" : "var(--rule-strong)",
                     background: active ? "var(--ink)" : "var(--paper-raised)",
                     color: active ? "var(--paper)" : "var(--ink-soft)",
+                    boxShadow: active ? "none" : "inset 0 0 0 1px var(--rule-strong)",
                   }}
                 >
                   {c.label}
                 </button>
               );
             })}
-          </div>
 
-          <div className="flex items-center gap-3">
-            <a
-              href="#/forums"
-              className="mono text-xs underline underline-offset-4 hover:text-[var(--gold)]"
-              style={{ color: "var(--ink-soft)" }}
-            >
-              Q&amp;A Forums →
-            </a>
-            {session.signedIn ? (
-              <button type="button" onClick={() => setComposeOpen(true)} className="btn-ink btn-gold">
-                <span className="inline-flex items-center gap-2">
-                  <PenSquare className="h-4 w-4" aria-hidden="true" />
-                  Publish Note / Blog
-                </span>
+            {activeTag && (
+              <button
+                type="button"
+                onClick={() => setActiveTag("")}
+                className="rounded-full px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                style={{
+                  background: "color-mix(in srgb, var(--oxford) 10%, var(--paper-raised))",
+                  color: "var(--oxford)",
+                  boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--oxford) 35%, transparent)",
+                }}
+              >
+                <Tag className="h-3 w-3" strokeWidth={1.65} aria-hidden="true" />
+                #{activeTag}
+                <X className="h-3 w-3" strokeWidth={1.65} aria-hidden="true" />
               </button>
-            ) : (
-              <a href="#/login?next=/blogs" className="btn-ink btn-gold">
-                <span>Sign in to publish</span>
-              </a>
+            )}
+
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="rounded-full px-3 py-2 text-xs font-medium text-[var(--ink-soft)] hover:text-[var(--oxford)] transition-colors"
+              >
+                Reset
+              </button>
             )}
           </div>
         </div>
 
-        {/* Two-Column Editorial Layout */}
-        <div className="mt-8 grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
-          {/* Left Main Feed */}
-          <div className="min-w-0 space-y-6">
-            {/* Search & active tag filter */}
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="flex-1 min-w-[240px] flex items-center gap-2.5 border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 min-h-11">
-                <Search className="h-4 w-4 shrink-0 text-[var(--ink-soft)]" aria-hidden="true" />
-                <input
-                  aria-label="Search blogs and lab notes"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search articles, methods, tags, or authors…"
-                  className="w-full text-sm outline-none bg-transparent py-2"
-                />
-              </div>
-
-              {activeTag && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTag("")}
-                  className="min-h-11 px-3.5 border border-[var(--gold)] text-xs mono inline-flex items-center gap-2"
-                  style={{
-                    color: "var(--gold)",
-                    background: "color-mix(in srgb, var(--gold) 8%, var(--paper-raised))",
-                  }}
-                >
-                  <Tag className="h-3.5 w-3.5" aria-hidden="true" />
-                  #{activeTag}
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              )}
-
-              {(query || category !== "ALL" || activeTag) && (
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="min-h-11 px-3 text-xs mono underline"
-                  style={{ color: "var(--ink-soft)" }}
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-
-            {/* Feed Items */}
+        {/* 8 / 4 Editorial Feed + Calm Network Sidebar */}
+        <div className="mt-10 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+          {/* Main Left Column (8 cols) */}
+          <div className="lg:col-span-8 min-w-0 space-y-5">
             {loading ? (
-              <div className="space-y-4">
-                {[0, 1, 2, 3].map((i) => (
-                  <div
-                    key={i}
-                    className="h-52 border border-[var(--rule)] bg-[var(--paper-raised)] p-6 motion-safe:animate-pulse"
-                  >
-                    <div className="h-3.5 w-1/4 bg-[var(--paper-deep)]" />
-                    <div className="mt-4 h-7 w-3/4 bg-[var(--paper-deep)]" />
-                    <div className="mt-4 h-16 bg-[var(--paper-deep)]" />
-                  </div>
+              <div className="space-y-5" aria-busy="true">
+                {[0, 1, 2].map((i) => (
+                  <BezelCard key={i} innerClassName="p-6 sm:p-8">
+                    <div className="space-y-4 motion-safe:animate-pulse">
+                      <div className="h-3 w-36 rounded-full bg-[var(--paper-deep)]" />
+                      <div className="h-7 w-4/5 rounded-lg bg-[var(--paper-deep)]" />
+                      <div className="space-y-2">
+                        <div className="h-4 w-full rounded bg-[var(--paper-deep)]" />
+                        <div className="h-4 w-3/4 rounded bg-[var(--paper-deep)]" />
+                      </div>
+                      <div className="pt-4 border-t border-[var(--rule)] flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                          <div className="h-9 w-9 rounded-full bg-[var(--paper-deep)]" />
+                          <div className="h-3.5 w-32 rounded bg-[var(--paper-deep)]" />
+                        </div>
+                        <div className="h-8 w-24 rounded-full bg-[var(--paper-deep)]" />
+                      </div>
+                    </div>
+                  </BezelCard>
                 ))}
               </div>
             ) : error ? (
-              <div className="border border-dashed border-[var(--rule-strong)] p-10 text-center" role="alert">
-                <div className="mono" style={{ color: "var(--oxblood)" }}>
-                  FEED UNAVAILABLE
-                </div>
-                <p className="mt-2 text-sm" style={{ color: "var(--ink-soft)" }}>
-                  {error}
-                </p>
-                <button onClick={loadBlogs} className="btn-ink mt-5">
-                  <span>Retry</span>
-                </button>
-              </div>
+              <CleanEmptyState
+                title="Unable to load articles"
+                description={error}
+                action={
+                  <PillButton variant="primary" withIcon={false} onClick={loadBlogs}>
+                    Try again
+                  </PillButton>
+                }
+              />
             ) : posts.length === 0 ? (
-              <div className="border border-dashed border-[var(--rule-strong)] bg-[var(--paper-raised)] p-12 text-center">
-                <BookOpen className="h-8 w-8 mx-auto text-[var(--gold)]" aria-hidden="true" />
-                <h2 className="serif mt-4 !text-2xl">No academic notes match your filters.</h2>
-                <p className="mt-2 text-sm" style={{ color: "var(--ink-soft)" }}>
-                  Try broadening your search or clearing the active tag filter.
-                </p>
-                <button onClick={resetFilters} className="btn-ink mt-6">
-                  <span>Show all notes</span>
-                </button>
-              </div>
+              <CleanEmptyState
+                title="No articles match your filters"
+                description="Try broadening your search terms or clearing the selected category and topic filters."
+                action={
+                  <PillButton variant="primary" withIcon={false} onClick={resetFilters}>
+                    Show all posts
+                  </PillButton>
+                }
+              />
             ) : (
-              <div className="space-y-5">
-                {posts.map((post) => {
-                  const accent = categoryAccent(post.category);
-                  const authorHref = post.author?.roles?.includes("FACULTY")
-                    ? `#/faculty/${post.author.id}`
-                    : post.author
-                    ? `#/profile/${post.author.id}`
-                    : undefined;
-                  return (
-                    <article
-                      key={post.id}
-                      className="rounded border border-[var(--rule)] bg-[var(--paper-raised)] p-6 transition-colors hover:border-[var(--rule-strong)]"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <span
-                            className="mono text-[10px] px-2 py-0.5 border"
-                            style={{ borderColor: accent, color: accent }}
-                          >
+              posts.map((post, idx) => {
+                const authorName = post.author?.fullName ?? "Researcher";
+                const isFaculty = Boolean(post.author?.roles?.includes("FACULTY"));
+                const authorHref = isFaculty
+                  ? `#/faculty/${post.author?.id}`
+                  : post.author
+                  ? `#/profile/${post.author.id}`
+                  : undefined;
+
+                return (
+                  <motion.article
+                    key={post.id}
+                    initial={reduceMotion ? false : { opacity: 0, y: 14 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.4, delay: Math.min(idx * 0.04, 0.2), ease: FLUID_EASE }}
+                  >
+                    <BezelCard interactive innerClassName="p-6 sm:p-8">
+                      {/* Subtle Category + Read Time Line */}
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                          <span className="font-semibold text-[var(--oxford)]">
                             {blogCategoryLabel(post.category)}
                           </span>
-                          <span className="mono text-[10px] inline-flex items-center gap-1" style={{ color: "var(--ink-soft)" }}>
-                            <Clock className="h-3 w-3" aria-hidden="true" />
-                            {post.readMinutes} MIN READ
+                          <span className="text-[var(--ink-faint)]" aria-hidden="true">
+                            ·
                           </span>
-                          <span className="mono text-[10px]" style={{ color: "var(--ink-faint)" }}>
-                            {fmtDate(post.createdAt)}
+                          <span className="inline-flex items-center gap-1 text-[var(--ink-soft)] tabular">
+                            <Clock className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
+                            {post.readMinutes} min read
                           </span>
+                          <span className="text-[var(--ink-faint)]" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="text-[var(--ink-faint)]">{fmtDate(post.createdAt)}</span>
                         </div>
-                        <div className="flex items-center gap-2">
-                          {post.linkedProjectId && (
-                            <a
-                              href={`#/research/${post.linkedProjectId}`}
-                              className="mono text-[9px] px-2 py-0.5 bg-[var(--paper-deep)] inline-flex items-center gap-1 hover:text-[var(--gold)]"
-                            >
-                              <FlaskConical className="h-3 w-3" aria-hidden="true" />
-                              PROJECT
-                            </a>
-                          )}
-                          {post.linkedCampaignId && (
-                            <a
-                              href={`#/funding/${post.linkedCampaignId}`}
-                              className="mono text-[9px] px-2 py-0.5 bg-[var(--paper-deep)] inline-flex items-center gap-1 hover:text-[var(--gold)]"
-                            >
-                              <HeartHandshake className="h-3 w-3" aria-hidden="true" />
-                              FUNDED LAB
-                            </a>
-                          )}
-                        </div>
+
+                        {(post.linkedProjectId || post.linkedCampaignId) && (
+                          <div className="flex items-center gap-2">
+                            {post.linkedProjectId && (
+                              <a
+                                href={`#/research/${post.linkedProjectId}`}
+                                className="rounded-full px-2.5 py-1 text-[11px] font-medium bg-[var(--paper-deep)] text-[var(--ink-soft)] hover:text-[var(--oxford)] inline-flex items-center gap-1 transition-colors"
+                              >
+                                <FlaskConical className="h-3 w-3" strokeWidth={1.65} aria-hidden="true" />
+                                Project
+                              </a>
+                            )}
+                            {post.linkedCampaignId && (
+                              <a
+                                href={`#/funding/${post.linkedCampaignId}`}
+                                className="rounded-full px-2.5 py-1 text-[11px] font-medium bg-[var(--paper-deep)] text-[var(--ink-soft)] hover:text-[var(--oxford)] inline-flex items-center gap-1 transition-colors"
+                              >
+                                <HeartHandshake className="h-3 w-3" strokeWidth={1.65} aria-hidden="true" />
+                                Funding
+                              </a>
+                            )}
+                          </div>
+                        )}
                       </div>
 
-                      <h2 className="serif mt-3.5 !text-2xl !leading-snug">
-                        <a href={`#/blogs/${post.id}`} className="hover:text-[var(--gold)] transition-colors">
+                      {/* Bold Headline */}
+                      <h2 className="mt-3 text-xl sm:text-2xl font-bold tracking-tight leading-snug text-[var(--ink)]">
+                        <a
+                          href={`#/blogs/${post.id}`}
+                          className="hover:text-[var(--oxford)] transition-colors"
+                        >
                           {post.title}
                         </a>
                       </h2>
 
-                      <p className="mt-2.5 text-sm leading-relaxed" style={{ color: "var(--ink-soft)" }}>
+                      {/* Concise 2-Line Summary */}
+                      <p className="mt-2.5 max-w-[65ch] text-[15px] leading-relaxed text-[var(--ink-soft)] line-clamp-2">
                         {post.summary}
                       </p>
 
+                      {/* Quiet Topic Tags */}
                       {post.tags.length > 0 && (
                         <div className="mt-4 flex flex-wrap gap-1.5">
-                          {post.tags.map((t) => (
-                            <button
-                              key={t}
-                              type="button"
-                              onClick={() => setActiveTag(t)}
-                              className="px-2.5 py-1 text-[11px] bg-[var(--paper-deep)] hover:text-[var(--gold)] transition-colors"
-                              style={{ color: activeTag.toLowerCase() === t.toLowerCase() ? "var(--gold)" : "var(--ink-soft)" }}
-                            >
-                              #{t}
-                            </button>
-                          ))}
+                          {post.tags.slice(0, 3).map((tag) => {
+                            const selected = activeTag.toLowerCase() === tag.toLowerCase();
+                            return (
+                              <button
+                                key={tag}
+                                type="button"
+                                onClick={() => setActiveTag(selected ? "" : tag)}
+                                className="rounded-full px-3 py-1 text-xs font-medium transition-colors"
+                                style={{
+                                  background: selected
+                                    ? "color-mix(in srgb, var(--oxford) 12%, var(--paper-raised))"
+                                    : "var(--paper-deep)",
+                                  color: selected ? "var(--oxford)" : "var(--ink-soft)",
+                                }}
+                              >
+                                #{tag}
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
 
-                      <div className="mt-5 pt-4 border-t border-[var(--rule)] flex flex-wrap items-center justify-between gap-4">
+                      {/* Author + Like Toggle + Comments Count */}
+                      <div className="mt-6 pt-5 border-t border-[var(--rule)] flex flex-wrap items-center justify-between gap-4">
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="h-9 w-9 shrink-0 border border-[var(--rule-strong)] flex items-center justify-center serif text-sm">
-                            {post.author?.fullName?.charAt(0) ?? "?"}
+                          <div
+                            className="h-9 w-9 shrink-0 rounded-full flex items-center justify-center text-sm font-semibold"
+                            style={{ background: "var(--paper-deep)", color: "var(--ink)" }}
+                          >
+                            {authorName.charAt(0).toUpperCase()}
                           </div>
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold flex items-center gap-2 flex-wrap">
+                            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
                               {authorHref ? (
-                                <a href={authorHref} className="hover:underline">
-                                  {post.author?.fullName ?? "Researcher"}
+                                <a href={authorHref} className="truncate hover:text-[var(--oxford)] transition-colors">
+                                  {authorName}
                                 </a>
                               ) : (
-                                <span>{post.author?.fullName ?? "Researcher"}</span>
+                                <span className="truncate">{authorName}</span>
                               )}
-                              {post.author?.roles?.includes("FACULTY") && (
-                                <span className="mono text-[9px]" style={{ color: "var(--gold)" }}>
-                                  FACULTY
+                              {isFaculty && (
+                                <span
+                                  className="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                                  style={{
+                                    background: "color-mix(in srgb, var(--oxford) 10%, var(--paper-raised))",
+                                    color: "var(--oxford)",
+                                  }}
+                                >
+                                  Faculty
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] truncate" style={{ color: "var(--ink-soft)" }}>
-                              {post.institution ?? "InsightNest Scholar"} · {post.authorFollowerCount} follower
-                              {post.authorFollowerCount === 1 ? "" : "s"}
+                            <div className="text-xs text-[var(--ink-faint)] truncate">
+                              {post.institution ?? "InsightNest Scholar"}
                             </div>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-2">
                           <button
                             type="button"
                             disabled={!!likeBusyIds[post.id]}
                             onClick={() => handleToggleLike(post)}
-                            className="px-3 py-1.5 border text-xs inline-flex items-center gap-1.5 tabular transition-colors"
+                            aria-pressed={post.likedByMe}
+                            aria-label={post.likedByMe ? `Unlike (${post.likesCount})` : `Like (${post.likesCount})`}
+                            className="rounded-full px-3.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 tabular transition-all active:scale-[0.97]"
                             style={{
-                              borderColor: post.likedByMe ? "var(--oxblood)" : "var(--rule-strong)",
-                              color: post.likedByMe ? "var(--oxblood)" : "var(--ink-soft)",
                               background: post.likedByMe
-                                ? "color-mix(in srgb, var(--oxblood) 8%, transparent)"
+                                ? "color-mix(in srgb, var(--oxford) 12%, var(--paper-raised))"
                                 : "transparent",
+                              color: post.likedByMe ? "var(--oxford)" : "var(--ink-soft)",
+                              boxShadow: post.likedByMe
+                                ? "inset 0 0 0 1px color-mix(in srgb, var(--oxford) 35%, transparent)"
+                                : "inset 0 0 0 1px var(--rule-strong)",
                             }}
                           >
                             <Heart
                               className="h-3.5 w-3.5"
+                              strokeWidth={1.65}
                               fill={post.likedByMe ? "currentColor" : "none"}
                               aria-hidden="true"
                             />
@@ -513,229 +555,222 @@ export default function Blogs() {
 
                           <a
                             href={`#/blogs/${post.id}`}
-                            className="px-3 py-1.5 border border-[var(--rule)] text-xs inline-flex items-center gap-1.5 tabular"
-                            style={{ color: "var(--ink-soft)" }}
+                            aria-label={`${post.commentsCount} comments`}
+                            className="rounded-full px-3.5 py-1.5 text-xs font-medium text-[var(--ink-soft)] hover:text-[var(--ink)] hover:bg-[var(--paper-deep)] inline-flex items-center gap-1.5 tabular transition-colors"
                           >
-                            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                            <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
                             {post.commentsCount}
-                          </a>
-
-                          <a
-                            href={`#/blogs/${post.id}`}
-                            className="text-xs font-semibold inline-flex items-center gap-1 hover:text-[var(--gold)] transition-colors"
-                          >
-                            Read <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                           </a>
                         </div>
                       </div>
-                    </article>
-                  );
-                })}
-              </div>
+                    </BezelCard>
+                  </motion.article>
+                );
+              })
             )}
           </div>
 
-          {/* Right Sidebar: Academic Community Network */}
-          <aside className="min-w-0 space-y-6 lg:sticky lg:top-24">
-            {/* Caller Network Summary */}
-            <div className="border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-5">
-              <div className="mono text-[10px] flex items-center gap-1.5" style={{ color: "var(--gold)" }}>
-                <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                ACADEMIC COMMUNITY NETWORK
-              </div>
-              {session.signedIn ? (
-                <div className="mt-3 grid grid-cols-2 gap-3 pt-3 border-t border-[var(--rule)]">
-                  <div>
-                    <div className="serif text-2xl tabular">{network?.followingCount ?? 0}</div>
-                    <div className="mono text-[10px]">FOLLOWING</div>
-                  </div>
-                  <div>
-                    <div className="serif text-2xl tabular">{network?.followerCount ?? 0}</div>
-                    <div className="mono text-[10px]">FOLLOWERS</div>
-                  </div>
-                </div>
-              ) : (
-                <p className="mt-2.5 text-xs leading-relaxed" style={{ color: "var(--ink-soft)" }}>
-                  Follow principal investigators and fellow graduate scholars to track new lab notes and research openings.
-                </p>
-              )}
-            </div>
-
-            {/* Researchers & Collaborators to Follow */}
-            <section className="border border-[var(--rule)] bg-[var(--paper-raised)] p-5">
-              <div className="flex items-center justify-between pb-3 border-b border-[var(--rule)]">
-                <h2 className="serif !text-lg">Researchers &amp; Collaborators</h2>
-                <span className="mono text-[10px]">FOLLOW</span>
+          {/* Right Sidebar (4 cols): ONE Calm "People to follow" BezelCard + Compact "Research circles" */}
+          <aside className="lg:col-span-4 min-w-0 space-y-8 lg:sticky lg:top-24">
+            <BezelCard innerClassName="p-6">
+              <div className="flex items-baseline justify-between gap-2 pb-4 border-b border-[var(--rule)]">
+                <h2 className="text-base font-semibold tracking-tight text-[var(--ink)]">
+                  People to follow
+                </h2>
+                {session.signedIn && network && (
+                  <span className="text-xs text-[var(--ink-faint)] tabular">
+                    {network.followingCount} following
+                  </span>
+                )}
               </div>
 
               {networkLoading ? (
-                <div className="py-6 mono text-center text-[10px]">LOADING NETWORK…</div>
-              ) : !network || network.suggestedPeople.length === 0 ? (
-                <p className="py-5 text-xs" style={{ color: "var(--ink-soft)" }}>
-                  No suggested researchers found yet.
+                <div className="mt-4 space-y-4 motion-safe:animate-pulse" aria-busy="true">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div key={i} className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="h-9 w-9 shrink-0 rounded-full bg-[var(--paper-deep)]" />
+                        <div className="space-y-1.5 flex-1">
+                          <div className="h-3.5 w-28 rounded bg-[var(--paper-deep)]" />
+                          <div className="h-3 w-20 rounded bg-[var(--paper-deep)]" />
+                        </div>
+                      </div>
+                      <div className="h-7 w-16 rounded-full bg-[var(--paper-deep)]" />
+                    </div>
+                  ))}
+                </div>
+              ) : topPeople.length === 0 ? (
+                <p className="mt-4 text-sm text-[var(--ink-soft)]">
+                  Suggested researchers will appear here as the community grows.
                 </p>
               ) : (
-                <ul className="divide-y divide-[var(--rule)]">
-                  {network.suggestedPeople.slice(0, 7).map((p) => {
-                    const isFaculty = p.roles.includes("FACULTY");
-                    const profileHref = isFaculty ? `#/faculty/${p.userId}` : `#/profile/${p.userId}`;
+                <ul className="mt-2 divide-y divide-[var(--rule)]">
+                  {topPeople.map((person) => {
+                    const isFaculty = person.roles.includes("FACULTY");
+                    const profileHref = isFaculty
+                      ? `#/faculty/${person.userId}`
+                      : `#/profile/${person.userId}`;
+                    const busy = Boolean(followBusyIds[person.userId]);
+
                     return (
-                      <li key={p.userId} className="py-3.5 space-y-2">
-                        <div className="flex items-start justify-between gap-2.5">
-                          <div className="flex items-start gap-2.5 min-w-0">
-                            <div className="h-9 w-9 shrink-0 border border-[var(--rule-strong)] flex items-center justify-center serif text-sm">
-                              {p.fullName.charAt(0)}
-                            </div>
-                            <div className="min-w-0">
-                              <a
-                                href={profileHref}
-                                className="text-sm font-semibold block truncate hover:text-[var(--gold)] transition-colors"
-                              >
-                                {p.fullName}
-                              </a>
-                              <div className="text-[11px] truncate" style={{ color: "var(--ink-soft)" }}>
-                                {p.department}
-                              </div>
+                      <li key={person.userId} className="py-3.5 first:pt-3 last:pb-1 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className="h-9 w-9 shrink-0 rounded-full flex items-center justify-center text-sm font-semibold"
+                            style={{ background: "var(--paper-deep)", color: "var(--ink)" }}
+                          >
+                            {person.fullName.charAt(0).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <a
+                              href={profileHref}
+                              className="block truncate text-sm font-semibold text-[var(--ink)] hover:text-[var(--oxford)] transition-colors"
+                            >
+                              {person.fullName}
+                            </a>
+                            <div className="truncate text-xs text-[var(--ink-soft)]">
+                              {person.department || person.headline}
                             </div>
                           </div>
-
-                          <button
-                            type="button"
-                            disabled={!!followBusyIds[p.userId]}
-                            onClick={() => handleToggleFollow(p)}
-                            className="px-2.5 py-1.5 border text-[10px] mono inline-flex items-center gap-1 shrink-0 transition-colors"
-                            style={{
-                              borderColor: p.following ? "var(--moss)" : "var(--rule-strong)",
-                              background: p.following
-                                ? "color-mix(in srgb, var(--moss) 12%, transparent)"
-                                : "transparent",
-                              color: p.following ? "var(--moss)" : "var(--ink)",
-                            }}
-                          >
-                            {p.following ? (
-                              <>
-                                <UserCheck className="h-3 w-3" aria-hidden="true" />
-                                Following
-                              </>
-                            ) : (
-                              <>
-                                <UserPlus className="h-3 w-3" aria-hidden="true" />
-                                Follow
-                              </>
-                            )}
-                          </button>
                         </div>
 
-                        <p className="text-xs line-clamp-2" style={{ color: "var(--ink-soft)" }}>
-                          {p.headline}
-                        </p>
-
-                        <div className="flex flex-wrap items-center gap-2 text-[10px]">
-                          {p.openToCollaborate && (
-                            <span
-                              className="mono px-1.5 py-0.5 border"
-                              style={{ borderColor: "var(--moss)", color: "var(--moss)" }}
-                            >
-                              OPEN TO COLLABORATE
-                            </span>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleToggleFollow(person)}
+                          aria-pressed={person.following}
+                          className="shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 transition-all active:scale-[0.97]"
+                          style={{
+                            background: person.following ? "var(--paper-deep)" : "var(--ink)",
+                            color: person.following ? "var(--ink)" : "var(--paper)",
+                            opacity: busy ? 0.6 : 1,
+                          }}
+                        >
+                          {person.following ? (
+                            <>
+                              <UserCheck className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
+                              Following
+                            </>
+                          ) : (
+                            <>
+                              <UserPlus className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
+                              Follow
+                            </>
                           )}
-                          <span className="mono tabular" style={{ color: "var(--ink-faint)" }}>
-                            {p.followerCount} followers
-                          </span>
-                          {p.projectCount > 0 && (
-                            <span className="mono tabular" style={{ color: "var(--ink-faint)" }}>
-                              · {p.projectCount} lab{p.projectCount === 1 ? "" : "s"}
-                            </span>
-                          )}
-                        </div>
+                        </button>
                       </li>
                     );
                   })}
                 </ul>
               )}
-            </section>
+            </BezelCard>
 
-            {/* Active Research Circles */}
-            <section className="border border-[var(--rule)] bg-[var(--paper-raised)] p-5">
-              <div className="flex items-center gap-2 pb-3 border-b border-[var(--rule)]">
-                <Compass className="h-4 w-4 text-[var(--gold)] shrink-0" aria-hidden="true" />
-                <h2 className="serif !text-lg">Active Research Circles</h2>
-              </div>
-
-              <div className="mt-3 space-y-3">
-                {(network?.activeCircles ?? []).map((circle) => (
-                  <button
-                    key={circle.name}
-                    type="button"
-                    onClick={() => setActiveTag(circle.topic)}
-                    className="w-full text-left p-3.5 border border-[var(--rule)] hover:border-[var(--gold)] transition-colors bg-[var(--paper)]"
-                  >
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-sm font-semibold">{circle.name}</span>
-                      <span className="mono text-[10px] tabular" style={{ color: "var(--gold)" }}>
-                        {circle.membersCount} SCHOLARS
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--ink-soft)" }}>
-                      {circle.description}
-                    </p>
-                    <div className="mt-2 mono text-[9px] inline-flex items-center gap-1" style={{ color: "var(--oxford)" }}>
-                      <Sparkles className="h-3 w-3" aria-hidden="true" />
-                      FILTER BY #{circle.topic.toUpperCase()}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </section>
+            {/* Compact Research Circles List */}
+            {circles.length > 0 && (
+              <section className="px-1">
+                <h2 className="text-sm font-semibold text-[var(--ink)]">Research circles</h2>
+                <div className="mt-3 space-y-2">
+                  {circles.map((circle) => {
+                    const selected = activeTag.toLowerCase() === circle.topic.toLowerCase();
+                    return (
+                      <button
+                        key={circle.name}
+                        type="button"
+                        onClick={() => setActiveTag(selected ? "" : circle.topic)}
+                        className="w-full text-left rounded-2xl px-4 py-3.5 transition-all duration-300"
+                        style={{
+                          background: selected
+                            ? "color-mix(in srgb, var(--oxford) 9%, var(--paper-raised))"
+                            : "var(--paper-raised)",
+                          boxShadow: selected
+                            ? "inset 0 0 0 1px color-mix(in srgb, var(--oxford) 35%, transparent)"
+                            : "inset 0 0 0 1px var(--rule)",
+                        }}
+                      >
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span
+                            className="text-sm font-semibold"
+                            style={{ color: selected ? "var(--oxford)" : "var(--ink)" }}
+                          >
+                            {circle.name}
+                          </span>
+                          <span className="text-xs text-[var(--ink-faint)] tabular shrink-0">
+                            {circle.membersCount} scholars
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs leading-relaxed text-[var(--ink-soft)] line-clamp-2">
+                          {circle.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
           </aside>
         </div>
-      </section>
+      </div>
 
-      {/* Publish Note / Blog ActionDrawer */}
+      {/* Write a Post ActionDrawer */}
       <ActionDrawer
         open={composeOpen}
         onClose={() => setComposeOpen(false)}
-        kicker="ACADEMIC PUBLISHING · COMMUNITY DISPATCH"
-        title="Publish a Research Note or Blog"
+        kicker="Academic publishing"
+        title="Write a post"
         footer={
           <>
-            <button type="button" onClick={() => setComposeOpen(false)} className="btn-ink btn-ghost">
-              <span>Cancel</span>
-            </button>
-            <button
-              type="button"
-              onClick={handlePublish}
+            <PillButton variant="ghost" onClick={() => setComposeOpen(false)}>
+              Cancel
+            </PillButton>
+            <PillButton
+              variant="accent"
+              withIcon={false}
               disabled={composePending}
-              className="btn-ink btn-gold"
-              style={{ opacity: composePending ? 0.65 : 1 }}
+              onClick={handlePublish}
             >
-              <span>{composePending ? "Publishing…" : `Publish (${estReadMinutes} min read)`}</span>
-            </button>
+              {composePending ? "Publishing..." : `Publish (${estReadMinutes} min read)`}
+            </PillButton>
           </>
         }
       >
-        {composeError && (
-          <div
-            className="mb-6 p-3.5 border text-xs mono"
-            style={{ borderColor: "var(--oxblood)", color: "var(--oxblood)" }}
-          >
-            {composeError}
-          </div>
-        )}
+        <div className="space-y-6">
+          {composeError && (
+            <div
+              role="alert"
+              className="rounded-xl px-4 py-3 text-sm font-medium"
+              style={{
+                background: "color-mix(in srgb, var(--oxblood) 10%, var(--paper-raised))",
+                color: "var(--oxblood)",
+                boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--oxblood) 30%, transparent)",
+              }}
+            >
+              {composeError}
+            </div>
+          )}
 
-        <DSection index="01" title="Headline & Metadata">
-          <DField
-            label="Title *"
-            value={title}
-            onChange={setTitle}
-            placeholder="e.g. Lessons from Calibrating Field Sensors During Monsoon"
-          />
-          <DGrid>
-            <div className="field-underline has-value">
-              <label>Category</label>
+          <div className="space-y-2">
+            <label htmlFor="blog-title" className="block text-sm font-medium text-[var(--ink)]">
+              Title
+            </label>
+            <input
+              id="blog-title"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Lessons from calibrating field sensors during monsoon"
+              className="w-full h-11 rounded-xl border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none focus:border-[var(--oxford)]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <label htmlFor="blog-category" className="block text-sm font-medium text-[var(--ink)]">
+                Category
+              </label>
               <select
+                id="blog-category"
                 value={postCategory}
                 onChange={(e) => setPostCategory(e.target.value as BlogCategory)}
+                className="w-full h-11 rounded-xl border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
               >
                 {CATEGORIES.filter((c) => c.value !== "ALL").map((c) => (
                   <option key={c.value} value={c.value}>
@@ -744,55 +779,96 @@ export default function Blogs() {
                 ))}
               </select>
             </div>
-            <DField
-              label="Institution / Lab (optional)"
-              value={institution}
-              onChange={setInstitution}
-              placeholder="e.g. BUET · Climate Lab"
-            />
-          </DGrid>
-          <DField
-            label="Short Summary *"
-            value={summary}
-            onChange={setSummary}
-            placeholder="2-sentence executive preview shown on the community feed."
-          />
-          <DField
-            label="Tags (comma-separated)"
-            value={tags}
-            onChange={setTags}
-            placeholder="e.g. ml, climate, open-science, grad-school"
-          />
-        </DSection>
 
-        <DSection index="02" title={`Article Body (Markdown · ~${estReadMinutes} min read)`}>
-          <DField
-            label="Body Markdown *"
-            value={bodyMarkdown}
-            onChange={setBodyMarkdown}
-            textarea
-            placeholder="Use ## headings, bullet points (- item), **bold** emphasis, and concrete takeaways…"
-          />
-        </DSection>
+            <div className="space-y-2">
+              <label htmlFor="blog-institution" className="block text-sm font-medium text-[var(--ink)]">
+                Institution or lab
+              </label>
+              <input
+                id="blog-institution"
+                value={institution}
+                onChange={(e) => setInstitution(e.target.value)}
+                placeholder="Optional, e.g. BUET Climate Lab"
+                className="w-full h-11 rounded-xl border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none focus:border-[var(--oxford)]"
+              />
+            </div>
+          </div>
 
-        <DSection index="03" title="Optional Cross-Links">
-          <DGrid>
-            <DField
-              label="Linked Research Project ID"
-              value={linkedProjectId}
-              onChange={setLinkedProjectId}
-              type="number"
-              placeholder="Optional numeric ID"
+          <div className="space-y-2">
+            <label htmlFor="blog-summary" className="block text-sm font-medium text-[var(--ink)]">
+              Summary
+            </label>
+            <input
+              id="blog-summary"
+              value={summary}
+              onChange={(e) => setSummary(e.target.value)}
+              placeholder="A brief two-sentence overview for the feed."
+              className="w-full h-11 rounded-xl border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none focus:border-[var(--oxford)]"
             />
-            <DField
-              label="Linked Funding Campaign ID"
-              value={linkedCampaignId}
-              onChange={setLinkedCampaignId}
-              type="number"
-              placeholder="Optional numeric ID"
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="blog-tags" className="block text-sm font-medium text-[var(--ink)]">
+              Topic tags
+            </label>
+            <input
+              id="blog-tags"
+              value={tags}
+              onChange={(e) => setTags(e.target.value)}
+              placeholder="Comma-separated, e.g. ml, climate, open-science"
+              className="w-full h-11 rounded-xl border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none focus:border-[var(--oxford)]"
             />
-          </DGrid>
-        </DSection>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-baseline justify-between">
+              <label htmlFor="blog-body" className="block text-sm font-medium text-[var(--ink)]">
+                Article body (Markdown)
+              </label>
+              <span className="text-xs text-[var(--ink-faint)] tabular">
+                About {estReadMinutes} min read
+              </span>
+            </div>
+            <textarea
+              id="blog-body"
+              rows={8}
+              value={bodyMarkdown}
+              onChange={(e) => setBodyMarkdown(e.target.value)}
+              placeholder="Write with ## headings, bullet lists, **bold** emphasis, and clear takeaways..."
+              className="w-full rounded-xl border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-3.5 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none focus:border-[var(--oxford)]"
+            />
+          </div>
+
+          <div className="pt-4 border-t border-[var(--rule)] grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <label htmlFor="blog-project-id" className="block text-sm font-medium text-[var(--ink)]">
+                Linked project ID
+              </label>
+              <input
+                id="blog-project-id"
+                type="number"
+                value={linkedProjectId}
+                onChange={(e) => setLinkedProjectId(e.target.value)}
+                placeholder="Optional numeric ID"
+                className="w-full h-11 rounded-xl border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none focus:border-[var(--oxford)]"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label htmlFor="blog-campaign-id" className="block text-sm font-medium text-[var(--ink)]">
+                Linked funding campaign ID
+              </label>
+              <input
+                id="blog-campaign-id"
+                type="number"
+                value={linkedCampaignId}
+                onChange={(e) => setLinkedCampaignId(e.target.value)}
+                placeholder="Optional numeric ID"
+                className="w-full h-11 rounded-xl border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none focus:border-[var(--oxford)]"
+              />
+            </div>
+          </div>
+        </div>
       </ActionDrawer>
     </main>
   );
