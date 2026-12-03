@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { PageIntro } from "../components/PageIntro";
+import { InsightChart } from "../components/AcademicInsights";
 import { SplitFlap } from "../components/SplitFlap";
 import { ActionDrawer, Confirm, DField, DGrid, DSection } from "../components/ActionDrawer";
 import { useToast } from "../components/Toast";
@@ -39,11 +40,11 @@ function saveExam(e: ExamSection[]) {
 // ─── Tabs ─────────────────────────────────────────────────────────────────────
 
 const TABS = [
-  { k: "openings",   label: "Openings",   idx: "01" },
-  { k: "applicants", label: "Applicants", idx: "02" },
-  { k: "exam",       label: "Examination",idx: "03" },
-  { k: "inbox",      label: "Inbox",      idx: "04" },
-  { k: "profile",    label: "Profile",    idx: "05" },
+  { k: "openings",   label: "Research projects", idx: "01" },
+  { k: "applicants", label: "Collaboration requests", idx: "02" },
+  { k: "exam",       label: "Screening template (local)", idx: "03" },
+  { k: "inbox",      label: "Messages", idx: "04" },
+  { k: "profile",    label: "Academic profile", idx: "05" },
 ] as const;
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -76,12 +77,12 @@ export default function Researcher() {
 
   // Openings
   const [openings, setOpenings] = useState<ResearchProjectDto[]>([]);
-  const [openingsLoading, setOpeningsLoading] = useState(false);
+  const [openingsLoading, setOpeningsLoading] = useState(true);
   const [openingsError, setOpeningsError] = useState("");
 
   // Applicants
   const [applicants, setApplicants] = useState<ResearchRequestDto[]>([]);
-  const [applicantsLoading, setApplicantsLoading] = useState(false);
+  const [applicantsLoading, setApplicantsLoading] = useState(true);
   const [applicantsError, setApplicantsError] = useState("");
 
   // Inbox (messages, top 4)
@@ -167,12 +168,12 @@ export default function Researcher() {
         index="ƒ"
         kicker="RESEARCHER · DASHBOARD"
         title={<><span style={{ color: "var(--ink-soft)" }}>Welcome,</span> {session.name.split(" ").slice(-1)[0]}.</>}
-        lede={<>{openCount} projects open this cycle, {pendingApplicants} candidates in the review queue.</>}
+        lede="Projects, collaboration requests, and your research network."
         meta={session.email}
       />
 
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32 grid grid-cols-12 gap-6 md:gap-10">
-        <aside className="col-span-12 md:col-span-3 md:sticky md:top-28 self-start space-y-6">
+      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-20 grid grid-cols-12 gap-6 md:gap-10">
+        <aside className="sticky-rail col-span-12 md:col-span-3 self-start space-y-5">
           <div className="border border-[var(--rule-strong)] p-5">
             <div className="flex items-center gap-3">
               <div className="w-12 h-12 border border-[var(--ink)] flex items-center justify-center serif" style={{ fontSize: 22 }}>{session.initial}</div>
@@ -207,19 +208,19 @@ export default function Researcher() {
           </ul>
         </aside>
 
-        <div className="col-span-12 md:col-span-9 space-y-10">
+        <div className="col-span-12 md:col-span-9 space-y-8">
           {/* Stat tiles */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-px" style={{ background: "var(--rule)" }}>
             {[
-              { l: "Openings", n: openings.length, p: 2 },
-              { l: "Applicants", n: applicants.length, p: 2 },
-              { l: "Shortlisted", n: shortlisted, p: 2 },
-              { l: "Pending review", n: pendingApplicants, p: 2 },
+              { l: "Research projects", n: openings.length, p: 2, busy: openingsLoading, error: openingsError },
+              { l: "Collaboration requests", n: applicants.length, p: 2, busy: applicantsLoading, error: applicantsError },
+              { l: "Approved collaborators", n: shortlisted, p: 2, busy: applicantsLoading, error: applicantsError },
+              { l: "Awaiting review", n: pendingApplicants, p: 2, busy: applicantsLoading, error: applicantsError },
             ].map((s) => (
               <div key={s.l} className="p-5 sm:p-6" style={{ background: "var(--paper-raised)" }}>
-                <div className="mono" style={{ color: "var(--ink-faint)", fontSize: 10 }}>{s.l.toUpperCase()}</div>
+                <div className="text-sm text-[var(--ink-soft)]">{s.l}</div>
                 <div className="serif tabular mt-3" style={{ fontSize: "clamp(2rem, 4vw, 3.25rem)", fontWeight: 300, lineHeight: 1 }}>
-                  <SplitFlap value={s.n} pad={s.p} />
+                  {s.busy ? "…" : s.error ? "—" : <SplitFlap value={s.n} pad={s.p} />}
                 </div>
               </div>
             ))}
@@ -227,7 +228,19 @@ export default function Researcher() {
 
           {/* ── OPENINGS TAB ── */}
           {tab === "openings" && (
-            <section>
+            <section className="space-y-6">
+              <div className="grid min-w-0 gap-5 xl:grid-cols-2">
+                <InsightChart title="Research portfolio" description="Status of your loaded research projects (up to 100 catalogue records)."
+                  data={["OPEN", "CLOSED", "ARCHIVED"].map(status => ({ label: status.charAt(0) + status.slice(1).toLowerCase(), value: openings.filter(o => o.status === status).length }))}
+                  loading={openingsLoading} error={openingsError} onRetry={loadOpenings} />
+                <InsightChart title="Collaboration pipeline" description="The current status of requests to join your research."
+                  data={["PENDING", "APPROVED", "REJECTED"].map(status => ({ label: status === "PENDING" ? "Awaiting review" : status === "APPROVED" ? "Approved" : "Declined", value: applicants.filter(a => a.status === status).length }))}
+                  loading={applicantsLoading} error={applicantsError} onRetry={loadApplicants} />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border border-[var(--rule)] bg-[var(--paper-raised)] p-5">
+                <div><h2 className="!text-xl">The next step for your research</h2><p className="mt-2 !text-sm text-[var(--ink-soft)]">Review interested collaborators or discover projects across the academic community.</p></div>
+                <div className="flex flex-wrap gap-3"><button onClick={() => setTab("applicants")} className="min-h-11 border border-[var(--rule-strong)] px-4 text-sm focus-visible:ring-2">Review requests ({applicantsLoading || applicantsError ? "—" : pendingApplicants})</button><a href="#/research" className="inline-flex min-h-11 items-center border border-[var(--rule-strong)] px-4 text-sm focus-visible:ring-2">Discover research →</a></div>
+              </div>
               <header className="flex items-end justify-between pb-4 border-b border-[var(--rule)] gap-3 flex-wrap">
                 <div className="flex items-baseline gap-4"><span className="section-index">01</span><h2 className="serif" style={{ fontWeight: 300 }}>Open positions</h2></div>
                 <button onClick={() => setOpeningDrawer({ open: true })} className="btn-ink btn-gold"><span>+ Open new position</span></button>

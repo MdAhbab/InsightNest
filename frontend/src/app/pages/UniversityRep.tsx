@@ -105,8 +105,8 @@ export default function UniversityRep() {
         meta="UNIVERSITY REPRESENTATIVE · INSIGHTNEST"
       />
 
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32 grid grid-cols-12 gap-6 md:gap-10">
-        <aside className="col-span-12 md:col-span-3 md:sticky md:top-28 self-start space-y-6">
+      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-20 grid grid-cols-12 gap-6 md:gap-10">
+        <aside className="sticky-rail col-span-12 md:col-span-3 self-start space-y-5">
           <div className="border border-[var(--rule-strong)] p-5">
             <div className="flex items-center gap-3">
               <div className="w-12 h-12 border border-[var(--ink)] flex items-center justify-center serif" style={{ fontSize: 22 }}>{session.initial}</div>
@@ -141,7 +141,7 @@ export default function UniversityRep() {
           </ul>
         </aside>
 
-        <div className="col-span-12 md:col-span-9 space-y-10">
+        <div className="col-span-12 md:col-span-9 space-y-8">
           {/* Stat tiles */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-px" style={{ background: "var(--rule)" }}>
             {[

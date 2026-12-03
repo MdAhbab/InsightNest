@@ -15,6 +15,7 @@ import {
   apiDownloadUrl,
   PageResponse,
 } from "./client";
+import { PROTOTYPE_MODE, prototypeDocumentUrl } from "./prototype";
 
 // ─── Shared ───────────────────────────────────────────────────────────────────
 
@@ -537,6 +538,7 @@ export function resourcesUpload(formData: FormData): Promise<ResourceDto> {
 }
 
 export function resourceDownloadUrl(id: number): string {
+  if (PROTOTYPE_MODE) return prototypeDocumentUrl();
   const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8080/api/v1";
   return `${BASE}/resources/${id}/download`;
 }

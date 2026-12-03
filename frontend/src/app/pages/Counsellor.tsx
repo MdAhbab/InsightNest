@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { PageIntro } from "../components/PageIntro";
+import { AcademicToolNav } from "../components/AcademicInsights";
 import { useToast } from "../components/Toast";
 import { ApiError } from "../api/client";
 import { fmtDate } from "../api/format";
@@ -122,10 +123,11 @@ export default function Counsellor() {
       <PageIntro
         index="α"
         kicker="NEST COUNSELLOR · BETA"
-        title={<>A conversation with the editors.</>}
-        lede="Type as you would write — in sentences, not in keywords. The counsellor reads carefully and cites as it goes."
+        title={<>A clearer path to your academic goals.</>}
+        lede="Discuss your interests, qualifications, and study goals. Explore advice connected to programs and scholarships in the catalogue."
       />
       <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32 grid grid-cols-12 gap-6 md:gap-10">
+        <AcademicToolNav />
         <div className="col-span-12 md:col-span-8">
           <div ref={scrollRef} className="border-y border-[var(--rule-strong)] py-10 space-y-12 max-h-[60vh] overflow-y-auto pr-2">
             {msgs.map((m, i) => (

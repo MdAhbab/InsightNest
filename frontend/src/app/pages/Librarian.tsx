@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { PageIntro } from "../components/PageIntro";
+import { AcademicToolNav } from "../components/AcademicInsights";
 import { useToast } from "../components/Toast";
 import { ApiError } from "../api/client";
 import { resourceDownloadUrl } from "../api/endpoints";
@@ -40,14 +41,16 @@ export default function Librarian() {
       <PageIntro
         index="γ"
         kicker="ASK THE LIBRARY · BETA"
-        title={<>A semantic enquiry desk.</>}
-        lede="Ask a question in plain English; the librarian replies with an answer and points you to the shelves."
+        title={<>Find knowledge.<br /><em>Follow the sources.</em></>}
+        lede="Ask a research question and explore answers grounded in available library materials, with sources you can review."
       />
       <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32">
+        <AcademicToolNav />
         <div className="flex items-center gap-3 pb-4 border-b border-[var(--ink)]">
           <span className="mono" style={{ color: "var(--gold)" }}>›</span>
           <input
             ref={inputRef}
+            aria-label="Ask the academic resource librarian"
             placeholder="Ask the archive…"
             value={q}
             onChange={(e) => setQ(e.target.value)}

@@ -3,9 +3,99 @@ import { Seal, CornerMark } from "../components/Seal";
 import { useSession, roleHome } from "../providers/SessionProvider";
 import { useRouter } from "../router";
 import { ApiError } from "../api/client";
+import { PROTOTYPE_MODE } from "../api/prototype";
+import { ArrowLeft, ArrowRight, Building2, GraduationCap, Microscope, ShieldCheck } from "lucide-react";
 
-export function Login() { return <AuthPanel mode="login" />; }
-export function Register() { return <AuthPanel mode="register" />; }
+export function Login() { return PROTOTYPE_MODE ? <PrototypeAuth /> : <AuthPanel mode="login" />; }
+export function Register() { return PROTOTYPE_MODE ? <PrototypeAuth /> : <AuthPanel mode="register" />; }
+
+const PROTOTYPE_ROLES = [
+  { role: "Learner", title: "Learner", detail: "Discover opportunities, save research, and track applications.", Icon: GraduationCap },
+  { role: "Faculty", title: "Faculty & researcher", detail: "Lead projects, review interest, and grow your research network.", Icon: Microscope },
+  { role: "Rep", title: "University representative", detail: "Manage institutional opportunities, programmes, and enquiries.", Icon: Building2 },
+  { role: "Admin", title: "Administrator", detail: "Monitor platform activity, users, content, and governance.", Icon: ShieldCheck },
+] as const;
+
+function PrototypeAuth() {
+  const { session, setRole } = useSession();
+  const [selected, setSelected] = useState<(typeof PROTOTYPE_ROLES)[number]["role"]>("Learner");
+
+  if (session.signedIn) {
+    window.location.hash = roleHome(session.role);
+    return null;
+  }
+
+  const active = PROTOTYPE_ROLES.find(item => item.role === selected)!;
+  return (
+    <main className="min-h-screen bg-[var(--paper-deep)] px-4 pb-12 pt-28 sm:px-7 lg:pt-32">
+      <div className="mx-auto max-w-[1120px]">
+        <a href="#/" className="inline-flex min-h-11 items-center gap-2 text-sm text-[var(--ink-soft)]">
+          <ArrowLeft className="h-4 w-4" /> Back to home
+        </a>
+        <div className="mt-5 grid overflow-hidden rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] lg:grid-cols-[.78fr_1.22fr]">
+          <section className="flex flex-col justify-between bg-[var(--ink)] p-7 text-[var(--paper)] sm:p-10">
+            <div>
+              <div className="text-[11px] font-medium tracking-[.16em] text-[var(--gold-soft)]">INSIGHTNEST · ROLE ACCESS</div>
+              <h1 className="mt-5 !text-[clamp(2.5rem,5vw,4.25rem)] !font-normal !leading-[1.04] !text-[var(--paper)]">
+                Choose your research workspace.
+              </h1>
+              <p className="mt-5 max-w-[38ch] !text-sm leading-6 text-[color-mix(in_srgb,var(--paper)_72%,transparent)]">
+                Each role opens a focused portal with realistic dummy data and tools for that workflow.
+              </p>
+            </div>
+            <div className="mt-12 border-t border-white/15 pt-5 text-xs leading-5 text-[color-mix(in_srgb,var(--paper)_65%,transparent)]">
+              Demo environment · No password or personal information required.
+            </div>
+          </section>
+
+          <section className="p-6 sm:p-9 lg:p-10">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-medium tracking-[.14em] text-[var(--oxford)]">SIGN IN AS</div>
+                <h2 className="mt-2 !text-3xl">Select your role</h2>
+              </div>
+              <span className="rounded bg-[var(--paper-deep)] px-3 py-1.5 text-xs text-[var(--ink-soft)]">Demo access</span>
+            </div>
+
+            <div className="mt-7 grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Choose a workspace role">
+              {PROTOTYPE_ROLES.map(({ role, title, detail, Icon }) => {
+                const checked = selected === role;
+                return (
+                  <button
+                    key={role}
+                    type="button"
+                    role="radio"
+                    aria-checked={checked}
+                    onClick={() => setSelected(role)}
+                    className="min-h-[150px] rounded border p-5 text-left transition-colors focus-visible:ring-2"
+                    style={{
+                      borderColor: checked ? "var(--oxford)" : "var(--rule)",
+                      background: checked ? "color-mix(in srgb, var(--oxford) 7%, var(--paper-raised))" : "var(--paper-raised)",
+                    }}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="flex h-10 w-10 items-center justify-center rounded bg-[var(--paper-deep)]"><Icon className="h-5 w-5 text-[var(--oxford)]" /></span>
+                      <span className="flex h-5 w-5 items-center justify-center rounded-full border" style={{ borderColor: checked ? "var(--oxford)" : "var(--rule-strong)" }}>
+                        {checked && <span className="h-2.5 w-2.5 rounded-full bg-[var(--oxford)]" />}
+                      </span>
+                    </div>
+                    <div className="mt-4 text-sm font-semibold">{title}</div>
+                    <p className="mt-1 !text-xs !leading-5 text-[var(--ink-soft)]">{detail}</p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button type="button" onClick={() => setRole(selected)} className="mt-6 flex min-h-12 w-full items-center justify-between rounded bg-[var(--ink)] px-5 text-sm font-medium text-[var(--paper)]">
+              Continue to {active.title} portal <ArrowRight className="h-4 w-4" />
+            </button>
+            <p className="mt-4 text-center text-xs text-[var(--ink-faint)]">You can switch roles later from the account menu.</p>
+          </section>
+        </div>
+      </div>
+    </main>
+  );
+}
 
 const PLATE = "https://images.unsplash.com/photo-1521587760476-6c12a4b040da?auto=format&fit=crop&w=2000&q=80";
 

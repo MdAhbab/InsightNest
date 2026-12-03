@@ -24,34 +24,34 @@ export function DetailShell({
 }) {
   return (
     <main>
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-28 md:pt-36 pb-10 md:pb-12">
+      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-24 md:pt-28 pb-7">
         <a href={back.href} className="mono inline-flex items-center gap-2" style={{ color: "var(--ink-soft)" }}>
           <span style={{ color: "var(--gold)" }}>←</span> {back.label}
         </a>
-        <div className="mt-8 flex items-baseline gap-5">
+        <div className="mt-5 flex items-baseline gap-4">
           {index && <span className="section-index">{index}</span>}
           <span className="mono" style={{ color: "var(--ink-faint)" }}>{kicker}</span>
           {meta && <span className="mono ml-auto hidden md:inline" style={{ color: "var(--ink-faint)" }}>{meta}</span>}
         </div>
-        <h1 className="serif mt-6 text-balance" style={{ fontWeight: 300, fontSize: "clamp(2rem, 6.5vw, 5.5rem)", lineHeight: 1.0, letterSpacing: "-0.025em" }}>
+        <h1 className="serif mt-4 max-w-[24ch] text-balance" style={{ fontWeight: 500, fontSize: "clamp(2rem, 5vw, 4.4rem)", lineHeight: 1.04, letterSpacing: "-0.025em" }}>
           <span className="intro-line-wrap"><span className="intro-line">{title}</span></span>
         </h1>
         {lede && (
-          <p className="intro-rise mt-8 max-w-[60ch] serif" style={{ color: "var(--ink-soft)", fontSize: "clamp(1.125rem, 1.5vw, 1.375rem)", fontWeight: 300, lineHeight: 1.5, animationDelay: "0.35s" }}>
+          <p className="intro-rise mt-4 max-w-[58ch]" style={{ color: "var(--ink-soft)", fontSize: "0.95rem", lineHeight: 1.6, animationDelay: "0.35s" }}>
             {lede}
           </p>
         )}
       </section>
 
       {hero && (
-        <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-10 md:pb-12">
+        <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-7">
           {hero}
         </section>
       )}
 
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32 grid grid-cols-12 gap-6 md:gap-10">
-        <article className="col-span-12 md:col-span-8 space-y-12">{body}</article>
-        <aside className="col-span-12 md:col-span-4 md:sticky md:top-28 self-start space-y-6">{rail}</aside>
+      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-20 grid grid-cols-12 gap-6 md:gap-10">
+        <article className="col-span-12 md:col-span-8 space-y-8">{body}</article>
+        <aside className="sticky-rail col-span-12 md:col-span-4 self-start space-y-5">{rail}</aside>
       </section>
     </main>
   );

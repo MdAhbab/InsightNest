@@ -33,7 +33,7 @@ export default function Programs() {
   const [universityName, setUniversityName] = useState("");
   const [disc, setDisc] = useState(ALL);
   const [level, setLevel] = useState(ALL);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(query.get("q") ?? "");
   const search = useDebouncedValue(q.trim());
   const [disciplines, setDisciplines] = useState<string[]>([ALL]);
   const [levels, setLevels] = useState<string[]>([ALL]);

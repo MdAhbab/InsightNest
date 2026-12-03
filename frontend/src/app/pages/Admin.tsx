@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "../router";
 import { Seal } from "../components/Seal";
 import { SplitFlap } from "../components/SplitFlap";
+import { InsightChart } from "../components/AcademicInsights";
 import { ActionDrawer, Confirm, DField, DGrid, DSection } from "../components/ActionDrawer";
 import { useToast } from "../components/Toast";
 import { useSession } from "../providers/SessionProvider";
@@ -88,16 +89,16 @@ export default function Admin() {
   const section = params.section ?? "overview";
 
   return (
-    <main className="pt-32">
-      <header className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-10">
+    <main className="pt-24 md:pt-28">
+      <header className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-6">
         <div className="grid grid-cols-12 gap-6 items-end">
           <div className="col-span-12 md:col-span-9">
             <div className="mono" style={{ color: "var(--gold)" }}>EDITOR'S DESK · ADMIN</div>
             <h1 className="serif mt-3" style={{ fontSize: "clamp(2.5rem, 5vw, 4.25rem)", fontWeight: 300, lineHeight: 1 }}>
-              Volume I, Issue 24 — at the press.
+              Platform overview.
             </h1>
-            <p className="mt-4 max-w-[60ch]" style={{ color: "var(--ink-soft)" }}>
-              Manage every entry that appears in the public atlas. Changes are versioned and may be reverted from the audit log.
+            <p className="mt-2 max-w-[54ch] text-sm" style={{ color: "var(--ink-soft)" }}>
+              Catalogue, activity, users, and platform operations.
             </p>
           </div>
           <div className="col-span-12 md:col-span-3 flex md:justify-end">
@@ -106,8 +107,8 @@ export default function Admin() {
         </div>
       </header>
 
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32 grid grid-cols-12 gap-6 md:gap-10">
-        <aside className="col-span-12 md:col-span-3 md:sticky md:top-28 self-start space-y-6">
+      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-20 grid grid-cols-12 gap-6 md:gap-10">
+        <aside className="sticky-rail col-span-12 md:col-span-3 self-start space-y-5">
           <div className="border border-[var(--rule-strong)] p-5">
             <div className="mono" style={{ color: "var(--ink-faint)", fontSize: 10 }}>SIGNED IN AS</div>
             <div className="serif mt-2" style={{ fontSize: "1.125rem" }}>{session.name || "Administrator"}</div>
@@ -216,6 +217,24 @@ function Overview() {
           ))}
         </div>
       )}
+
+      <div className="grid min-w-0 gap-5 xl:grid-cols-2">
+        <InsightChart title="Academic catalogue" description="Current platform-wide catalogue records."
+          data={[
+            { label: "Universities", value: stats?.universities ?? 0 },
+            { label: "Programs", value: stats?.programs ?? 0 },
+            { label: "Scholarships", value: stats?.scholarships ?? 0 },
+            { label: "Research projects", value: stats?.researchProjects ?? 0 },
+            { label: "Resources", value: stats?.resources ?? 0 },
+          ]} loading={loading} error={error} onRetry={load} />
+        <InsightChart title="Attention needed" description="Pending actions across the platform."
+          data={[
+            { label: "Program applications", value: stats?.pendingProgramApplications ?? 0 },
+            { label: "Scholarship applications", value: stats?.pendingScholarshipApplications ?? 0 },
+            { label: "Collaboration requests", value: stats?.pendingJoinRequests ?? 0 },
+            { label: "Contact messages", value: stats?.newContactMessages ?? 0 },
+          ]} loading={loading} error={error} onRetry={load} />
+      </div>
 
       <section>
         <header className="flex items-end justify-between pb-4 border-b border-[var(--rule)]">

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { PageIntro } from "../components/PageIntro";
+import { AcademicToolNav } from "../components/AcademicInsights";
 import { useSession } from "../providers/SessionProvider";
 import { useToast } from "../components/Toast";
 import { ApiError } from "../api/client";
@@ -147,6 +148,7 @@ export default function Digest() {
         meta={`DATELINE · ${dateline}`}
       />
       <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32">
+        <AcademicToolNav />
         <div className="border-t-2 border-b border-[var(--ink)] py-6 grid grid-cols-12 gap-6 mono" style={{ color: "var(--ink-soft)" }}>
           <div className="col-span-12 md:col-span-3"><span style={{ color: "var(--gold)" }}>EDITOR</span> · The Sentinel</div>
           <div className="col-span-12 md:col-span-3"><span style={{ color: "var(--gold)" }}>DATELINE</span> · {dateline}</div>

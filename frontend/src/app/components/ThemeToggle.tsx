@@ -6,8 +6,9 @@ export function ThemeToggle() {
   return (
     <button
       onClick={toggle}
+      aria-pressed={dark}
       aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
-      className="relative w-10 h-10 inline-flex items-center justify-center border border-[var(--rule-strong)] transition-colors hover:border-[var(--gold)]"
+      className="relative w-11 h-11 shrink-0 inline-flex items-center justify-center border border-[var(--rule-strong)] transition-colors hover:border-[var(--gold)]"
     >
       <svg viewBox="0 0 24 24" width="18" height="18" style={{ transform: `rotate(${dark ? 180 : 0}deg)`, transition: "transform 0.5s cubic-bezier(0.65,0,0.35,1)", color: "var(--ink)" }}>
         {dark ? (

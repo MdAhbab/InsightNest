@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { PageIntro } from "../components/PageIntro";
+import { AcademicToolNav } from "../components/AcademicInsights";
 import { useToast } from "../components/Toast";
 import { ApiError } from "../api/client";
 import { fmtDate } from "../api/format";
@@ -57,6 +58,7 @@ export default function Matchmaker() {
         meta={loading ? "LOADING…" : `${matches.length} MATCHES`}
       />
       <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32">
+        <AcademicToolNav />
         {loading && <Skeleton lines={6} />}
 
         {!loading && error && (

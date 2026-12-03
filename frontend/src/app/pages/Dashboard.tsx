@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { PageIntro } from "../components/PageIntro";
+import { AcademicTools, InsightChart } from "../components/AcademicInsights";
+import { useRouter } from "../router";
 import { SplitFlap } from "../components/SplitFlap";
 import { ActionDrawer, Confirm, DField, DSection } from "../components/ActionDrawer";
 import { useToast } from "../components/Toast";
@@ -121,26 +123,31 @@ function statusColour(status: string) {
 export default function Dashboard() {
   const toast = useToast();
   const { session } = useSession();
-  const [tab, setTab] = useState<typeof TABS[number]["key"]>("overview");
+  const { query } = useRouter();
+  const [tab, setTab] = useState<typeof TABS[number]["key"]>(() => TABS.find(t => t.key === query.get("tab"))?.key ?? "overview");
+  useEffect(() => {
+    const requested = TABS.find(t => t.key === query.get("tab"));
+    if (requested) setTab(requested.key);
+  }, [query]);
 
   // Applications
   const [appRows, setAppRows] = useState<AppRow[]>([]);
-  const [appsLoading, setAppsLoading] = useState(false);
+  const [appsLoading, setAppsLoading] = useState(true);
   const [appsError, setAppsError] = useState("");
 
   // Saved items
   const [saved, setSaved] = useState<SavedItemDto[]>([]);
-  const [savedLoading, setSavedLoading] = useState(false);
+  const [savedLoading, setSavedLoading] = useState(true);
   const [savedError, setSavedError] = useState("");
 
   // Notifications
   const [notifs, setNotifs] = useState<NotificationDto[]>([]);
-  const [notifsLoading, setNotifsLoading] = useState(false);
+  const [notifsLoading, setNotifsLoading] = useState(true);
   const [notifsError, setNotifsError] = useState("");
 
   // Digest
   const [digest, setDigest] = useState<DigestResponse | null>(null);
-  const [digestLoading, setDigestLoading] = useState(false);
+  const [digestLoading, setDigestLoading] = useState(true);
   const [digestError, setDigestError] = useState("");
 
   // View / confirm
@@ -255,13 +262,13 @@ export default function Dashboard() {
         index="00"
         kicker={`DASHBOARD · ${session.role.toUpperCase()}`}
         title={<><span style={{ color: "var(--ink-soft)" }}>{greeting},</span> {firstName} —</>}
-        lede={<>{pendingApps} application{pendingApps !== 1 ? "s" : ""} in flight, {unreadNotifCount} unread note{unreadNotifCount !== 1 ? "s" : ""}.</>}
-        meta="LAST UPDATED · JUST NOW"
+        lede="Applications, saved opportunities, and guidance."
+        meta="YOUR ACADEMIC WORKSPACE"
       />
 
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32 grid grid-cols-12 gap-6 md:gap-10">
+      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-20 grid grid-cols-12 gap-6 md:gap-10">
         {/* Sidebar */}
-        <aside className="col-span-12 md:col-span-3 md:sticky md:top-28 self-start space-y-6">
+        <aside className="sticky-rail col-span-12 md:col-span-3 self-start space-y-5">
           <div className="border border-[var(--rule-strong)] p-5">
             <div className="flex items-center gap-3">
               <div className="w-12 h-12 border border-[var(--ink)] flex items-center justify-center serif" style={{ fontSize: 22 }}>{session.initial}</div>
@@ -296,19 +303,19 @@ export default function Dashboard() {
           </ul>
         </aside>
 
-        <div className="col-span-12 md:col-span-9 space-y-12">
+        <div className="col-span-12 md:col-span-9 space-y-8">
           {/* Stat tiles */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-px" style={{ background: "var(--rule)" }}>
             {[
-              { l: "Applications", n: appRows.length, p: 2 },
-              { l: "Saved", n: saved.length, p: 2 },
-              { l: "Unread Notes", n: unreadNotifCount, p: 2 },
-              { l: "Urgent Items", n: digestUrgentCount, p: 2 },
+              { l: "Applications", n: appRows.length, p: 2, busy: appsLoading, error: appsError },
+              { l: "Saved opportunities", n: saved.length, p: 2, busy: savedLoading, error: savedError },
+              { l: "Unread notifications", n: unreadNotifCount, p: 2, busy: notifsLoading, error: notifsError },
+              { l: "Urgent deadlines", n: digestUrgentCount, p: 2, busy: digestLoading, error: digestError },
             ].map((s) => (
               <div key={s.l} className="p-5 sm:p-6" style={{ background: "var(--paper-raised)" }}>
-                <div className="mono" style={{ color: "var(--ink-faint)", fontSize: 10 }}>{s.l.toUpperCase()}</div>
+                <div className="text-sm text-[var(--ink-soft)]">{s.l}</div>
                 <div className="serif tabular mt-3" style={{ fontSize: "clamp(2rem, 4vw, 3.25rem)", fontWeight: 300, lineHeight: 1 }}>
-                  <SplitFlap value={s.n} pad={s.p} />
+                  {s.busy ? "…" : s.error ? "—" : <SplitFlap value={s.n} pad={s.p} />}
                 </div>
               </div>
             ))}
@@ -317,6 +324,29 @@ export default function Dashboard() {
           {/* ── Overview ── */}
           {tab === "overview" && (
             <section className="space-y-10">
+              <div className="grid min-w-0 gap-5 xl:grid-cols-2">
+                <InsightChart
+                  title="Your application pipeline"
+                  description="Current status of your program and scholarship applications."
+                  data={["PENDING", "NEEDS_INFO", "APPROVED", "REJECTED", "WITHDRAWN"].map(status => ({
+                    label: statusLabel(status), value: appRows.filter(a => a.status === status).length,
+                  }))}
+                  loading={appsLoading} error={appsError} onRetry={loadApps}
+                />
+                <InsightChart
+                  title="Your opportunity shortlist"
+                  description="Saved items grouped by opportunity type."
+                  data={["UNIVERSITY", "PROGRAM", "SCHOLARSHIP", "RESEARCH_PROJECT", "WEBINAR"].map(type => ({
+                    label: type === "UNIVERSITY" ? "Universities" : type === "RESEARCH_PROJECT" ? "Research projects" : `${type.charAt(0)}${type.slice(1).toLowerCase()}s`,
+                    value: saved.filter(s => s.itemType === type).length,
+                  }))}
+                  loading={savedLoading} error={savedError} onRetry={loadSaved}
+                />
+              </div>
+              <div>
+                <h2 className="mb-5 !text-2xl">Your academic advisory workspace</h2>
+                <AcademicTools />
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-px" style={{ background: "var(--rule)" }}>
                 {[
                   { label: "Find a programme", to: "#/programs", desc: "Browse the catalogue." },

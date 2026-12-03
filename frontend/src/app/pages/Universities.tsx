@@ -4,6 +4,7 @@ import { PageIntro } from "../components/PageIntro";
 import { LedgerRow, RowBadge } from "../components/LedgerRow";
 import { ApiError } from "../api/client";
 import { universitiesList, UniversityDto } from "../api/endpoints";
+import { useRouter } from "../router";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 
@@ -18,9 +19,10 @@ function Skeleton() {
 }
 
 export default function Universities() {
+  const { query } = useRouter();
   const { isSaved, toggle } = useSavedItems();
   const [active, setActive] = useState(0);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(query.get("q") ?? "");
   const [items, setItems] = useState<UniversityDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -58,9 +60,9 @@ export default function Universities() {
     <>
       <PageIntro
         index="01"
-        kicker="THE INDEX"
-        title={<>An atlas of universities, by letter.</>}
-        lede="Sorted A–Z, with the year of founding rendered behind each entry as a marker of pedigree, not promotion."
+        kicker="UNIVERSITY DISCOVERY"
+        title={<>Find your place.<br /><em>Shape your future.</em></>}
+        lede="Explore institutions, compare academic opportunities, and find the university that supports your ambitions. Search the loaded catalogue by name, city, or country."
         meta={loading ? "LOADING…" : `${filtered.length} ENTRIES`}
       />
 

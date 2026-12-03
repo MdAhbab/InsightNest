@@ -1,123 +1,71 @@
 import { useCallback, useEffect, useState } from "react";
+import { ArrowRight, Bookmark, GraduationCap, Search } from "lucide-react";
 import { PageIntro } from "../components/PageIntro";
-import { useInView } from "../hooks/useScrollProgress";
 import { ApiError } from "../api/client";
 import { fmtDate, fmtMoney } from "../api/format";
 import { scholarshipsList, ScholarshipDto } from "../api/endpoints";
-
-function Skeleton() {
-  return (
-    <div className="py-4">
-      {Array.from({ length: 6 }).map((_, i) => (
-        <div key={i} className="my-6 h-4 rounded" style={{ background: "var(--rule-strong)", width: `${80 - i * 8}%`, opacity: 0.5 }} />
-      ))}
-    </div>
-  );
-}
+import { useSavedItems } from "../hooks/useSavedItems";
+import { useRouter } from "../router";
 
 export default function Scholarships() {
+  const { query } = useRouter();
+  const { isSaved, toggle } = useSavedItems();
+  const [text, setText] = useState(query.get("q") ?? "");
+  const [search, setSearch] = useState(query.get("q") ?? "");
+  const [region, setRegion] = useState("");
+  const [level, setLevel] = useState("");
+  const [sort, setSort] = useState("deadline");
   const [items, setItems] = useState<ScholarshipDto[]>([]);
+  const [page, setPage] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [pages, setPages] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const data = await scholarshipsList({ page: 0, size: 100 });
+      const data = await scholarshipsList({ page, size: 12, q: search || undefined, region: region || undefined, level: level || undefined });
       setItems(data.content);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Failed to load scholarships.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
+      setTotal(data.page.totalElements);
+      setPages(data.page.totalPages);
+    } catch (e) { setError(e instanceof ApiError ? e.message : "We couldn’t reach the scholarship catalogue."); }
+    finally { setLoading(false); }
+  }, [page, search, region, level]);
   useEffect(() => { load(); }, [load]);
-
-  // Running tally — only non-null amounts; guard null currency (bug 7)
-  const total = items.reduce((acc, s) => acc + (s.amount ?? 0), 0);
-  // For display: sum in thousands
-  const totalDisplay = total > 0 ? `≈ ${fmtMoney(Math.round(total / 1000) * 1000, items[0]?.currency ?? "USD")}+` : "—";
-
+  const sorted = [...items].sort((a, b) => sort === "title" ? a.title.localeCompare(b.title) : (a.deadline ? new Date(a.deadline).getTime() : Infinity) - (b.deadline ? new Date(b.deadline).getTime() : Infinity));
+  const reset = () => { setText(""); setSearch(""); setRegion(""); setLevel(""); setPage(0); };
   return (
-    <>
-      <PageIntro
-        index="03"
-        kicker="THE LEDGER"
-        title={<>Funding, ruled and totalled.</>}
-        lede="Each award appears as a single ledger line. The sum is drawn beneath the visible rows — a column running in gold."
-        meta={loading ? "LOADING…" : `${items.length} OPEN`}
-      />
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32">
-        <header className="grid grid-cols-12 gap-6 py-4 border-b border-[var(--rule-strong)] mono" style={{ color: "var(--ink-faint)", fontSize: 10 }}>
-          <div className="col-span-1">REF</div>
-          <div className="col-span-5">AWARD &amp; FUNDER</div>
-          <div className="col-span-2">REGION</div>
-          <div className="col-span-2">DEADLINE</div>
-          <div className="col-span-2 text-right">AMOUNT</div>
-        </header>
-
-        {loading && <Skeleton />}
-
-        {!loading && error && (
-          <div className="py-10 flex flex-col items-center gap-4">
-            <div className="mono" style={{ color: "var(--oxblood)", fontSize: 11 }}>{error}</div>
-            <button onClick={load} className="btn-ink btn-ghost"><span>Retry</span></button>
-          </div>
-        )}
-
-        {!loading && !error && items.length === 0 && (
-          <div className="py-12 text-center mono" style={{ color: "var(--ink-faint)" }}>
-            No scholarships found.
-          </div>
-        )}
-
-        <ul>
-          {items.map((s, i) => (
-            <ScholarshipRow key={s.id} s={s} i={i} />
-          ))}
-        </ul>
-
-        {!loading && !error && items.length > 0 && (
-          <div className="grid grid-cols-12 gap-6 py-6 mt-2 border-t border-[var(--gold)]">
-            <div className="col-span-10 mono" style={{ color: "var(--gold)" }}>SUM OF VISIBLE LINES</div>
-            <div className="col-span-2 text-right serif tabular" style={{ fontSize: "1.5rem", color: "var(--gold)" }}>
-              {total > 0 ? totalDisplay : "—"}
-            </div>
-          </div>
-        )}
-
-        <div className="mt-16 max-w-[60ch] serif" style={{ fontSize: "clamp(1.25rem, 1.8vw, 1.625rem)", fontWeight: 300, lineHeight: 1.4, color: "var(--ink-soft)" }}>
-          Funding is uneven, deadlines stagger across the year, and the same award sometimes appears under
-          two names. We try to keep the ledger straight.
+    <main className="overflow-x-hidden">
+      <PageIntro index="03" kicker="SCHOLARSHIPS & FUNDING" title={<>Your ambition.<br /><em>A world of possibility.</em></>} lede="Discover scholarships, understand eligibility, and plan your next application. Clear information for a more confident academic journey." meta={loading ? "CONNECTING TO CATALOGUE…" : error ? "CATALOGUE UNAVAILABLE" : `${total} MATCHING SCHOLARSHIPS`} />
+      <section className="mx-auto max-w-[1440px] px-4 pb-20 sm:px-6 md:px-10">
+        <div className="mb-7 flex flex-wrap items-center justify-between gap-4 border border-[var(--rule)] bg-[var(--paper-raised)] p-5">
+          <div className="flex items-start gap-3"><GraduationCap className="mt-1 h-5 w-5 shrink-0 text-[var(--oxford)]" aria-hidden="true" /><div><div className="text-sm font-medium">Funding that fits your next step</div><p className="mt-1 !text-sm text-[var(--ink-soft)]">Compare individual awards. Amounts are shown in their original currencies.</p></div></div>
+          <a href="#/dashboard?tab=applications" className="inline-flex min-h-11 items-center gap-3 text-sm">My applications <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" /></a>
         </div>
+        <form onSubmit={e => { e.preventDefault(); setSearch(text.trim()); setPage(0); }} className="grid gap-3 md:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_180px_180px_auto]">
+          <div className="flex min-w-0 items-center gap-3 border border-[var(--rule-strong)] px-4"><Search className="h-5 w-5 shrink-0 text-[var(--ink-soft)]" aria-hidden="true" /><input aria-label="Search scholarships" value={text} onChange={e => setText(e.target.value)} placeholder="Search scholarships or research interests" className="min-h-12 min-w-0 flex-1 text-sm" /></div>
+          <input aria-label="Filter by region" placeholder="Region or country" value={region} onChange={e => { setRegion(e.target.value); setPage(0); }} className="min-h-12 min-w-0 border border-[var(--rule-strong)] px-4 text-sm" />
+          <select aria-label="Filter by degree level" value={level} onChange={e => { setLevel(e.target.value); setPage(0); }} className="min-h-12 border border-[var(--rule-strong)] px-4 text-sm"><option value="">All degree levels</option><option>Undergraduate</option><option>Masters</option><option>PhD</option></select>
+          <button className="min-h-12 bg-[var(--ink)] px-6 text-sm text-[var(--paper)] focus-visible:ring-2">Find scholarships</button>
+        </form>
+        <div className="my-6 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-sm text-[var(--ink-soft)]" aria-live="polite">{loading ? "Finding scholarships…" : error ? "Scholarship data unavailable" : `${total} matching awards · ${items.length} on this page`}</span>
+          <label className="flex items-center gap-2 text-sm">Sort page<select value={sort} onChange={e => setSort(e.target.value)} className="min-h-11 border border-[var(--rule)] px-3"><option value="deadline">Deadline</option><option value="title">Award title</option></select></label>
+        </div>
+        {loading ? <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3" role="status" aria-label="Loading scholarships">{[0, 1, 2].map(i => <div key={i} className="h-64 border border-[var(--rule)] bg-[var(--paper-raised)] p-6 motion-safe:animate-pulse"><div className="h-5 w-1/2 bg-[var(--paper-deep)]" /><div className="mt-6 h-24 bg-[var(--paper-deep)]" /></div>)}</div>
+          : error ? <div className="border border-dashed border-[var(--rule-strong)] p-8" role="alert"><h2 className="!text-2xl">We couldn’t load scholarships.</h2><p className="mt-3 !text-sm text-[var(--ink-soft)]">{error}</p><button onClick={load} className="mt-4 min-h-11 border border-[var(--rule-strong)] px-5 text-sm">Retry connection</button></div>
+            : sorted.length === 0 ? <div className="border border-dashed border-[var(--rule-strong)] p-10 text-center"><h2 className="!text-2xl">No scholarships match your search.</h2><p className="mt-3 !text-sm text-[var(--ink-soft)]">Try a broader subject, region, or degree level.</p><button onClick={reset} className="mt-4 min-h-11 text-sm underline">Clear all filters</button></div>
+              : <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{sorted.map(s => <article key={s.id} className="flex min-w-0 flex-col border border-[var(--rule)] bg-[var(--paper-raised)] p-6">
+                <div className="flex items-center justify-between gap-3"><span className="text-xs text-[var(--ink-soft)]">{s.level ?? "Scholarship"}</span><button onClick={() => toggle("SCHOLARSHIP", s.id)} aria-label={`${isSaved("SCHOLARSHIP", s.id) ? "Unsave" : "Save"} ${s.title}`} aria-pressed={isSaved("SCHOLARSHIP", s.id)} className="flex h-11 w-11 shrink-0 items-center justify-center border border-[var(--rule)] focus-visible:ring-2"><Bookmark className={`h-4 w-4 shrink-0 ${isSaved("SCHOLARSHIP", s.id) ? "fill-current" : ""}`} aria-hidden="true" /></button></div>
+                <h2 className="mt-4 !text-2xl !leading-tight"><a href={`#/scholarships/${s.id}`} className="focus-visible:ring-2">{s.title}</a></h2><div className="mt-3 text-sm text-[var(--ink-soft)]">{s.funder ?? "Funder not specified"}{s.region ? ` · ${s.region}` : ""}</div>
+                <div className="serif mt-5 text-3xl">{s.amount != null && s.currency ? fmtMoney(s.amount, s.currency) : "See funding details"}</div>
+                <p className="my-4 line-clamp-3 !text-sm text-[var(--ink-soft)]">{s.eligibility ?? s.description ?? "Review the scholarship’s full eligibility and application requirements."}</p>
+                <div className="mt-auto border-t border-[var(--rule)] pt-4"><div className="text-xs text-[var(--ink-soft)]">{s.deadline ? `Application deadline · ${fmtDate(s.deadline)}` : "Deadline not provided"}</div><a href={`#/scholarships/${s.id}`} className="mt-3 flex min-h-11 items-center justify-between text-sm focus-visible:ring-2">Review eligibility & apply<ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" /></a></div>
+              </article>)}</div>}
+        {!loading && !error && pages > 1 && <nav aria-label="Scholarship pagination" className="mt-7 flex items-center justify-between"><button disabled={page === 0} onClick={() => setPage(p => p - 1)} className="min-h-11 border border-[var(--rule)] px-4 text-sm disabled:cursor-not-allowed">Previous</button><span className="text-sm">Page {page + 1} of {pages}</span><button disabled={page + 1 >= pages} onClick={() => setPage(p => p + 1)} className="min-h-11 border border-[var(--rule)] px-4 text-sm disabled:cursor-not-allowed">Next</button></nav>}
+        <aside className="mt-10 border-t border-[var(--rule)] pt-5"><h2 className="!text-xl">Looking ahead: Funding Navigator</h2><p className="mt-3 max-w-[80ch] !text-sm text-[var(--ink-soft)]">Research grants, faculty funding, and personalized funding navigation are future concepts. The current catalogue supports scholarships and their existing application workflows.</p></aside>
       </section>
-    </>
-  );
-}
-
-function ScholarshipRow({ s, i }: { s: ScholarshipDto; i: number }) {
-  const { ref, inView } = useInView<HTMLLIElement>(0.4);
-  return (
-    <li ref={ref}>
-      <a href={`#/scholarships/${s.id}`} className="grid grid-cols-12 gap-6 py-6 border-b border-[var(--rule)] items-baseline group hover:[&_.tally]:text-[var(--gold)]" style={{ display: "grid" }}>
-        <div className="col-span-1 mono tabular" style={{ color: "var(--gold)", fontSize: 11 }}>{String(i + 1).padStart(3, "0")}</div>
-        <div className="col-span-12 md:col-span-5 -mt-2 md:mt-0">
-          <div className="serif" style={{ fontSize: "clamp(1.125rem, 1.5vw, 1.375rem)" }}>{s.title}</div>
-          <div className="mono mt-1" style={{ color: "var(--ink-soft)" }}>{s.funder ?? "—"} · SC-{String(s.id).padStart(4, "0")}</div>
-        </div>
-        <div className="col-span-6 md:col-span-2 mono" style={{ color: "var(--ink-soft)", fontSize: 11 }}>{s.region ?? "—"}</div>
-        {/* Bug 6: Use fmtDate for deadline */}
-        <div className="col-span-6 md:col-span-2 mono" style={{ color: "var(--gold)", fontSize: 11 }}>{fmtDate(s.deadline)}</div>
-        <div className="col-span-12 md:col-span-2 text-right">
-          {/* Bug 7: fmtMoney guards null amount/currency */}
-          <span className="serif tabular tally" style={{ fontSize: "clamp(1.125rem, 1.6vw, 1.5rem)", color: inView ? "var(--ink)" : "var(--ink-faint)", transition: "color 0.8s ease" }}>
-            {fmtMoney(s.amount, s.currency)}
-          </span>
-          <div className="mono mt-1" style={{ color: "var(--ink-faint)", fontSize: 10 }}>{s.level ?? "—"}</div>
-        </div>
-      </a>
-    </li>
+    </main>
   );
 }

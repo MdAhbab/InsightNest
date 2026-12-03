@@ -1,376 +1,216 @@
-import { useEffect, useRef, useState } from "react";
-import { ConstellationScene } from "../scenes/ConstellationScene";
-import { SplitFlap } from "../components/SplitFlap";
-import { useScrollProgress } from "../hooks/useScrollProgress";
-import { fmtDate } from "../api/format";
+import { useCallback, useEffect, useState } from "react";
+import { ArrowRight, ArrowUpRight, BookOpen, CalendarDays, Check, Compass, GraduationCap, Landmark, Microscope, Search } from "lucide-react";
 import { roleHome, useSession } from "../providers/SessionProvider";
+import { AcademicTools, InsightChart } from "../components/AcademicInsights";
+import { fmtDate } from "../api/format";
+import { PROTOTYPE_MODE } from "../api/prototype";
+import PrototypeLanding from "./PrototypeLanding";
 import {
-  universitiesList,
-  programsList,
-  scholarshipsList,
-  researchList,
-  webinarsList,
-  ProgramDto,
-  WebinarDto,
+  universitiesList, programsList, scholarshipsList, researchList, webinarsList,
+  UniversityDto, ScholarshipDto, ResearchProjectDto, WebinarDto,
 } from "../api/endpoints";
 
-const PILLARS: { idx: string; title: string; lede: string; href: string }[] = [
-  { idx: "01", title: "Universities", lede: "An atlas of institutions — from Bologna to Singapore — indexed by year, discipline and intent.", href: "#/universities" },
-  { idx: "02", title: "Programs", lede: "Fourteen thousand postgraduate courses, catalogued like a printed prospectus.", href: "#/programs" },
-  { idx: "03", title: "Scholarships", lede: "A ledger of funding — read by tally, not by banner.", href: "#/scholarships" },
-  { idx: "04", title: "Research", lede: "Open positions in laboratories accepting collaborators this season.", href: "#/research" },
-  { idx: "05", title: "Resources", lede: "An archive of writing on how to write, propose, and present yourself.", href: "#/resources" },
-  { idx: "06", title: "Forums", lede: "Correspondence between candidates — long-form, attributable, archived.", href: "#/forums" },
-  { idx: "07", title: "Webinars", lede: "A standing programme of conversations with admissions and faculty.", href: "#/webinars" },
+const pathways = [
+  { title: "Find your university", copy: "Compare institutions and discover the right place to grow.", href: "#/universities", icon: Landmark, label: "Universities & programs" },
+  { title: "Make study possible", copy: "Understand eligibility, funding, and application deadlines.", href: "#/scholarships", icon: GraduationCap, label: "Scholarships & funding" },
+  { title: "Move research forward", copy: "Explore projects and connect with academic collaborators.", href: "#/research", icon: Microscope, label: "Research & collaboration" },
+  { title: "Build your knowledge", copy: "Discover academic resources and learn with your community.", href: "#/resources", icon: BookOpen, label: "Resources & community" },
 ];
+const discoveryTabs = ["Universities", "Scholarships", "Research"] as const;
 
 export default function Home() {
+  return PROTOTYPE_MODE ? <PrototypeLanding /> : <LiveHome />;
+}
+
+function LiveHome() {
+  const { session } = useSession();
+  const [tab, setTab] = useState<typeof discoveryTabs[number]>("Universities");
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("research");
+  const [universities, setUniversities] = useState<UniversityDto[]>([]);
+  const [scholarships, setScholarships] = useState<ScholarshipDto[]>([]);
+  const [research, setResearch] = useState<ResearchProjectDto[]>([]);
+  const [webinars, setWebinars] = useState<WebinarDto[]>([]);
+  const [counts, setCounts] = useState<number[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState<string[]>([]);
+  const [updated, setUpdated] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    const results = await Promise.allSettled([
+      universitiesList({ size: 3 }), scholarshipsList({ size: 3 }),
+      researchList({ size: 3, status: "OPEN" }), programsList({ size: 1 }),
+      webinarsList({ size: 20 }),
+    ]);
+    const errors: string[] = [];
+    const names = ["Universities", "Scholarships", "Research", "Programs", "Webinars"];
+    results.forEach((result, i) => { if (result.status === "rejected") errors.push(names[i]); });
+    if (results[0].status === "fulfilled") setUniversities(results[0].value.content);
+    if (results[1].status === "fulfilled") setScholarships(results[1].value.content);
+    if (results[2].status === "fulfilled") setResearch(results[2].value.content);
+    if (results[4].status === "fulfilled") {
+      setWebinars(results[4].value.content.filter(w => w.scheduledAt && new Date(w.scheduledAt).getTime() > Date.now() && !["CANCELED", "COMPLETED", "PAST"].includes(w.status ?? "")).slice(0, 3));
+    }
+    setCounts(results.slice(0, 4).map(r => r.status === "fulfilled" ? r.value.page.totalElements : -1));
+    setFailed(errors);
+    setLoading(false);
+    setUpdated(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+  const labels = ["Universities", "Scholarships", "Open research projects", "Academic programs"];
+  const destination = tab === "Universities" ? "universities" : tab === "Scholarships" ? "scholarships" : "research";
+  const records = tab === "Universities"
+    ? universities.map(u => ({ id: u.id, title: u.name, meta: [u.city, u.country].filter(Boolean).join(", "), copy: u.description, label: "Institution", note: "Explore programs and institution details" }))
+    : tab === "Scholarships"
+      ? scholarships.map(s => ({ id: s.id, title: s.title, meta: s.funder ?? s.region ?? "Scholarship opportunity", copy: s.eligibility ?? s.description, label: s.level ?? "Scholarship", note: s.deadline ? `Deadline · ${fmtDate(s.deadline)}` : "Review eligibility and funding details" }))
+      : research.map(r => ({ id: r.id, title: r.title, meta: r.institution ?? r.lab ?? "Research collaboration", copy: r.description, label: r.field ?? "Open project", note: r.pi ?? r.createdBy?.fullName ?? "View principal researcher" }));
+
   return (
-    <main>
-      <Hero />
-      <DiscoverScene />
-      <NumbersStrip />
-      <Pillars />
-      <WebinarsTeaser />
-      <Closing />
+    <main className="overflow-x-hidden">
+      <section className="mx-auto max-w-[1440px] px-5 pb-12 pt-32 sm:px-8 lg:px-12 lg:pb-16 lg:pt-40">
+        <div className="grid items-center gap-10 lg:grid-cols-[1.15fr_1fr] lg:gap-16">
+          <div className="min-w-0">
+            <div className="flex items-center gap-3 text-xs uppercase tracking-[0.16em] text-[var(--ink-soft)]">
+              <span className="h-px w-9 bg-[var(--gold)]" /> A connected academic ecosystem
+            </div>
+            <h1 className="mt-7 !text-[clamp(3rem,5.4vw,5rem)] !font-light !leading-[1.06]">
+              Your academic<br />journey, <em className="text-[var(--oxford)]">connected.</em>
+            </h1>
+            <p className="mt-6 max-w-[49ch] !text-base text-[var(--ink-soft)]">
+              Discover your next opportunity. Find your research community.
+              Bring higher education, funding, and collaboration together in one place.
+            </p>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <a href="#explore" onClick={e => { e.preventDefault(); document.getElementById("explore")?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }} className="inline-flex min-h-12 items-center gap-5 bg-[var(--ink)] px-5 text-sm text-[var(--paper)] focus-visible:ring-2">
+                Explore opportunities <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+              </a>
+              <a href={session.signedIn ? roleHome(session.role) : "#/register"} className="inline-flex min-h-12 items-center border border-[var(--rule-strong)] px-5 text-sm focus-visible:ring-2">
+                {session.signedIn ? "My academic workspace" : "Join InsightNest"}
+              </a>
+            </div>
+            <div className="mt-7 flex flex-wrap gap-x-5 gap-y-2 text-xs text-[var(--ink-soft)]">
+              {["For learners", "For researchers", "For institutions"].map(t => <span key={t} className="flex items-center gap-1.5"><Check className="h-3.5 w-3.5 shrink-0 text-[var(--moss)]" aria-hidden="true" />{t}</span>)}
+            </div>
+          </div>
+
+          <div className="relative min-w-0 border border-[var(--rule-strong)] bg-[var(--paper-raised)]">
+            <div className="flex items-center justify-between border-b border-[var(--rule)] px-6 py-4">
+              <span className="flex items-center gap-2 text-sm"><Compass className="h-4 w-4 shrink-0 text-[var(--oxford)]" aria-hidden="true" /> The academic pathway</span>
+              <span className="text-xs text-[var(--ink-soft)]">YOUR NEXT CHAPTER</span>
+            </div>
+            <div className="p-6 sm:p-8">
+              <div className="flex items-end justify-between gap-4">
+                <h2 className="!text-3xl !leading-tight">Big ambitions.<br /><em>A clearer direction.</em></h2>
+                <span className="hidden border border-[var(--rule)] px-2 py-1 text-xs text-[var(--ink-soft)] sm:block">Insight for your higher studies</span>
+              </div>
+              <div className="mt-7 space-y-0">
+                {[
+                  { title: "Discover your possibilities", copy: "Universities, programs & scholarships", to: "#/universities", icon: GraduationCap },
+                  { title: "Find your research community", copy: "Projects, faculty & collaboration", to: "#/research", icon: Microscope },
+                  { title: "Turn knowledge into progress", copy: "Resources, guidance & academic conversations", to: "#/resources", icon: BookOpen },
+                ].map(({ title, copy, to, icon: Icon }, i) => (
+                  <a key={title} href={to} className="group flex min-h-24 items-center gap-4 border-b border-[var(--rule)] py-4 last:border-0 focus-visible:ring-2">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center border border-[var(--rule)] bg-[var(--paper)]"><Icon className="h-5 w-5 shrink-0 text-[var(--oxford)]" aria-hidden="true" /></div>
+                    <div className="min-w-0 flex-1"><div className="mb-1 text-xs text-[var(--ink-soft)]">0{i + 1}</div><div className="text-sm font-medium">{title}</div><div className="mt-1 text-xs text-[var(--ink-soft)]">{copy}</div></div>
+                    <ArrowUpRight className="h-4 w-4 shrink-0 text-[var(--ink-soft)]" aria-hidden="true" />
+                  </a>
+                ))}
+              </div>
+              <div className="mt-3 flex items-center gap-2 border-t border-[var(--rule)] pt-4 text-xs text-[var(--ink-soft)]"><span className="h-1.5 w-1.5 rounded-full bg-[var(--moss)]" />One platform. Every academic opportunity.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="explore" className="scroll-mt-24 border-y border-[var(--rule)] bg-[var(--paper-raised)]">
+        <form onSubmit={e => { e.preventDefault(); window.location.hash = `#/${category}?q=${encodeURIComponent(query.trim())}`; }} className="mx-auto flex max-w-[1440px] flex-col gap-4 px-5 py-6 sm:px-8 lg:flex-row lg:items-center lg:px-12">
+          <div className="lg:w-56"><div className="text-sm font-medium">What’s your next step?</div><div className="text-xs text-[var(--ink-soft)]">Start with a subject or an interest.</div></div>
+          <div className="flex min-w-0 flex-1 items-center gap-3 border border-[var(--rule-strong)] bg-[var(--paper)] px-4">
+            <Search className="h-5 w-5 shrink-0 text-[var(--ink-soft)]" aria-hidden="true" />
+            <input aria-label="Search academic opportunities" value={query} onChange={e => setQuery(e.target.value)} placeholder="Try machine learning, public health, or a university…" className="min-h-12 min-w-0 flex-1 text-sm outline-none" />
+          </div>
+          <select aria-label="Opportunity category" value={category} onChange={e => setCategory(e.target.value)} className="min-h-12 border border-[var(--rule-strong)] px-4 text-sm">
+            <option value="research">Research projects</option><option value="universities">Universities</option><option value="programs">Programs</option><option value="scholarships">Scholarships</option>
+          </select>
+          <button className="inline-flex min-h-12 items-center justify-center gap-5 bg-[var(--oxford)] px-6 text-sm text-[var(--paper)] focus-visible:ring-2">Search <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" /></button>
+        </form>
+      </section>
+
+      <section className="mx-auto max-w-[1440px] px-5 py-12 sm:px-8 lg:px-12">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-soft)]"><span className="uppercase tracking-widest">An ecosystem of possibilities</span><span>{loading ? "Connecting to the catalogue…" : failed.length ? "Some catalogue data is unavailable" : `Catalogue snapshot · ${updated}`}</span></div>
+        <div className="grid grid-cols-2 gap-px border border-[var(--rule)] bg-[var(--rule)] lg:grid-cols-4">
+          {labels.map((label, i) => <a key={label} href={["#/universities", "#/scholarships", "#/research", "#/programs"][i]} className="min-w-0 bg-[var(--paper)] p-5 sm:p-6 focus-visible:ring-2">
+            <div className="flex items-start justify-between"><span className="serif text-4xl tabular-nums">{loading ? "…" : counts[i] === -1 ? "—" : counts[i]?.toLocaleString() ?? "—"}</span><ArrowUpRight className="h-4 w-4 shrink-0 text-[var(--ink-soft)]" aria-hidden="true" /></div>
+            <div className="mt-3 text-sm text-[var(--ink-soft)]">{label}</div>
+          </a>)}
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-[1440px] px-5 pb-16 sm:px-8 lg:px-12">
+        <SectionHeading eyebrow="01 / DISCOVER" title="An opportunity for every ambition." copy="Explore the paths that move your academic journey forward." />
+        <div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {pathways.map(({ title, copy, href, icon: Icon, label }) => <a key={title} href={href} className="group min-w-0 border border-[var(--rule)] p-6 transition-colors hover:bg-[var(--paper-raised)] focus-visible:ring-2">
+            <Icon className="h-6 w-6 shrink-0 text-[var(--oxford)]" aria-hidden="true" /><div className="mt-6 text-xs text-[var(--ink-soft)]">{label}</div><h3 className="mt-2 !text-2xl">{title}</h3><p className="mt-3 !text-sm text-[var(--ink-soft)]">{copy}</p><ArrowRight className="mt-6 h-5 w-5 shrink-0 text-[var(--ink-soft)]" aria-hidden="true" />
+          </a>)}
+        </div>
+      </section>
+
+      <section className="border-y border-[var(--rule)] bg-[var(--paper-raised)]">
+        <div className="mx-auto max-w-[1440px] px-5 py-14 sm:px-8 lg:px-12">
+          <SectionHeading eyebrow="02 / THE OPPORTUNITY DESK" title="Explore your next chapter." copy="A starting point from the live catalogue. Explore each listing for full details." />
+          <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)]">
+            <div className="flex gap-5" role="tablist" aria-label="Featured opportunity category">
+              {discoveryTabs.map(t => <button key={t} role="tab" aria-selected={tab === t} aria-controls="opportunity-panel" id={`tab-${t}`} onClick={() => setTab(t)} className={`min-h-12 border-b-2 text-sm focus-visible:ring-2 ${tab === t ? "border-[var(--ink)] font-medium" : "border-transparent text-[var(--ink-soft)]"}`}>{t}</button>)}
+            </div>
+            <a href={`#/${destination}`} className="inline-flex min-h-11 items-center gap-2 text-sm">Explore all <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" /></a>
+          </div>
+          <div id="opportunity-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="mt-6 grid gap-4 lg:grid-cols-3">
+            {loading ? [0, 1, 2].map(i => <div key={i} aria-label="Loading opportunity" className="h-56 border border-[var(--rule)] bg-[var(--paper)] p-6 motion-safe:animate-pulse"><div className="h-4 w-2/3 bg-[var(--paper-deep)]" /><div className="mt-6 h-16 bg-[var(--paper-deep)]" /></div>)
+              : failed.includes(tab) ? <div className="col-span-full border border-dashed border-[var(--rule-strong)] p-8"><h3 className="!text-xl">The catalogue is temporarily unavailable.</h3><p className="mt-2 !text-sm text-[var(--ink-soft)]">We couldn’t reach the academic API. No sample opportunities or estimated totals are being shown.</p><button onClick={load} className="mt-3 min-h-11 text-sm underline focus-visible:ring-2">Try again</button></div>
+              : records.length === 0 ? <p className="col-span-full py-8 !text-sm">No listings are available in this category yet.</p>
+              : records.map(item => <a href={`#/${destination}/${item.id}`} key={item.id} className="flex min-w-0 flex-col border border-[var(--rule)] bg-[var(--paper)] p-6 hover:border-[var(--ink-soft)] focus-visible:ring-2">
+                <div className="flex items-center justify-between gap-3 text-xs text-[var(--ink-soft)]"><span>{item.label}</span><ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" /></div><h3 className="mt-5 !text-2xl">{item.title}</h3><div className="mt-3 text-sm text-[var(--ink-soft)]">{item.meta}</div><p className="my-4 line-clamp-2 !text-sm text-[var(--ink-soft)]">{item.copy ?? "Explore the full listing for academic information and available opportunities."}</p><div className="mt-auto border-t border-[var(--rule)] pt-4 text-xs text-[var(--ink-soft)]">{item.note}</div>
+              </a>)}
+          </div>
+        </div>
+      </section>
+
+      <section className="mx-auto grid max-w-[1440px] gap-10 px-5 py-16 sm:px-8 lg:grid-cols-[0.85fr_1.15fr] lg:px-12">
+        <div>
+          <SectionHeading eyebrow="03 / RESEARCH, TOGETHER" title="Good research starts with the right connection." copy="Discover open projects, meet the people behind them, and find where your expertise belongs." />
+          <div className="mt-7 space-y-4">
+            {["Explore projects by domain and research interest", "Understand requirements before requesting collaboration", "Connect with researchers through private messaging"].map(text => <div key={text} className="flex gap-3 text-sm"><Check className="mt-1 h-4 w-4 shrink-0 text-[var(--moss)]" aria-hidden="true" />{text}</div>)}
+          </div>
+          <a href="#/research" className="mt-7 inline-flex min-h-12 items-center gap-6 border-b border-[var(--ink)] text-sm">Find your research community <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" /></a>
+        </div>
+        <InsightChart title="The opportunity landscape" description="Current catalogue totals, not historical growth or personal recommendations." data={labels.map((label, i) => ({ label, value: Math.max(0, counts[i] ?? 0) }))} loading={loading} error={failed.length ? "Unavailable" : ""} onRetry={load} />
+      </section>
+
+      <section className="border-y border-[var(--rule)] bg-[var(--paper-deep)]">
+        <div className="mx-auto grid max-w-[1440px] gap-9 px-5 py-14 sm:px-8 lg:grid-cols-[0.8fr_1.2fr] lg:items-center lg:px-12">
+          <div><SectionHeading eyebrow="04 / YOUR ACADEMIC ASSISTANT" title="A little guidance. A world of possibility." copy="Four focused advisory tools connect your questions to academic opportunities and resources." /><p className="mt-6 !text-sm text-[var(--ink-soft)]">Guidance may use heuristic recommendations. Review cited sources and official requirements before making decisions.</p><div className="mt-6 border-t border-[var(--rule-strong)] pt-4 text-xs text-[var(--ink-soft)]">ON THE HORIZON · Research ideas, journal fit, and grant discovery are future concepts—not active services.</div></div>
+          <AcademicTools />
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-[1440px] px-5 py-14 sm:px-8 lg:px-12">
+        <div className="flex flex-wrap items-end justify-between gap-4"><SectionHeading eyebrow="05 / KEEP LEARNING" title="Ideas are better in conversation." copy="Learn with your academic community through webinars and discussions." /><a href="#/forums" className="inline-flex min-h-11 items-center gap-3 text-sm">Visit the community <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" /></a></div>
+        <div className="mt-7 grid gap-4 md:grid-cols-3">
+          {webinars.map(w => <a key={w.id} href={`#/webinars/${w.id}`} className="border border-[var(--rule)] p-6 focus-visible:ring-2"><CalendarDays className="h-5 w-5 shrink-0 text-[var(--oxford)]" aria-hidden="true" /><div className="mt-4 text-xs text-[var(--ink-soft)]">{fmtDate(w.scheduledAt)}</div><h3 className="mt-3 !text-2xl">{w.title}</h3><div className="mt-5 text-sm">{w.host?.fullName ?? "View event and speaker details"} →</div></a>)}
+          {!loading && webinars.length === 0 && <div className="col-span-full flex flex-wrap items-center justify-between gap-4 border border-[var(--rule)] p-6"><p className="!text-sm text-[var(--ink-soft)]">{failed.includes("Webinars") ? "We couldn’t load the event schedule." : "No upcoming webinars in the current catalogue."}</p><a href="#/webinars" className="inline-flex min-h-11 items-center gap-3 text-sm">Explore webinars <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" /></a></div>}
+        </div>
+      </section>
+      <section className="mx-auto mb-16 max-w-[1344px] border-y border-[var(--rule-strong)] px-5 py-12 text-center">
+        <div className="text-xs uppercase tracking-widest text-[var(--ink-soft)]">Discover · Research · Collaborate · Grow</div>
+        <h2 className="mx-auto mt-5 max-w-[24ch] !text-4xl !leading-tight">Your next chapter deserves a better starting point.</h2>
+        <a href={session.signedIn ? roleHome(session.role) : "#/register"} className="mt-7 inline-flex min-h-12 items-center gap-7 bg-[var(--ink)] px-6 text-sm text-[var(--paper)] focus-visible:ring-2">{session.signedIn ? "Go to my workspace" : "Start your academic journey"}<ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" /></a>
+      </section>
     </main>
   );
 }
 
-function Hero() {
-  const { session } = useSession();
-  return (
-    <section className="relative" style={{ minHeight: "92vh" }}>
-      {/* Constellation in background */}
-      <div className="absolute inset-0 z-0" aria-hidden>
-        <ConstellationScene />
-      </div>
-      <div className="relative z-10 max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-32 md:pt-44">
-        <div className="flex items-baseline gap-4">
-          <span className="intro-rule" style={{ width: 80 }} />
-          <span className="section-index">EST. MMXXVI — ACADEMIC ATLAS</span>
-        </div>
-        <h1 className="serif mt-10 max-w-[12ch]" style={{ fontWeight: 300, lineHeight: 0.98 }}>
-          <span className="intro-line-wrap"><span className="intro-line" style={{ animationDelay: "0.15s" }}>Insight for your</span></span>
-          <span className="intro-line-wrap"><span className="intro-line" style={{ animationDelay: "0.28s", fontStyle: "italic", color: "var(--ink)" }}>higher studies.</span></span>
-        </h1>
-        <p className="intro-rise mt-8 max-w-[52ch]" style={{ color: "var(--ink-soft)", animationDelay: "0.55s" }}>
-          A quiet, editorial atlas of universities, programs, scholarships and research collaborations —
-          made for the candidate who reads before they apply.
-        </p>
-        <div className="intro-rise mt-10 flex flex-wrap items-center gap-4" style={{ animationDelay: "0.7s" }}>
-          <a href="#/universities" className="btn-ink"><span>Explore the atlas</span><span aria-hidden style={{ color: "var(--gold)" }}>→</span></a>
-          {session.signedIn
-            ? <a href={roleHome(session.role)} className="btn-ink btn-ghost"><span>Open your dashboard</span></a>
-            : <a href="#/register" className="btn-ink btn-ghost"><span>Join as Learner</span></a>}
-        </div>
-
-        <div className="absolute right-6 md:right-10 bottom-10 hidden md:flex items-center gap-3 mono" style={{ color: "var(--ink-faint)" }}>
-          <span>Scroll</span>
-          <span style={{ display: "inline-block", width: 1, height: 36, background: "var(--gold)", animation: "lineMaskUp 1.4s ease-in-out infinite alternate" }} />
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function DiscoverScene() {
-  const wrap = useRef<HTMLDivElement>(null);
-  const [progress, setProgress] = useState(0);
-
-  useEffect(() => {
-    let raf = 0;
-    const update = () => {
-      const el = wrap.current; if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const vh = window.innerHeight;
-      const start = vh * 0.9, end = -rect.height + vh * 0.1;
-      const k = 1 - Math.min(1, Math.max(0, (rect.top - end) / (start - end)));
-      setProgress(k);
-    };
-    const onScroll = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(update); };
-    update(); window.addEventListener("scroll", onScroll, { passive: true });
-    return () => { cancelAnimationFrame(raf); window.removeEventListener("scroll", onScroll); };
-  }, []);
-
-  const reveal = Math.min(1, progress * 1.4);
-  const scale = 1 + progress * 0.18;
-  const tx = -progress * 6;
-
-  return (
-    <section ref={wrap} className="relative" style={{ height: "140vh", background: "var(--paper)" }}>
-      <div className="sticky top-0 h-screen overflow-hidden flex items-center" style={{ background: "var(--paper)" }}>
-        <div className="absolute inset-0 flex items-center justify-center">
-          <div
-            className="relative select-none"
-            style={{
-              fontFamily: "var(--font-serif)",
-              fontWeight: 300,
-              fontSize: "clamp(7rem, 22vw, 22rem)",
-              letterSpacing: "-0.04em",
-              transform: `translateX(${tx}vw) scale(${scale})`,
-              transition: "transform 0.05s linear",
-              lineHeight: 0.85,
-            }}
-          >
-            <span
-              aria-hidden
-              className="absolute inset-0"
-              style={{
-                color: "transparent",
-                WebkitTextStroke: "1px var(--rule-strong)",
-              }}
-            >
-              DISCOVER
-            </span>
-            <span
-              style={{
-                position: "relative",
-                background: "linear-gradient(180deg, var(--oxford) 0%, var(--gold) 100%)",
-                WebkitBackgroundClip: "text",
-                backgroundClip: "text",
-                color: "transparent",
-                clipPath: `inset(${(1 - reveal) * 100}% 0 0 0)`,
-                transition: "clip-path 0.05s linear",
-              }}
-            >
-              DISCOVER
-            </span>
-          </div>
-        </div>
-
-        <div className="relative z-10 max-w-[1440px] mx-auto w-full px-4 sm:px-6 md:px-10 grid grid-cols-12 gap-6">
-          <div className="col-span-12 md:col-span-4">
-            <span className="section-index">01 — ATLAS</span>
-            <p className="serif mt-6" style={{ fontSize: "clamp(1.25rem, 2vw, 1.875rem)", fontWeight: 300, lineHeight: 1.2 }}>
-              A scholar's atlas, drawn by hand and updated nightly — universities, programmes, funding bodies
-              and laboratories, arranged like a printed table of contents.
-            </p>
-          </div>
-          <div className="col-span-12 md:col-start-9 md:col-span-4 mt-8 md:mt-auto pb-6 md:pb-0">
-            <div className="mono mb-3" style={{ color: "var(--ink-faint)" }}>READING TIME — 4 min</div>
-            <p style={{ color: "var(--ink-soft)" }}>
-              Designed for the candidate who treats application season as research, not as marketing.
-            </p>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function NumbersStrip() {
-  const [counts, setCounts] = useState({ universities: 0, programs: 0, scholarships: 0, researchers: 0 });
-
-  useEffect(() => {
-    // Fetch each list with size=1 to get totalElements from page metadata
-    Promise.all([
-      universitiesList({ page: 0, size: 1 }),
-      programsList({ page: 0, size: 1 }),
-      scholarshipsList({ page: 0, size: 1 }),
-      researchList({ page: 0, size: 1 }),
-    ]).then(([u, p, s, r]) => {
-      setCounts({
-        universities: u.page.totalElements,
-        programs: p.page.totalElements,
-        scholarships: s.page.totalElements,
-        researchers: r.page.totalElements,
-      });
-    }).catch(() => {
-      // Keep zeros on error — non-critical
-    });
-  }, []);
-
-  return (
-    <section className="relative" style={{ background: "var(--ink)", color: "var(--paper)" }}>
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 py-16 md:py-36">
-        <div className="flex items-baseline gap-5">
-          <span className="section-index">02 — VOLUMETRIC</span>
-          <span className="mono" style={{ color: "var(--paper)", opacity: 0.55 }}>As of this morning</span>
-        </div>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-y-12 mt-12">
-          {[
-            { label: "Universities", n: counts.universities, pad: 4 },
-            { label: "Programmes", n: counts.programs, pad: 5 },
-            { label: "Scholarships", n: counts.scholarships, pad: 4 },
-            { label: "Researchers", n: counts.researchers, pad: 4 },
-          ].map((s, i) => (
-            <div key={s.label}>
-              <div className="mono" style={{ color: "var(--gold-soft)", fontSize: 11 }}>{String(i + 1).padStart(2, "0")}</div>
-              <div className="serif tabular mt-3" style={{ fontSize: "clamp(2.75rem, 6vw, 5rem)", fontWeight: 300, lineHeight: 1, color: "var(--paper)" }}>
-                <SplitFlap value={s.n} pad={s.pad} />
-              </div>
-              <div className="mono mt-3" style={{ color: "var(--paper)", opacity: 0.6 }}>{s.label}</div>
-            </div>
-          ))}
-        </div>
-        <div className="mt-20 max-w-[60ch] serif" style={{ fontSize: "clamp(1.25rem, 1.8vw, 1.625rem)", fontWeight: 300, lineHeight: 1.4 }}>
-          The numbers are the smallest part of the story — but they are kept here for the record, as in
-          any decent journal of correspondence.
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function Pillars() {
-  return (
-    <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-20 md:pt-32 pb-12">
-      <div className="flex flex-wrap items-baseline gap-3 md:gap-5 pb-8 md:pb-10 border-b border-[var(--rule-strong)]">
-        <span className="section-index">03 — TABLE OF CONTENTS</span>
-        <h2 className="serif ml-auto md:ml-0" style={{ fontWeight: 300 }}>What is collected here</h2>
-      </div>
-      <div>
-        {PILLARS.map((p, i) => (
-          <PillarRow key={p.idx} p={p} flip={i % 2 === 1} i={i} />
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function PillarRow({ p, flip, i }: { p: typeof PILLARS[number]; flip: boolean; i: number }) {
-  const { ref, p: prog } = useScrollProgress<HTMLDivElement>();
-  const inkX = Math.min(1, Math.max(0, (prog - 0.2) * 2));
-  return (
-    <div ref={ref} className="relative grid grid-cols-12 gap-6 py-12 md:py-20 border-b border-[var(--rule)]">
-      <div className={"col-span-12 md:col-span-5 " + (flip ? "md:col-start-8 md:order-2" : "")}>
-        <div className="aspect-[4/5] md:aspect-[5/6] relative overflow-hidden" style={{ background: "var(--paper-deep)" }}>
-          <div className="absolute inset-0 duotone" style={{ backgroundImage: `url(${campusImg(i)})`, backgroundSize: "cover", backgroundPosition: "center" }} />
-          <div className="absolute left-4 bottom-4 mono" style={{ color: "var(--paper)" }}>PLATE — {String(i + 1).padStart(2, "0")}</div>
-        </div>
-      </div>
-      <div className={"col-span-12 md:col-span-6 flex flex-col justify-center " + (flip ? "md:col-start-1 md:order-1" : "md:col-start-7")}>
-        <div className="flex items-baseline gap-4">
-          <span className="section-index" style={{ fontSize: 16 }}>{p.idx}</span>
-          <span className="mono" style={{ color: "var(--ink-faint)" }}>—</span>
-          <h3 className="serif" style={{ fontSize: "clamp(2.25rem, 4.5vw, 3.5rem)", fontWeight: 300, letterSpacing: "-0.02em" }}>
-            {p.title}
-          </h3>
-        </div>
-        <p className="serif mt-6 max-w-[40ch]" style={{ fontSize: "clamp(1.125rem, 1.6vw, 1.5rem)", fontWeight: 300, lineHeight: 1.35 }}>
-          {p.lede}
-        </p>
-        <div className="mt-8 flex items-center gap-4">
-          <a href={p.href} className="btn-ink"><span>Open chapter</span><span aria-hidden style={{ color: "var(--gold)" }}>↗</span></a>
-          <div className="hidden md:block flex-1 h-px" style={{ background: "var(--gold)", transformOrigin: "left", transform: `scaleX(${inkX})`, transition: "transform 0.6s ease" }} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function campusImg(i: number) {
-  const arr = [
-    "https://images.unsplash.com/photo-1568667256549-094345857637?auto=format&fit=crop&w=1400&q=80",
-    "https://images.unsplash.com/photo-1498243691581-b145c3f54a5a?auto=format&fit=crop&w=1400&q=80",
-    "https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=1400&q=80",
-    "https://images.unsplash.com/photo-1607237138185-eedd9c632b0b?auto=format&fit=crop&w=1400&q=80",
-    "https://images.unsplash.com/photo-1521587760476-6c12a4b040da?auto=format&fit=crop&w=1400&q=80",
-    "https://images.unsplash.com/photo-1554224155-6726b3ff858f?auto=format&fit=crop&w=1400&q=80",
-    "https://images.unsplash.com/photo-1517694712202-14dd9538aa97?auto=format&fit=crop&w=1400&q=80",
-  ];
-  return arr[i % arr.length];
-}
-
-function WebinarsTeaser() {
-  const [upcoming, setUpcoming] = useState<WebinarDto[]>([]);
-
-  useEffect(() => {
-    webinarsList({ page: 0, size: 20 }).then((data) => {
-      const now = Date.now();
-      const future = data.content.filter((w) => {
-        // Determine upcoming: use status field if present, else compare scheduledAt
-        if (w.status === "UPCOMING" || w.status === "SCHEDULED") return true;
-        if (w.status === "PAST" || w.status === "COMPLETED" || w.status === "CANCELED") return false;
-        // Fallback: compare scheduledAt
-        if (w.scheduledAt) return new Date(w.scheduledAt).getTime() > now;
-        return false;
-      });
-      setUpcoming(future.slice(0, 3));
-    }).catch(() => {});
-  }, []);
-
-  return (
-    <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-20 md:pt-32 pb-12">
-      <div className="flex items-end justify-between gap-4 pb-6 md:pb-8 border-b border-[var(--rule)] flex-wrap">
-        <div className="flex items-baseline gap-5">
-          <span className="section-index">04 — STANDING PROGRAMME</span>
-          <h2 className="serif" style={{ fontWeight: 300 }}>The next conversations</h2>
-        </div>
-        <a href="#/webinars" className="mono" style={{ color: "var(--gold)" }}>VIEW ALL ↗</a>
-      </div>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-px mt-8" style={{ background: "var(--rule)" }}>
-        {upcoming.length === 0 && (
-          <div className="col-span-3 py-12 text-center mono" style={{ color: "var(--ink-faint)", background: "var(--paper)" }}>
-            No upcoming webinars scheduled. <a href="#/webinars" style={{ color: "var(--gold)" }}>Browse all →</a>
-          </div>
-        )}
-        {upcoming.map((w, i) => (
-          <article key={w.id} className="p-8 md:p-10" style={{ background: "var(--paper)" }}>
-            <div className="flex items-baseline justify-between mono" style={{ color: "var(--ink-faint)" }}>
-              <span style={{ color: "var(--gold)" }}>W-{String(w.id).padStart(3, "0")}</span>
-              <span>{fmtDate(w.scheduledAt)}</span>
-            </div>
-            <h3 className="serif mt-5" style={{ fontSize: "clamp(1.375rem, 2vw, 1.75rem)", fontWeight: 300, lineHeight: 1.2 }}>
-              {w.title}
-            </h3>
-            <div className="mt-6 pt-4 border-t border-[var(--rule)] flex justify-between mono" style={{ color: "var(--ink-soft)", fontSize: 10 }}>
-              <span>{w.host?.fullName ?? "—"}</span>
-              <span>{w.durationMinutes ? `${w.durationMinutes} min` : "—"}</span>
-            </div>
-            <div className="mt-6">
-              <a href={`#/webinars/${w.id}`} className="mono hover:text-[var(--gold)]">RESERVE A SEAT →</a>
-            </div>
-            <div className="serif mt-8 tabular" style={{ fontSize: 64, fontWeight: 300, color: "var(--rule-strong)", lineHeight: 1 }}>0{i+1}</div>
-          </article>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function Closing() {
-  const [featured, setFeatured] = useState<ProgramDto[]>([]);
-
-  useEffect(() => {
-    programsList({ page: 0, size: 4 }).then((data) => {
-      setFeatured(data.content.slice(0, 4));
-    }).catch(() => {});
-  }, []);
-
-  return (
-    <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-20 md:pt-32 pb-24 md:pb-32">
-      <div className="grid grid-cols-12 gap-6 items-end pb-8 border-b border-[var(--rule)]">
-        <div className="col-span-12 md:col-span-7">
-          <span className="section-index">05 — INVITATION</span>
-          <h2 className="serif mt-4" style={{ fontSize: "clamp(2.25rem, 5vw, 4.25rem)", fontWeight: 300, lineHeight: 1.05 }}>
-            Begin where the previous reader left off.
-          </h2>
-        </div>
-        <div className="col-span-12 md:col-span-4 md:col-start-9">
-          <p style={{ color: "var(--ink-soft)" }}>
-            Or browse a few programmes opened this morning by candidates whose interests overlap with yours.
-          </p>
-          <div className="mt-6"><a href="#/programs" className="btn-ink"><span>Browse programmes</span></a></div>
-        </div>
-      </div>
-      <ul className="mt-2">
-        {featured.map((p, i) => (
-          <li key={p.id} className="grid grid-cols-[64px_minmax(0,1fr)_auto] md:grid-cols-[88px_minmax(0,1fr)_220px_28px] gap-6 py-6 border-b border-[var(--rule)]">
-            <span className="mono tabular" style={{ color: "var(--gold)" }}>{String(i + 1).padStart(3, "0")}</span>
-            <div className="min-w-0">
-              <div className="serif truncate" style={{ fontSize: "clamp(1.125rem, 1.6vw, 1.5rem)" }}>{p.name}</div>
-              <div className="mono mt-1" style={{ color: "var(--ink-soft)" }}>{p.university?.name ?? "—"} · {p.university?.country ?? "—"}</div>
-            </div>
-            <div className="hidden md:flex flex-col items-end mono" style={{ color: "var(--ink-soft)" }}>
-              <span style={{ color: "var(--gold)" }}>DL · {fmtDate(p.applicationDeadline)}</span>
-              <span>{p.duration ?? "—"} · {p.tuition ?? "—"}</span>
-            </div>
-            <span className="hidden md:inline mono" style={{ color: "var(--ink-faint)" }}>›</span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
+function SectionHeading({ eyebrow, title, copy }: { eyebrow: string; title: string; copy: string }) {
+  return <div><div className="text-xs tracking-[0.14em] text-[var(--ink-soft)]">{eyebrow}</div><h2 className="mt-4 max-w-[25ch] !text-[clamp(1.9rem,3vw,2.65rem)] !leading-[1.15]">{title}</h2><p className="mt-4 max-w-[60ch] !text-sm text-[var(--ink-soft)]">{copy}</p></div>;
 }
