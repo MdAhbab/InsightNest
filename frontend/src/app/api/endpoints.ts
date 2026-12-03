@@ -534,7 +534,7 @@ export function resourcesGet(id: number): Promise<ResourceDto> {
 }
 
 export function resourcesUpload(formData: FormData): Promise<ResourceDto> {
-  return apiUpload<ResourceDto>("/resources", formData);
+  return apiUpload<ResourceDto>("/resources/upload", formData);
 }
 
 export function resourceDownloadUrl(id: number): string {
