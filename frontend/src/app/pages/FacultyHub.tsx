@@ -623,14 +623,14 @@ export default function FacultyHub() {
             >
               <Icon
                 className="w-4 h-4 shrink-0 mt-1"
-                style={{ color: active ? "var(--gold-soft)" : "var(--gold)" }}
+                style={{ color: active ? "var(--paper)" : "var(--gold)" }}
               />
               <div className="min-w-0">
                 <div
                   className="mono"
                   style={{
                     fontSize: 10,
-                    color: active ? "var(--gold-soft)" : "var(--ink-faint)",
+                    color: active ? "color-mix(in srgb, var(--paper) 75%, transparent)" : "var(--ink-faint)",
                   }}
                 >
                   {t.idx} · {t.meta}
