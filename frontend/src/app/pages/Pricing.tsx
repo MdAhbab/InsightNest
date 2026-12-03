@@ -19,7 +19,7 @@ const FUNDING_PRESETS = [
 const PRICING_FAQ = [
   {
     q: "Why is university, lab, and faculty discovery free?",
-    a: "Core discovery and recommendations run on InsightNest's local Classical ML engine (TF-IDF and BM25) with minimal serving cost. Keeping search free maximizes academic mobility for every scholar and lab.",
+    a: "Core discovery and recommendations run on InsightNest's built-in smart matching engine with minimal serving cost. Keeping search free maximizes academic mobility for every scholar and lab.",
   },
   {
     q: "When does the 5% research funding platform fee apply?",
@@ -74,7 +74,7 @@ export default function Pricing() {
               Transparent plans built for academic research.
             </h1>
             <p className="mt-3 text-base text-[var(--ink-soft)] leading-relaxed">
-              Local Classical ML discovery stays free forever, Researcher Pro funds live AI tooling, and grant campaigns only pay a 5% fee once backed.
+              Smart university, lab, and faculty discovery stays free forever, Researcher Pro funds live AI tooling, and grant campaigns only pay a 5% fee once backed.
             </p>
           </div>
 
@@ -139,7 +139,7 @@ export default function Pricing() {
 
             <ul className="mt-6 space-y-3 text-sm text-[var(--ink-soft)] flex-1">
               {[
-                "Unlimited local Classical ML discovery",
+                "Unlimited university, lab & faculty discovery",
                 "Personalized university & lab matches",
                 "Faculty reading gate & direct messages",
                 "Academic blogs, follows & Q&A forums",
@@ -241,7 +241,7 @@ export default function Pricing() {
                   variant="accent"
                   onClick={() =>
                     toast(
-                      "Researcher Pro is included during the open v2 preview. Explore the Publishing Hub and Faculty Simulator now.",
+                      "Researcher Pro is included during the open preview. Explore the Publishing Hub and Faculty Simulator now.",
                       "ok"
                     )
                   }
