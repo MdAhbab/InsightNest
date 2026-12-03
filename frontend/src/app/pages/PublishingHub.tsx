@@ -122,6 +122,9 @@ const PLAN_STATUS_LABELS: Record<SubmissionPlanStatus, string> = {
   DRAFTING: "Drafting",
   INTERNAL_REVIEW: "Internal review",
   SUBMITTED: "Submitted",
+  UNDER_REVIEW: "Under review",
+  REVISION: "Revision",
+  ACCEPTED: "Accepted",
 };
 
 function formatApc(v: AcademicVenueDto): string {

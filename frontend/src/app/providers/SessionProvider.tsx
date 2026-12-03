@@ -10,17 +10,25 @@ import {
   authLogin,
   authLogout,
   authRegister,
-  AuthResponse,
+  usersMe,
+  type AuthResponse,
 } from "../api/endpoints";
 import {
   clearAuth,
   getStoredAuth,
   SESSION_EXPIRED_EVENT,
-  StoredAuth,
+  type StoredAuth,
   AUTH_KEY,
 } from "../api/client";
-import { DEMO_MODE, demoCredentials } from "./demoMode";
+import {
+  clearDemoSignedOut,
+  DEMO_MODE,
+  demoCredentials,
+  isDemoSignedOut,
+  markDemoSignedOut,
+} from "./demoMode";
 import { PROTOTYPE_MODE, prototypeAuth } from "../api/prototype";
+import { getAcademicInitials } from "../components/AcademicPrimitives";
 
 function persistAuth(data: AuthResponse) {
   const stored: StoredAuth = {
@@ -31,15 +39,20 @@ function persistAuth(data: AuthResponse) {
       fullName: data.user.fullName,
       email: data.user.email,
       roles: data.user.roles,
+      representedUniversityId: data.user.representedUniversityId ?? null,
+      representedUniversityName: data.user.representedUniversityName ?? null,
     },
   };
-  try { localStorage.setItem(AUTH_KEY, JSON.stringify(stored)); } catch {}
+  try {
+    localStorage.setItem(AUTH_KEY, JSON.stringify(stored));
+  } catch {}
 }
 
 // FE display role
 export type Role = "Learner" | "Faculty" | "Rep" | "Funder" | "Admin";
 
-/** Map backend role strings to FE Role label.
+/**
+ * Map backend role strings to FE Role label.
  * Picks highest-privilege if multiple: Admin > Rep > Faculty > Funder > Learner
  */
 export function mapRoles(roles: string[]): Role {
@@ -52,17 +65,28 @@ export function mapRoles(roles: string[]): Role {
 
 export function roleHome(role: Role): string {
   switch (role) {
-    case "Admin":   return "#/admin";
-    case "Rep":     return "#/rep";
-    case "Faculty": return "#/researcher";
-    case "Funder":  return "#/funding";
-    default:        return "#/dashboard";
+    case "Admin":
+      return "#/admin";
+    case "Rep":
+      return "#/rep";
+    case "Faculty":
+      return "#/researcher";
+    case "Funder":
+      return "#/funder";
+    default:
+      return "#/dashboard";
   }
+}
+
+function isAuthScreenHash(): boolean {
+  if (typeof window === "undefined") return false;
+  const raw = window.location.hash.replace(/^#/, "").split("?")[0];
+  return raw === "/login" || raw === "/register";
 }
 
 // ─── Session shape ────────────────────────────────────────────────────────────
 
-type Session = {
+export type Session = {
   signedIn: boolean;
   role: Role;
   name: string;
@@ -76,6 +100,8 @@ type Session = {
     fullName: string;
     email: string;
     roles: string[];
+    representedUniversityId?: number | null;
+    representedUniversityName?: string | null;
   };
 };
 
@@ -84,26 +110,26 @@ const DEFAULT_SESSION: Session = {
   role: "Learner",
   name: "",
   email: "",
-  initial: "—",
+  initial: "IN",
 };
 
 function sessionFromAuth(stored: StoredAuth): Session {
   const role = mapRoles(stored.user.roles);
-  const initial = stored.user.fullName.trim().charAt(0).toUpperCase() || "?";
+  const initial = getAcademicInitials(stored.user.fullName);
   return {
     signedIn: true,
     role,
     name: stored.user.fullName,
     email: stored.user.email,
     initial,
-    affiliation: "",
+    affiliation: stored.user.representedUniversityName ?? "",
     user: stored.user,
   };
 }
 
 // ─── Context ──────────────────────────────────────────────────────────────────
 
-type SessionCtx = {
+export type SessionCtx = {
   session: Session;
   /** True while demo mode is signing in automatically; guards show a placeholder meanwhile. */
   authPending: boolean;
@@ -118,8 +144,10 @@ type SessionCtx = {
     password: string,
     role: "LEARNER" | "FACULTY" | "UNIVERSITY_REP" | "FUNDER"
   ) => Promise<void>;
-  /** Sign out — calls POST /auth/logout, clears storage */
+  /** Sign out — calls POST /auth/logout, clears storage, and prevents demo auto-relogin */
   logout: () => Promise<void>;
+  /** Re-fetches /users/me and updates session.name / initial / roles / institution live */
+  refreshSession: () => Promise<void>;
   /** Demo mode only: sign in as the seeded account for `role` and open its portal. No-op otherwise. */
   setRole: (role: Role) => void;
   /** Legacy alias kept for pages that call signIn(role). @deprecated */
@@ -135,6 +163,7 @@ const Ctx = createContext<SessionCtx>({
   login: async () => {},
   register: async () => {},
   logout: async () => {},
+  refreshSession: async () => {},
   setRole: () => {},
   signIn: () => {},
   signOut: () => {},
@@ -144,14 +173,17 @@ const Ctx = createContext<SessionCtx>({
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session>(() => {
-    // Drop legacy key (bug 10)
-    if (!PROTOTYPE_MODE) localStorage.removeItem("insightnest.session");
+    if (!PROTOTYPE_MODE) {
+      try {
+        localStorage.removeItem("insightnest.session");
+      } catch {}
+    }
     const stored = getStoredAuth();
     if (stored) return sessionFromAuth(stored);
     return DEFAULT_SESSION;
   });
 
-  // The API client could not renew the session: reset to signed-out (demo mode then signs in again).
+  // Reset to signed-out when API client reports an unrecoverable 401
   useEffect(() => {
     const onExpired = () => setSession(DEFAULT_SESSION);
     window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
@@ -166,13 +198,16 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [session.signedIn]);
 
   const login = useCallback(async (email: string, password: string) => {
+    clearDemoSignedOut();
     const data = await authLogin({ email, password });
     persistAuth(data);
-    setSession(sessionFromAuth({
-      accessToken: data.accessToken,
-      refreshToken: data.refreshToken,
-      user: data.user,
-    }));
+    setSession(
+      sessionFromAuth({
+        accessToken: data.accessToken,
+        refreshToken: data.refreshToken,
+        user: data.user,
+      })
+    );
   }, []);
 
   const register = useCallback(
@@ -182,18 +217,22 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       password: string,
       role: "LEARNER" | "FACULTY" | "UNIVERSITY_REP" | "FUNDER"
     ) => {
+      clearDemoSignedOut();
       const data = await authRegister({ fullName, email, password, role });
       persistAuth(data);
-      setSession(sessionFromAuth({
-        accessToken: data.accessToken,
-        refreshToken: data.refreshToken,
-        user: data.user,
-      }));
+      setSession(
+        sessionFromAuth({
+          accessToken: data.accessToken,
+          refreshToken: data.refreshToken,
+          user: data.user,
+        })
+      );
     },
     []
   );
 
   const logout = useCallback(async () => {
+    markDemoSignedOut();
     try {
       const stored = getStoredAuth();
       if (stored?.refreshToken) {
@@ -207,11 +246,56 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Demo mode: whenever nobody is signed in, sign in as the demo learner.
-  const [authPending, setAuthPending] = useState(DEMO_MODE && !session.signedIn);
+  const refreshSession = useCallback(async () => {
+    const stored = getStoredAuth();
+    if (!stored) return;
+    try {
+      const freshUser = await usersMe();
+      const updatedStored: StoredAuth = {
+        ...stored,
+        user: {
+          id: freshUser.id,
+          fullName: freshUser.fullName,
+          email: freshUser.email,
+          roles: freshUser.roles,
+          representedUniversityId: freshUser.representedUniversityId ?? null,
+          representedUniversityName: freshUser.representedUniversityName ?? null,
+        },
+      };
+      try {
+        localStorage.setItem(AUTH_KEY, JSON.stringify(updatedStored));
+      } catch {}
+      setSession(sessionFromAuth(updatedStored));
+    } catch {
+      // Keep existing session if transient network failure occurs
+    }
+  }, []);
+
+  // Demo mode: auto-login as Learner ONLY when user hasn't explicitly signed out and isn't on #/login or #/register
+  const [authPending, setAuthPending] = useState(
+    () =>
+      Boolean(
+        !PROTOTYPE_MODE &&
+          DEMO_MODE &&
+          !session.signedIn &&
+          !isDemoSignedOut() &&
+          !isAuthScreenHash()
+      )
+  );
   const demoAttempted = useRef(false);
+
   useEffect(() => {
-    if (PROTOTYPE_MODE || !DEMO_MODE || session.signedIn || demoAttempted.current) return;
+    if (
+      PROTOTYPE_MODE ||
+      !DEMO_MODE ||
+      session.signedIn ||
+      demoAttempted.current ||
+      isDemoSignedOut() ||
+      isAuthScreenHash()
+    ) {
+      setAuthPending(false);
+      return;
+    }
     demoAttempted.current = true;
     const { email, password } = demoCredentials("Learner");
     setAuthPending(true);
@@ -223,45 +307,59 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       });
   }, [session.signedIn, login]);
 
-  const setRole = useCallback(async (role: Role) => {
-    if (PROTOTYPE_MODE) {
-      const backendRole = {
-        Learner: "LEARNER",
-        Faculty: "FACULTY",
-        Rep: "UNIVERSITY_REP",
-        Funder: "FUNDER",
-        Admin: "ADMIN",
-      }[role];
-      const data = prototypeAuth(backendRole) as AuthResponse;
-      persistAuth(data);
-      setSession(sessionFromAuth(data));
-      window.location.hash = roleHome(role);
-      return;
-    }
-    if (!DEMO_MODE) return;
-    const { email, password } = demoCredentials(role);
-    demoAttempted.current = true; // keep the auto sign-in effect out of the way
-    setAuthPending(true);
-    try {
-      await login(email, password);
-      window.location.hash = roleHome(role);
-    } finally {
-      demoAttempted.current = false;
-      setAuthPending(false);
-    }
-  }, [login]);
+  const setRole = useCallback(
+    async (role: Role) => {
+      clearDemoSignedOut();
+      if (PROTOTYPE_MODE) {
+        const backendRole = {
+          Learner: "LEARNER",
+          Faculty: "FACULTY",
+          Rep: "UNIVERSITY_REP",
+          Funder: "FUNDER",
+          Admin: "ADMIN",
+        }[role];
+        const data = prototypeAuth(backendRole) as AuthResponse;
+        persistAuth(data);
+        setSession(sessionFromAuth(data));
+        window.location.hash = roleHome(role);
+        return;
+      }
+      if (!DEMO_MODE) return;
+      const { email, password } = demoCredentials(role);
+      demoAttempted.current = true;
+      setAuthPending(true);
+      try {
+        await login(email, password);
+        window.location.hash = roleHome(role);
+      } finally {
+        demoAttempted.current = false;
+        setAuthPending(false);
+      }
+    },
+    [login]
+  );
 
-  // @deprecated — no-op (kept for compile compat)
-  const signIn = useCallback((_role: Role) => {
-    // no-op
-  }, []);
+  const signIn = useCallback((_role: Role) => {}, []);
 
   const signOut = useCallback(async () => {
     await logout();
   }, [logout]);
 
   return (
-    <Ctx.Provider value={{ session, authPending, demoMode: PROTOTYPE_MODE || DEMO_MODE, login, register, logout, setRole, signIn, signOut }}>
+    <Ctx.Provider
+      value={{
+        session,
+        authPending,
+        demoMode: PROTOTYPE_MODE || DEMO_MODE,
+        login,
+        register,
+        logout,
+        refreshSession,
+        setRole,
+        signIn,
+        signOut,
+      }}
+    >
       {children}
     </Ctx.Provider>
   );

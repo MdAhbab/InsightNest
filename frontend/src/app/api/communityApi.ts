@@ -1,4 +1,4 @@
-import { apiDelete, apiGet, apiPost } from "./client";
+import { apiDelete, apiGet, apiPost, apiPut } from "./client";
 
 export type BlogCategory =
   | "RESEARCH_NOTE"
@@ -81,6 +81,11 @@ export interface CommunityNetworkDto {
   followerCount: number;
 }
 
+export interface UserNetworkDto {
+  followers: CommunityUserSummaryDto[];
+  following: CommunityUserSummaryDto[];
+}
+
 export interface CreateBlogPostPayload {
   title: string;
   summary: string;
@@ -96,11 +101,17 @@ export function blogsList(params?: {
   q?: string;
   category?: string;
   tag?: string;
+  authorId?: number;
+  followingOnly?: boolean;
+  sort?: string;
 }): Promise<BlogPostDto[]> {
   const sp = new URLSearchParams();
   if (params?.q?.trim()) sp.set("q", params.q.trim());
   if (params?.category && params.category !== "ALL") sp.set("category", params.category);
   if (params?.tag?.trim()) sp.set("tag", params.tag.trim());
+  if (params?.authorId != null) sp.set("authorId", String(params.authorId));
+  if (params?.followingOnly) sp.set("followingOnly", "true");
+  if (params?.sort) sp.set("sort", params.sort);
   const qs = sp.toString();
   return apiGet<BlogPostDto[]>(`/blogs${qs ? `?${qs}` : ""}`);
 }
@@ -111,6 +122,17 @@ export function blogsGet(id: number): Promise<BlogPostDto> {
 
 export function blogsCreate(payload: CreateBlogPostPayload): Promise<BlogPostDto> {
   return apiPost<BlogPostDto>("/blogs", payload);
+}
+
+export function blogsUpdate(
+  id: number,
+  payload: Partial<CreateBlogPostPayload>
+): Promise<BlogPostDto> {
+  return apiPut<BlogPostDto>(`/blogs/${id}`, payload);
+}
+
+export function blogsDelete(id: number): Promise<void> {
+  return apiDelete<void>(`/blogs/${id}`);
 }
 
 export function blogsToggleLike(id: number): Promise<BlogLikeToggleDto> {
@@ -125,6 +147,10 @@ export function blogsAddComment(id: number, body: string): Promise<BlogCommentDt
   return apiPost<BlogCommentDto>(`/blogs/${id}/comments`, { body });
 }
 
+export function blogsDeleteComment(postId: number, commentId: number): Promise<void> {
+  return apiDelete<void>(`/blogs/${postId}/comments/${commentId}`);
+}
+
 export function communityFollow(userId: number): Promise<FollowStatusDto> {
   return apiPost<FollowStatusDto>(`/community/follow/${userId}`);
 }
@@ -135,6 +161,10 @@ export function communityUnfollow(userId: number): Promise<FollowStatusDto> {
 
 export function communityNetwork(): Promise<CommunityNetworkDto> {
   return apiGet<CommunityNetworkDto>("/community/network");
+}
+
+export function communityUserNetwork(userId: number): Promise<UserNetworkDto> {
+  return apiGet<UserNetworkDto>(`/community/users/${userId}/network`);
 }
 
 export function blogCategoryLabel(cat: BlogCategory): string {

@@ -9,6 +9,7 @@ import {
   MessageSquare,
 } from "lucide-react";
 import { ThemeToggle } from "./ThemeToggle";
+import { getAcademicInitials } from "./AcademicPrimitives";
 import { useSession, roleHome } from "../providers/SessionProvider";
 import { DEMO_ROLES } from "../providers/demoMode";
 import { messagesUnreadCount, notificationsList } from "../api/endpoints";
@@ -59,6 +60,9 @@ export function NavBar() {
   const menuButton = useRef<HTMLButtonElement>(null);
 
   const home = roleHome(session.role);
+  const avatarMonogram = session.name
+    ? getAcademicInitials(session.name)
+    : session.initial || "IN";
 
   const isActive = (to: string) =>
     to === "#/"
@@ -161,7 +165,8 @@ export function NavBar() {
   const accountLinks = [
     ...(session.role === "Funder"
       ? [
-          { label: "Funding portal", to: "#/funding", badge: 0 },
+          { label: "Funder Portal", to: "#/funder", badge: 0 },
+          { label: "Browse Campaigns", to: "#/funding", badge: 0 },
           { label: "Dashboard", to: "#/dashboard", badge: notifUnread },
         ]
       : [{ label: "Dashboard", to: home, badge: notifUnread }]),
@@ -177,12 +182,25 @@ export function NavBar() {
   const desktopLinkClass = (active: boolean) =>
     `inline-flex h-9 items-center whitespace-nowrap rounded-full px-3.5 text-[13.5px] transition-all duration-300 ease-[var(--ease-fluid)] motion-reduce:transition-none ${
       active
-        ? "bg-[var(--paper-deep)] font-semibold text-[var(--ink)] ring-1 ring-[var(--rule)]"
+        ? "bg-[var(--paper-elevated)] font-semibold text-[var(--ink)] ring-1 ring-[var(--rule-strong)] shadow-2xs"
         : "font-medium text-[var(--ink-soft)] hover:bg-[var(--paper-deep)]/65 hover:text-[var(--ink)]"
     }`;
 
   return (
     <>
+      {/* Top scroll-underlap atmospheric backdrop mask so scrolling content dissolves cleanly behind top-4 header */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 z-40 h-20"
+        style={{
+          background: "linear-gradient(to bottom, var(--paper) 28%, transparent 100%)",
+          backdropFilter: "blur(8px)",
+          WebkitBackdropFilter: "blur(8px)",
+          maskImage: "linear-gradient(to bottom, black 38%, transparent 100%)",
+          WebkitMaskImage: "linear-gradient(to bottom, black 38%, transparent 100%)",
+        }}
+      />
+
       <header className="fixed inset-x-0 top-4 z-50 px-4">
         <div
           className="nav-glass-island mx-auto flex h-[60px] max-w-[1280px] items-center justify-between gap-2 rounded-full border border-[var(--rule)] px-4 sm:px-5"
@@ -262,7 +280,7 @@ export function NavBar() {
                     className="nav-popover-enter rounded-[24px] border border-[var(--rule-strong)] bg-[var(--paper)] p-1.5"
                     style={{ boxShadow: "var(--nav-shadow)" }}
                   >
-                    <div className="rounded-[18px] bg-[var(--paper-raised)] p-2">
+                    <div className="rounded-[18px] bg-[var(--paper-elevated)] p-2">
                       <div className="grid grid-cols-2 gap-1">
                         {MORE_GRID_LINKS.map((item) => {
                           const active = isActive(item.to);
@@ -354,23 +372,31 @@ export function NavBar() {
                 <a
                   href={home}
                   aria-label={`${session.role} portal`}
-                  className="hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--oxford)] px-3.5 text-[13px] font-semibold text-[var(--primary-foreground)] transition-all duration-300 ease-[var(--ease-fluid)] hover:bg-[var(--oxford-soft)] active:scale-[0.98] motion-reduce:transition-none sm:inline-flex"
+                  className="hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold text-white transition-all duration-300 ease-[var(--ease-fluid)] hover:opacity-95 active:scale-[0.98] motion-reduce:transition-none sm:inline-flex"
+                  style={{
+                    background: "var(--cta-gradient)",
+                    boxShadow: "inset 0 1px 0 rgba(255,255,255,0.22)",
+                  }}
                 >
-                  <span>Portal</span>
+                  <span>{session.role === "Funder" ? "Funder Portal" : "Portal"}</span>
                   <ArrowUpRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} aria-hidden="true" />
                 </a>
 
+                {/* Direct Messages icon with numeric unread badge on both mobile & desktop */}
                 <a
                   href="#/messages"
-                  aria-label={`Messages${msgUnread ? `, ${msgUnread} unread` : ""}`}
-                  className="relative hidden h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] text-[var(--ink-soft)] transition-all duration-300 ease-[var(--ease-fluid)] hover:border-[var(--rule-strong)] hover:bg-[var(--paper-deep)] hover:text-[var(--ink)] active:scale-95 motion-reduce:transition-none sm:inline-flex"
+                  aria-label={`Messages${msgUnread > 0 ? `, ${msgUnread} unread` : ""}`}
+                  className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] text-[var(--ink-soft)] transition-all duration-300 ease-[var(--ease-fluid)] hover:border-[var(--rule-strong)] hover:bg-[var(--paper-deep)] hover:text-[var(--ink)] active:scale-95 motion-reduce:transition-none"
                 >
                   <MessageSquare className="h-4 w-4 shrink-0" strokeWidth={1.65} aria-hidden="true" />
                   {msgUnread > 0 && (
                     <span
                       aria-hidden="true"
-                      className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--moss)] ring-2 ring-[var(--paper-raised)]"
-                    />
+                      className="absolute -right-1 -top-1 inline-flex min-w-[18px] items-center justify-center rounded-full px-1 py-0.5 font-mono text-[10px] font-semibold leading-none text-white tabular-nums ring-2 ring-[var(--paper-raised)]"
+                      style={{ background: "var(--cta-gradient)" }}
+                    >
+                      {msgUnread > 99 ? "99+" : msgUnread}
+                    </span>
                   )}
                 </a>
 
@@ -389,8 +415,8 @@ export function NavBar() {
                     aria-haspopup="true"
                     className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] pl-1 pr-2.5 text-[13px] text-[var(--ink)] transition-all duration-300 ease-[var(--ease-fluid)] hover:border-[var(--rule-strong)] hover:bg-[var(--paper-deep)] active:scale-[0.98] motion-reduce:transition-none"
                   >
-                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--paper-deep)] text-xs font-semibold text-[var(--ink)]">
-                      {session.initial}
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-deep))] font-mono text-[11px] font-semibold tracking-tight text-[var(--oxford)]">
+                      {avatarMonogram}
                     </span>
                     <ChevronDown
                       className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-soft)] transition-transform duration-300 ease-[var(--ease-fluid)] motion-reduce:transition-none ${
@@ -404,18 +430,18 @@ export function NavBar() {
                   {accountOpen && (
                     <div
                       id="account-navigation"
-                      className="nav-popover-enter absolute right-0 top-full mt-3 w-[min(18.5rem,88vw)] rounded-[22px] border border-[var(--rule-strong)] bg-[var(--paper)] p-1.5"
+                      className="nav-popover-enter fixed inset-x-4 top-[74px] z-50 max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-[22px] border border-[var(--rule-strong)] bg-[var(--paper)] p-1.5 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-3 sm:w-[19.5rem]"
                       style={{ boxShadow: "var(--nav-shadow)" }}
                     >
-                      <div className="rounded-[16px] bg-[var(--paper-raised)] p-1.5">
+                      <div className="rounded-[16px] bg-[var(--paper-elevated)] p-1.5">
                         <div className="border-b border-[var(--rule)] px-3 py-2.5">
-                          <span className="inline-flex items-center rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--oxford)]">
+                          <span className="inline-flex items-center rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--oxford)]">
                             {session.role}
                           </span>
                           <div className="mt-1.5 truncate text-sm font-semibold text-[var(--ink)]">
                             {session.name}
                           </div>
-                          <div className="mt-0.5 truncate text-xs text-[var(--ink-faint)]">
+                          <div className="mt-0.5 truncate font-mono text-[11.5px] text-[var(--ink-faint)]">
                             {session.email}
                           </div>
                         </div>
@@ -437,7 +463,10 @@ export function NavBar() {
                               >
                                 <span>{link.label}</span>
                                 {link.badge > 0 && (
-                                  <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--oxford)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--primary-foreground)] tabular">
+                                  <span
+                                    className="inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[11px] font-semibold text-white tabular-nums"
+                                    style={{ background: "var(--cta-gradient)" }}
+                                  >
                                     {link.badge}
                                   </span>
                                 )}
@@ -465,9 +494,14 @@ export function NavBar() {
                                     aria-pressed={selected}
                                     className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                                       selected
-                                        ? "border-[var(--oxford)] bg-[var(--oxford)] text-[var(--primary-foreground)]"
+                                        ? "border-transparent text-white"
                                         : "border-[var(--rule)] bg-[var(--paper)] text-[var(--ink-soft)] hover:border-[var(--rule-strong)] hover:text-[var(--ink)]"
                                     }`}
+                                    style={
+                                      selected
+                                        ? { background: "var(--cta-gradient)" }
+                                        : undefined
+                                    }
                                   >
                                     {role}
                                   </button>
@@ -516,7 +550,11 @@ export function NavBar() {
                 </a>
                 <a
                   href="#/register"
-                  className="hidden h-9 items-center whitespace-nowrap rounded-full bg-[var(--ink)] px-4 text-[13.5px] font-semibold text-[var(--paper)] transition-all duration-300 ease-[var(--ease-fluid)] hover:bg-[var(--oxford)] hover:text-[var(--primary-foreground)] active:scale-[0.98] motion-reduce:transition-none sm:inline-flex"
+                  className="hidden h-9 items-center whitespace-nowrap rounded-full px-4 text-[13.5px] font-semibold text-white transition-all duration-300 ease-[var(--ease-fluid)] hover:opacity-95 active:scale-[0.98] motion-reduce:transition-none sm:inline-flex"
+                  style={{
+                    background: "var(--cta-gradient)",
+                    boxShadow: "inset 0 1px 0 rgba(255,255,255,0.22)",
+                  }}
                 >
                   Get started
                 </a>
@@ -562,7 +600,7 @@ export function NavBar() {
           id="mobile-navigation"
           className="nav-drawer-backdrop fixed inset-0 z-40 min-h-[100dvh] overflow-y-auto px-5 pb-12 pt-24 lg:hidden"
           style={{
-            background: "color-mix(in srgb, var(--paper) 92%, transparent)",
+            background: "color-mix(in srgb, var(--paper) 94%, transparent)",
             backdropFilter: "blur(24px) saturate(160%)",
             WebkitBackdropFilter: "blur(24px) saturate(160%)",
           }}
@@ -581,7 +619,7 @@ export function NavBar() {
                     style={{ "--stagger-i": idx } as CSSProperties}
                     className={`nav-stagger-item flex min-h-12 items-center justify-between rounded-2xl px-4 py-3 text-lg transition-colors ${
                       active
-                        ? "bg-[var(--paper-deep)] font-semibold text-[var(--ink)] ring-1 ring-[var(--rule)]"
+                        ? "bg-[var(--paper-elevated)] font-semibold text-[var(--ink)] ring-1 ring-[var(--rule-strong)]"
                         : "font-medium text-[var(--ink)] hover:bg-[var(--paper-raised)]"
                     }`}
                   >
@@ -610,8 +648,8 @@ export function NavBar() {
                       style={{ "--stagger-i": PRIMARY_LINKS.length + idx } as CSSProperties}
                       className={`nav-stagger-item flex items-center justify-between gap-2 rounded-2xl border px-4 py-3 transition-colors ${
                         active
-                          ? "border-[var(--rule-strong)] bg-[var(--paper-deep)] font-semibold text-[var(--ink)]"
-                          : "border-[var(--rule)] bg-[var(--paper-raised)]/80 font-medium text-[var(--ink)] hover:bg-[var(--paper-raised)]"
+                          ? "border-[var(--rule-strong)] bg-[var(--paper-elevated)] font-semibold text-[var(--ink)]"
+                          : "border-[var(--rule)] bg-[var(--paper-raised)]/85 font-medium text-[var(--ink)] hover:bg-[var(--paper-raised)]"
                       }`}
                     >
                       <div className="min-w-0">
@@ -636,8 +674,8 @@ export function NavBar() {
                 style={{ "--stagger-i": PRIMARY_LINKS.length + MORE_GRID_LINKS.length } as CSSProperties}
                 className={`nav-stagger-item flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition-colors ${
                   isActive(MORE_FOOTER_LINK.to)
-                    ? "border-[var(--rule-strong)] bg-[var(--paper-deep)] font-semibold text-[var(--ink)]"
-                    : "border-[var(--rule)] bg-[var(--paper-raised)]/80 font-medium text-[var(--ink)] hover:bg-[var(--paper-raised)]"
+                    ? "border-[var(--rule-strong)] bg-[var(--paper-elevated)] font-semibold text-[var(--ink)]"
+                    : "border-[var(--rule)] bg-[var(--paper-raised)]/85 font-medium text-[var(--ink)] hover:bg-[var(--paper-raised)]"
                 }`}
               >
                 <div className="min-w-0">
@@ -663,18 +701,36 @@ export function NavBar() {
                   <a
                     href={home}
                     onClick={() => setOpen(false)}
-                    className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--oxford)] px-5 text-sm font-semibold text-[var(--primary-foreground)] transition-opacity hover:opacity-95"
+                    className="inline-flex h-11 items-center gap-2 rounded-full px-5 text-sm font-semibold text-white transition-opacity hover:opacity-95"
+                    style={{ background: "var(--cta-gradient)" }}
                   >
-                    <span>Portal</span>
+                    <span>{session.role === "Funder" ? "Funder Portal" : "Portal"}</span>
                     <ArrowUpRight className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
                   </a>
+                  {session.role === "Funder" && (
+                    <a
+                      href="#/funding"
+                      onClick={() => setOpen(false)}
+                      className="inline-flex h-11 items-center gap-2 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-5 text-sm font-semibold text-[var(--ink)]"
+                    >
+                      <span>Browse Campaigns</span>
+                    </a>
+                  )}
                   <a
                     href="#/messages"
                     onClick={() => setOpen(false)}
                     className="inline-flex h-11 items-center gap-2 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-5 text-sm font-semibold text-[var(--ink)]"
                   >
-                    <MessageSquare className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
-                    <span>Messages{msgUnread > 0 ? ` (${msgUnread})` : ""}</span>
+                    <MessageSquare className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.65} aria-hidden="true" />
+                    <span>Messages</span>
+                    {msgUnread > 0 && (
+                      <span
+                        className="inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[11px] font-semibold text-white tabular-nums"
+                        style={{ background: "var(--cta-gradient)" }}
+                      >
+                        {msgUnread}
+                      </span>
+                    )}
                   </a>
                 </>
               ) : (
@@ -682,7 +738,8 @@ export function NavBar() {
                   <a
                     href="#/register"
                     onClick={() => setOpen(false)}
-                    className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--ink)] px-6 text-sm font-semibold text-[var(--paper)] transition-colors hover:bg-[var(--oxford)] hover:text-[var(--primary-foreground)]"
+                    className="inline-flex h-11 items-center gap-2 rounded-full px-6 text-sm font-semibold text-white transition-opacity hover:opacity-95"
+                    style={{ background: "var(--cta-gradient)" }}
                   >
                     <span>Get started</span>
                     <ArrowRight className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />

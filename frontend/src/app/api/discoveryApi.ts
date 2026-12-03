@@ -1,6 +1,13 @@
 import { apiGet } from "./client";
 
-export type DiscoveryEntityType = "UNIVERSITY" | "LAB" | "PERSON" | "RESEARCH";
+export type DiscoveryEntityType =
+  | "UNIVERSITY"
+  | "PROGRAM"
+  | "LAB"
+  | "PERSON"
+  | "RESEARCH"
+  | "SCHOLARSHIP"
+  | "FUNDING";
 
 export interface DiscoverySearchResultDto {
   entityType: DiscoveryEntityType;
@@ -82,11 +89,13 @@ export function discoverySearch(params: {
   q: string;
   type?: "ALL" | DiscoveryEntityType;
   limit?: number;
+  offset?: number;
 }): Promise<DiscoverySearchResponseDto> {
   const sp = new URLSearchParams();
   if (params.q) sp.set("q", params.q);
   if (params.type && params.type !== "ALL") sp.set("type", params.type);
   if (params.limit != null) sp.set("limit", String(params.limit));
+  if (params.offset != null && params.offset > 0) sp.set("offset", String(params.offset));
   const qs = sp.toString();
   return apiGet<DiscoverySearchResponseDto>(`/discovery/search${qs ? `?${qs}` : ""}`);
 }

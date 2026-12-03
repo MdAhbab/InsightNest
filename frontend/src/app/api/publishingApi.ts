@@ -1,8 +1,19 @@
-import { apiDelete, apiGet, apiPatch, apiPost } from "./client";
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from "./client";
 
 export type VenueType = "JOURNAL" | "CONFERENCE";
-export type SubmissionPlanStatus = "PLANNING" | "DRAFTING" | "INTERNAL_REVIEW" | "SUBMITTED";
-export type AssistMode = "ABSTRACT_AUDIT" | "COVER_LETTER" | "REVIEWER_CRITIQUE" | "KEYWORDS_AND_TITLES";
+export type SubmissionPlanStatus =
+  | "PLANNING"
+  | "DRAFTING"
+  | "INTERNAL_REVIEW"
+  | "SUBMITTED"
+  | "UNDER_REVIEW"
+  | "REVISION"
+  | "ACCEPTED";
+export type AssistMode =
+  | "ABSTRACT_AUDIT"
+  | "COVER_LETTER"
+  | "REVIEWER_CRITIQUE"
+  | "KEYWORDS_AND_TITLES";
 
 export interface AcademicVenueDto {
   id: number;
@@ -23,6 +34,14 @@ export interface AcademicVenueDto {
   nextDeadline?: string | null;
   submissionUrl?: string | null;
   formattingNotes?: string | null;
+  // v3 scholarly venue metadata
+  issn?: string | null;
+  indexing?: string | null;
+  reviewModel?: string | null;
+  pageOrWordLimit?: string | null;
+  templateFormat?: string | null;
+  abstractDeadline?: string | null;
+  waiverSummary?: string | null;
 }
 
 export interface VenueMatchRequest {
@@ -80,6 +99,11 @@ export interface SubmissionPlanDto {
   progressPct: number;
   milestones: PlanMilestoneDto[];
   checklist: PlanChecklistItemDto[];
+  fallbackVenueName?: string | null;
+  coAuthors?: string | null;
+  manuscriptUrl?: string | null;
+  repositoryUrl?: string | null;
+  notes?: string | null;
   createdAt?: string | null;
   updatedAt?: string | null;
 }
@@ -91,15 +115,28 @@ export interface CreateSubmissionPlanRequest {
   manuscriptTitle: string;
   abstractText?: string;
   targetDeadline?: string | null;
+  fallbackVenueName?: string | null;
+  coAuthors?: string | null;
+  manuscriptUrl?: string | null;
+  repositoryUrl?: string | null;
+  notes?: string | null;
 }
 
 export interface UpdateSubmissionPlanRequest {
   status?: SubmissionPlanStatus;
+  venueId?: number | null;
+  venueName?: string;
+  venueType?: VenueType | null;
   manuscriptTitle?: string;
   abstractText?: string;
   targetDeadline?: string | null;
   milestones?: PlanMilestoneDto[];
   checklist?: PlanChecklistItemDto[];
+  fallbackVenueName?: string | null;
+  coAuthors?: string | null;
+  manuscriptUrl?: string | null;
+  repositoryUrl?: string | null;
+  notes?: string | null;
 }
 
 export interface ResearcherAssistRequest {
@@ -131,6 +168,23 @@ export function publishingListVenues(params?: {
   if (params?.openAccessOnly) sp.set("openAccessOnly", "true");
   const qs = sp.toString();
   return apiGet<AcademicVenueDto[]>(`/publishing/venues${qs ? `?${qs}` : ""}`);
+}
+
+export function publishingCreateVenue(
+  body: Partial<AcademicVenueDto>
+): Promise<AcademicVenueDto> {
+  return apiPost<AcademicVenueDto>("/publishing/venues", body);
+}
+
+export function publishingUpdateVenue(
+  id: number,
+  body: Partial<AcademicVenueDto>
+): Promise<AcademicVenueDto> {
+  return apiPut<AcademicVenueDto>(`/publishing/venues/${id}`, body);
+}
+
+export function publishingDeleteVenue(id: number): Promise<void> {
+  return apiDelete<void>(`/publishing/venues/${id}`);
 }
 
 export function publishingMatchVenues(body: VenueMatchRequest): Promise<VenueMatchResponseDto> {

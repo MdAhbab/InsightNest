@@ -45,12 +45,18 @@ function entityLabel(entityType: DiscoveryEntityType): string {
   switch (entityType) {
     case "UNIVERSITY":
       return "University";
+    case "PROGRAM":
+      return "Programme";
     case "LAB":
       return "Lab";
     case "PERSON":
       return "Faculty";
     case "RESEARCH":
       return "Research";
+    case "SCHOLARSHIP":
+      return "Scholarship";
+    case "FUNDING":
+      return "Funding";
   }
 }
 

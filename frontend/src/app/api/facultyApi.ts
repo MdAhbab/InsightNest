@@ -1,5 +1,17 @@
-import { apiDelete, apiDownloadUrl, apiGet, apiPost, apiUpload } from "./client";
-import type { FacultyProfileDto, ResearchProjectDto } from "./endpoints";
+import {
+  apiDelete,
+  apiDownloadUrl,
+  apiGet,
+  apiPatch,
+  apiPost,
+  apiPut,
+  apiUpload,
+} from "./client";
+import type {
+  FacultyProfileDto,
+  ResearchProjectDto,
+  ScholarlyProfileDto,
+} from "./endpoints";
 
 export type FacultyMaterialType =
   | "PAPER"
@@ -7,6 +19,18 @@ export type FacultyMaterialType =
   | "PREPRINT"
   | "SYLLABUS"
   | "READING_LIST";
+
+export interface CandidateReadinessDto {
+  gateReadCount: number;
+  gateRequiredCount: number;
+  dmUnlocked: boolean;
+  bestInterviewScore?: number | null;
+  literatureScore?: number | null;
+  technicalScore?: number | null;
+  alignmentScore?: number | null;
+  readinessBrief?: string | null;
+  interviewSessionId?: number | null;
+}
 
 export interface MissingMaterialDto {
   id: number;
@@ -40,6 +64,7 @@ export interface FacultyMaterialDto {
   requiredForContact: boolean;
   estimatedReadMinutes: number;
   displayOrder: number;
+  readerCount?: number;
   readByMe: boolean;
   readAt?: string | null;
   myReflectionNote?: string | null;
@@ -53,6 +78,7 @@ export interface FacultyDirectoryItemDto {
   institution?: string | null;
   labs: string[];
   profile?: FacultyProfileDto | null;
+  scholarlyProfile?: ScholarlyProfileDto | null;
   projects: ResearchProjectDto[];
   totalMaterialsCount: number;
   requiredMaterialsCount: number;
@@ -67,6 +93,7 @@ export interface FacultyHubDto {
   institution?: string | null;
   labs: string[];
   profile?: FacultyProfileDto | null;
+  scholarlyProfile?: ScholarlyProfileDto | null;
   projects: ResearchProjectDto[];
   materials: FacultyMaterialDto[];
   gateStatus: GateStatusDto;
@@ -143,6 +170,13 @@ export function facultyMaterialCreate(
   return apiPost<FacultyMaterialDto>("/faculty/materials", payload);
 }
 
+export function facultyMaterialUpdate(
+  id: number,
+  payload: Partial<CreateFacultyMaterialPayload>
+): Promise<FacultyMaterialDto> {
+  return apiPut<FacultyMaterialDto>(`/faculty/materials/${id}`, payload);
+}
+
 export function facultyMaterialUpload(
   formData: FormData
 ): Promise<FacultyMaterialDto> {
@@ -164,6 +198,13 @@ export function facultyMaterialMarkRead(
   return apiPost<GateStatusDto>(`/faculty/materials/${id}/mark-read`, {
     reflectionNote: reflectionNote?.trim() || undefined,
   });
+}
+
+export function facultyAvailabilityUpdate(payload: {
+  acceptingStudents: boolean;
+  intakeNote?: string;
+}): Promise<ScholarlyProfileDto> {
+  return apiPatch<ScholarlyProfileDto>("/profile/faculty/availability", payload);
 }
 
 export function facultyInterviewStart(

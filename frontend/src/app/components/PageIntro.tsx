@@ -7,6 +7,13 @@ const PRESERVED_ACRONYMS = new Set([
   "Q&A",
   "CV",
   "PDF",
+  "DOI",
+  "ORCID",
+  "ISSN",
+  "IRB",
+  "NDA",
+  "OA",
+  "APC",
   "PhD",
   "MSc",
   "BSc",
@@ -14,6 +21,9 @@ const PRESERVED_ACRONYMS = new Set([
   "GPA",
   "IELTS",
   "TOEFL",
+  "UK",
+  "US",
+  "EU",
 ]);
 
 function toCalmSentenceCase(raw: string): string {
@@ -42,14 +52,23 @@ function formatCategoryPill(kicker: string): string | null {
     .trim();
   if (!cleaned) return null;
   const candidate =
-    cleaned.length > 42 && cleaned.includes("·")
-      ? cleaned.split("·")[0].trim()
+    cleaned.length > 84 && cleaned.includes("·")
+      ? cleaned.split("·").slice(0, 2).join(" · ").trim()
       : cleaned;
-  if (!candidate || candidate.length > 42) return null;
+  if (!candidate) return null;
   return toCalmSentenceCase(candidate);
 }
 
-/** Airy, uncluttered page header matching Soft Structuralism tokens. */
+function cleanEditorialHeading(title: ReactNode): ReactNode {
+  if (typeof title !== "string") return title;
+  const trimmed = title.trim();
+  if (!trimmed.endsWith(".") || trimmed.endsWith("...")) return title;
+  // Preserve uppercase initialisms ending in a period like "U.S." or "Ph.D."
+  if (/(?:\b[A-Z]\.|Ph\.D\.|M\.Sc\.|B\.Sc\.)$/.test(trimmed)) return title;
+  return trimmed.slice(0, -1);
+}
+
+/** Scholarly page header with Newsreader optical serif display H1 and hairline provenance pill. */
 export function PageIntro({
   index: _index,
   kicker,
@@ -71,24 +90,24 @@ export function PageIntro({
       {(category || displayMeta) && (
         <div className="mb-4 flex flex-wrap items-center gap-2.5">
           {category && (
-            <span className="inline-flex items-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-medium tracking-normal text-[var(--ink-soft)]">
+            <span className="inline-flex max-w-full items-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-medium tracking-normal text-[var(--ink-soft)]">
               {category}
             </span>
           )}
           {displayMeta && (
-            <span className="text-[13px] font-medium text-[var(--ink-faint)] tabular">
+            <span className="font-mono text-xs font-medium text-[var(--ink-faint)] tabular-nums">
               {displayMeta}
             </span>
           )}
         </div>
       )}
 
-      <h1 className="max-w-[24ch] pb-1 text-balance text-3xl font-bold leading-[1.1] tracking-tight text-[var(--ink)] sm:text-5xl sm:leading-[1.08]">
-        {title}
+      <h1 className="editorial-display max-w-[24ch] text-balance text-3xl text-[var(--ink)] sm:text-5xl">
+        {cleanEditorialHeading(title)}
       </h1>
 
       {lede && (
-        <p className="mt-4 max-w-[60ch] text-base leading-relaxed text-[var(--ink-soft)]">
+        <p className="mt-4 max-w-[62ch] text-base leading-relaxed text-[var(--ink-soft)]">
           {lede}
         </p>
       )}
