@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { ArrowRight, CheckCircle2, FileText, Search, ShieldCheck } from "lucide-react";
-import heroLabPhoto from "../../assets/research-collaboration.png";
+import heroLabPhoto from "../../assets/hero-lab.webp";
+import heroCourtyardPhoto from "../../assets/hero-courtyard.webp";
+import heroSupervisionPhoto from "../../assets/hero-supervision.webp";
+import heroFieldworkPhoto from "../../assets/hero-fieldwork.webp";
 import { roleHome, useSession } from "../providers/SessionProvider";
 import { fmtDate, fmtMoney } from "../api/format";
 import { PROTOTYPE_MODE } from "../api/prototype";
@@ -38,10 +41,29 @@ const SAMPLE_QUERIES = [
   "Arsenic Filtration",
 ] as const;
 
-const HERO_JUMP_LINKS = [
-  { label: "Browse universities", href: "#/universities" },
-  { label: "Meet faculty", href: "#/faculty" },
-  { label: "Explore funding", href: "#/funding" },
+const HERO_SLIDE_DWELL_MS = 6500;
+
+const HERO_SLIDES = [
+  {
+    src: heroLabPhoto,
+    label: "Computational and experimental laboratory collaboration",
+    positionClass: "object-[68%_34%] md:object-[72%_center]",
+  },
+  {
+    src: heroCourtyardPhoto,
+    label: "Collegiate university quadrangle at golden hour",
+    positionClass: "object-[64%_38%] md:object-[66%_center]",
+  },
+  {
+    src: heroSupervisionPhoto,
+    label: "Doctoral supervision and research discussion",
+    positionClass: "object-[70%_35%] md:object-[68%_center]",
+  },
+  {
+    src: heroFieldworkPhoto,
+    label: "Environmental sensor deployment and field research",
+    positionClass: "object-[66%_40%] md:object-[68%_center]",
+  },
 ] as const;
 
 const EASE_FLUID = [0.32, 0.72, 0, 1] as const;
@@ -69,6 +91,10 @@ function LiveHome() {
 
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<OpportunityTab>("Universities");
+  const [activeSlide, setActiveSlide] = useState(0);
+  const [hasTransitioned, setHasTransitioned] = useState(false);
+  const [heroPaused, setHeroPaused] = useState(false);
+  const [docHidden, setDocHidden] = useState(false);
 
   const [universities, setUniversities] = useState<UniversityDto[]>([]);
   const [research, setResearch] = useState<ResearchProjectDto[]>([]);
@@ -121,6 +147,40 @@ function LiveHome() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    const onVisibility = () => setDocHidden(document.hidden);
+    onVisibility();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
+  useEffect(() => {
+    if (reduceMotion || heroPaused || docHidden) return;
+
+    const nextIdx = (activeSlide + 1) % HERO_SLIDES.length;
+    const decodeTimer = window.setTimeout(() => {
+      const preloader = new Image();
+      preloader.src = HERO_SLIDES[nextIdx].src;
+      preloader.decode?.().catch(() => {});
+    }, Math.max(800, HERO_SLIDE_DWELL_MS - 2000));
+
+    const advanceTimer = window.setTimeout(() => {
+      setHasTransitioned(true);
+      setActiveSlide(nextIdx);
+    }, HERO_SLIDE_DWELL_MS);
+
+    return () => {
+      window.clearTimeout(decodeTimer);
+      window.clearTimeout(advanceTimer);
+    };
+  }, [activeSlide, reduceMotion, heroPaused, docHidden]);
+
+  const selectHeroSlide = (index: number) => {
+    if (index === activeSlide) return;
+    setHasTransitioned(true);
+    setActiveSlide(index);
+  };
 
   const submitSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -204,27 +264,69 @@ function LiveHome() {
           cta: "Inspect campaign",
         }));
 
+  const autoPlayPaused = Boolean(reduceMotion || heroPaused || docHidden);
+
   return (
     <main className="relative z-[1] overflow-x-hidden text-[var(--ink)]">
-      {/* Section 1: Asymmetric Split Hero (opacity: 1 on first paint, pt-28, editorial H1) */}
-      <section className="mx-auto max-w-[1280px] px-5 pt-28 pb-16 sm:px-8 lg:pb-20">
-        <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12">
-          <div className="min-w-0 lg:col-span-6">
-            <h1 className="editorial-display max-w-[16ch] text-4xl text-[var(--ink)] sm:text-5xl lg:text-[3.55rem]">
+      {/* Section 1: Full-Bleed Cross-Fading Academic Hero Stage */}
+      <section
+        aria-label="Academic discovery search"
+        className="relative isolate flex min-h-[78dvh] w-full items-end overflow-hidden pt-36 pb-14 sm:min-h-[82dvh] sm:max-h-[850px] sm:items-center sm:pt-32 sm:pb-20"
+      >
+        {/* Layer 1: Cross-fading full-bleed academic photographs */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20 select-none overflow-hidden bg-[var(--paper)]">
+          {HERO_SLIDES.map((slide, index) => {
+            const isActive = index === activeSlide;
+            const scaleClass =
+              reduceMotion || (!hasTransitioned && index === 0)
+                ? "scale-100"
+                : isActive
+                ? "scale-100"
+                : "scale-[1.035]";
+
+            return (
+              <img
+                key={slide.src}
+                src={slide.src}
+                alt=""
+                fetchPriority={index === 0 ? "high" : "low"}
+                loading={index === 0 ? undefined : "lazy"}
+                decoding="async"
+                className={`hero-slide-photo absolute inset-0 h-full w-full object-cover ${slide.positionClass} ${scaleClass} ${
+                  isActive ? "opacity-100" : "opacity-0"
+                }`}
+              />
+            );
+          })}
+        </div>
+
+        {/* Layer 2: Adaptive directional oklab scrim + seamless bottom dissolve */}
+        <div aria-hidden="true" className="hero-stage-scrim pointer-events-none absolute inset-0 -z-10" />
+
+        {/* Layer 3: Floating editorial foreground */}
+        <div className="relative z-10 mx-auto w-full max-w-[1280px] px-5 sm:px-8">
+          <div className="max-w-[650px]">
+            <h1 className="editorial-display text-balance text-[2.35rem] leading-[1.06] tracking-[-0.024em] text-[var(--ink)] sm:text-5xl lg:text-[3.75rem]">
               Find your laboratory,{" "}
-              <em className="font-normal italic text-[var(--oxford)]">supervisor</em>, and research funding
+              <em className="font-normal italic text-[var(--oxford)]">supervisor</em>, and funding
             </h1>
 
-            <p className="mt-4 max-w-[48ch] text-base leading-relaxed text-[var(--ink-soft)] sm:text-[1.05rem]">
-              Search global universities, read prerequisite faculty papers, rehearse academic interviews, and fund transparent research milestones.
+            <p className="hero-subtitle-copy mt-4 max-w-[50ch] text-[0.98rem] leading-[1.62] sm:mt-5 sm:text-[1.06rem]">
+              Search global universities, read prerequisite faculty papers, rehearse academic interviews, and back transparent research milestones.
             </p>
 
             <form
               onSubmit={submitSearch}
-              className="surface-academic-aura mt-7 rounded-2xl border border-[var(--rule)] p-2 transition-shadow duration-300 focus-within:ring-2 focus-within:ring-[var(--oxford)] sm:rounded-full sm:p-1.5"
+              onFocus={() => setHeroPaused(true)}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setHeroPaused(false);
+                }
+              }}
+              className="hero-glass-dock mt-7 max-w-[580px] rounded-2xl p-1.5 transition-shadow duration-300 focus-within:ring-2 focus-within:ring-[var(--oxford)] sm:mt-8 sm:rounded-full"
             >
-              <div className="flex items-center gap-2 rounded-xl bg-[var(--paper-raised)] py-1 pl-3.5 pr-1 sm:rounded-full sm:py-1.5 sm:pl-4 sm:pr-1.5">
-                <Search className="h-4 w-4 shrink-0 text-[var(--ink-faint)]" strokeWidth={1.75} aria-hidden="true" />
+              <div className="flex items-center gap-2 rounded-xl py-0.5 pl-3.5 pr-0.5 sm:rounded-full sm:py-1 sm:pl-4 sm:pr-1">
+                <Search className="h-4 w-4 shrink-0 text-[var(--ink-soft)]" strokeWidth={1.85} aria-hidden="true" />
                 <label htmlFor="home-unified-search" className="sr-only">
                   Search universities, programmes, labs, faculty, scholarships, and funding
                 </label>
@@ -233,7 +335,7 @@ function LiveHome() {
                   type="search"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search labs, faculty, grants..."
+                  placeholder="Search labs, faculty, fellowships, grants..."
                   className="min-h-10 min-w-0 flex-1 bg-transparent text-[16px] text-[var(--ink)] placeholder:text-[var(--ink-faint)] focus:outline-none sm:text-[0.95rem]"
                 />
                 <PillButton
@@ -247,8 +349,8 @@ function LiveHome() {
               </div>
             </form>
 
-            {/* Clickable scholarly sample query chips */}
-            <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
+            {/* Single quiet discovery row beneath the glass dock */}
+            <div className="mt-4 flex flex-wrap items-center gap-1.5">
               <span className="mr-1 font-mono text-[11px] font-medium text-[var(--ink-faint)]">
                 Try:
               </span>
@@ -257,52 +359,58 @@ function LiveHome() {
                   key={sample}
                   type="button"
                   onClick={() => runSampleQuery(sample)}
-                  className="rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-2.5 py-1 text-xs font-medium text-[var(--ink-soft)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+                  className="hero-sample-pill rounded-full px-2.5 py-1 text-xs font-medium text-[var(--ink-soft)] transition-colors duration-200 hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
                 >
                   {sample}
                 </button>
               ))}
             </div>
-
-            <nav
-              aria-label="Quick links"
-              className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm font-medium text-[var(--ink-soft)]"
-            >
-              {HERO_JUMP_LINKS.map((link) => (
-                <a
-                  key={link.href}
-                  href={link.href}
-                  className="group inline-flex items-center gap-1.5 transition-colors duration-300 hover:text-[var(--oxford)]"
-                >
-                  <span>{link.label}</span>
-                  <ArrowRight
-                    className="h-3.5 w-3.5 transition-transform duration-300 group-hover:translate-x-0.5"
-                    strokeWidth={1.65}
-                    aria-hidden="true"
-                  />
-                </a>
-              ))}
-            </nav>
           </div>
 
-          <div className="min-w-0 lg:col-span-6">
-            <div className="bezel-outer rounded-[26px]">
-              <figure className="bezel-inner relative overflow-hidden rounded-[20px] p-0">
-                <img
-                  src={heroLabPhoto}
-                  alt="University researchers collaborating over experimental findings in a laboratory"
-                  className="aspect-[4/3] w-full object-cover"
-                  loading="eager"
-                  decoding="async"
-                />
-              </figure>
-            </div>
+          {/* Minimal architectural slide hairlines (bottom-right on desktop, quiet inline bar on mobile) */}
+          <div
+            role="group"
+            aria-label="Background photography scenes"
+            onMouseEnter={() => setHeroPaused(true)}
+            onMouseLeave={() => setHeroPaused(false)}
+            className="mt-7 flex items-center gap-2 sm:absolute sm:right-8 sm:bottom-1 sm:mt-0"
+          >
+            {HERO_SLIDES.map((slide, index) => {
+              const isActive = index === activeSlide;
+              return (
+                <button
+                  key={slide.label}
+                  type="button"
+                  onClick={() => selectHeroSlide(index)}
+                  aria-label={`Show scene ${index + 1} of ${HERO_SLIDES.length}: ${slide.label}`}
+                  aria-pressed={isActive}
+                  className="group inline-flex min-h-7 items-center py-2 focus-visible:outline-none"
+                >
+                  <span className="relative block h-[2px] w-7 overflow-hidden rounded-full bg-[var(--ink)]/20 transition-colors group-hover:bg-[var(--ink)]/35 sm:w-8">
+                    {isActive && (
+                      <span
+                        key={`${activeSlide}-${autoPlayPaused ? "paused" : "play"}`}
+                        className="block h-full w-full origin-left rounded-full bg-[var(--oxford)]"
+                        style={
+                          reduceMotion
+                            ? undefined
+                            : {
+                                animation: `heroProgressFill ${HERO_SLIDE_DWELL_MS}ms linear forwards`,
+                                animationPlayState: autoPlayPaused ? "paused" : "running",
+                              }
+                        }
+                      />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>
 
       {/* Section 2: Asymmetric 4-Cell Bento Grid with Concrete Scholarly Micro-Previews */}
-      <section className="mx-auto max-w-[1280px] px-5 py-20 sm:px-8 sm:py-24">
+      <section className="mx-auto max-w-[1280px] px-5 pt-12 pb-20 sm:px-8 sm:pt-16 sm:pb-24">
         <div className="max-w-[56ch]">
           <h2 className="editorial-display text-3xl text-[var(--ink)] sm:text-4xl">
             Every stage of your academic path, connected

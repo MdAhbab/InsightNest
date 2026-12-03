@@ -1,5 +1,15 @@
 @custom-variant dark (&:is([data-theme="dark"] *));
 
+:root {
+  --in-oklab: ;
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+  }
+}
+
 :root, [data-theme="light"] {
   /* Light Mode: Crisp studio porcelain clarity + whisper-soft academic washes */
   --paper: #FAF9F6;
@@ -284,6 +294,149 @@
   background-color: var(--paper-raised);
   background-image: var(--academic-wash);
   box-shadow: var(--bezel-inner-highlight), var(--bezel-shadow);
+}
+
+/* ─── Full-Bleed Cross-Fading Hero Stage Scrims & Frosted Glass Dock ─── */
+
+.hero-stage-scrim {
+  background:
+    linear-gradient(
+      to bottom var(--in-oklab),
+      rgba(250, 249, 246, 0.34) 0%,
+      rgba(250, 249, 246, 0.72) 34%,
+      rgba(250, 249, 246, 0.93) 58%,
+      var(--paper) 100%
+    );
+}
+
+[data-theme="dark"] .hero-stage-scrim {
+  background:
+    radial-gradient(ellipse 75% 48% at 24% 62%, rgba(59, 130, 246, 0.12) 0%, transparent 72%),
+    linear-gradient(
+      to bottom var(--in-oklab),
+      rgba(11, 15, 23, 0.32) 0%,
+      rgba(11, 15, 23, 0.70) 34%,
+      rgba(11, 15, 23, 0.91) 58%,
+      var(--paper) 100%
+    );
+}
+
+@media (min-width: 768px) {
+  .hero-stage-scrim {
+    background:
+      linear-gradient(
+        to bottom var(--in-oklab),
+        rgba(250, 249, 246, 0.24) 0%,
+        transparent 18%,
+        transparent 70%,
+        var(--paper) 100%
+      ),
+      linear-gradient(
+        to right var(--in-oklab),
+        rgba(250, 249, 246, 0.96) 0%,
+        rgba(250, 249, 246, 0.91) 36%,
+        rgba(250, 249, 246, 0.68) 52%,
+        rgba(250, 249, 246, 0.22) 76%,
+        rgba(250, 249, 246, 0.08) 100%
+      );
+  }
+
+  [data-theme="dark"] .hero-stage-scrim {
+    background:
+      radial-gradient(ellipse 46% 54% at 20% 56%, rgba(59, 130, 246, 0.13) 0%, transparent 72%),
+      linear-gradient(
+        to bottom var(--in-oklab),
+        rgba(11, 15, 23, 0.34) 0%,
+        transparent 20%,
+        transparent 68%,
+        var(--paper) 100%
+      ),
+      linear-gradient(
+        to right var(--in-oklab),
+        rgba(11, 15, 23, 0.94) 0%,
+        rgba(11, 15, 23, 0.86) 36%,
+        rgba(11, 15, 23, 0.62) 52%,
+        rgba(11, 15, 23, 0.24) 76%,
+        rgba(11, 15, 23, 0.12) 100%
+      );
+  }
+}
+
+.hero-subtitle-copy {
+  color: var(--ink-soft);
+}
+
+.hero-glass-dock {
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid var(--rule-strong);
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    0 18px 42px -16px rgba(15, 23, 42, 0.14),
+    0 2px 8px -2px rgba(15, 23, 42, 0.06);
+}
+
+[data-theme="dark"] .hero-glass-dock {
+  background: rgba(21, 30, 48, 0.76);
+  border: 1px solid rgba(226, 232, 240, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    0 22px 50px -16px rgba(2, 6, 14, 0.72),
+    0 4px 12px -2px rgba(2, 6, 14, 0.45);
+}
+
+.hero-sample-pill {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid var(--rule-strong);
+  backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+}
+
+[data-theme="dark"] .hero-sample-pill {
+  background: rgba(21, 30, 48, 0.68);
+  border: 1px solid rgba(226, 232, 240, 0.14);
+}
+
+@supports (background: color-mix(in oklab, white, black)) {
+  .hero-subtitle-copy {
+    color: color-mix(in oklab, var(--ink) 74%, var(--ink-soft));
+  }
+  .hero-glass-dock {
+    background: color-mix(in oklab, var(--paper-raised) 80%, transparent);
+  }
+  [data-theme="dark"] .hero-glass-dock {
+    background: color-mix(in oklab, var(--paper-raised) 76%, transparent);
+  }
+  .hero-sample-pill {
+    background: color-mix(in oklab, var(--paper-raised) 74%, transparent);
+  }
+  [data-theme="dark"] .hero-sample-pill {
+    background: color-mix(in oklab, var(--paper-raised) 68%, transparent);
+  }
+}
+
+@keyframes heroProgressFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.hero-slide-photo {
+  transition:
+    opacity 1.4s cubic-bezier(0.32, 0.72, 0, 1),
+    transform 8s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  will-change: opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-slide-photo {
+    transition: none !important;
+    transform: none !important;
+  }
 }
 
 .segmented-pill-active,
