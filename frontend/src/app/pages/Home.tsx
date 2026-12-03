@@ -250,7 +250,7 @@ function LiveHome() {
             <BezelCard
               interactive
               className="h-full"
-              innerClassName="flex h-full flex-col justify-between p-7 sm:p-9 bg-[linear-gradient(135deg,color-mix(in_srgb,var(--oxford)_11%,var(--paper-raised)),color-mix(in_srgb,var(--oxford)_3%,var(--paper-raised)))]"
+              innerClassName="flex h-full flex-col justify-between p-7 sm:p-9 !bg-[linear-gradient(135deg,color-mix(in_srgb,var(--oxford)_11%,var(--paper-raised)),color-mix(in_srgb,var(--oxford)_3%,var(--paper-raised)))]"
             >
               <div>
                 <h3 className="text-2xl font-semibold tracking-tight text-[var(--ink)]">
@@ -472,7 +472,7 @@ function LiveHome() {
           transition={{ duration: 0.65, ease: EASE_FLUID }}
           className="mx-auto max-w-[920px]"
         >
-          <BezelCard innerClassName="px-7 py-14 text-center sm:px-14 sm:py-16 bg-[radial-gradient(ellipse_80%_70%_at_50%_0%,color-mix(in_srgb,var(--oxford)_9%,var(--paper-raised)),var(--paper-raised)_72%)]">
+          <BezelCard innerClassName="px-7 py-14 text-center sm:px-14 sm:py-16 !bg-[radial-gradient(ellipse_80%_70%_at_50%_0%,color-mix(in_srgb,var(--oxford)_9%,var(--paper-raised)),var(--paper-raised)_72%)]">
             <h2 className="mx-auto max-w-[20ch] text-3xl font-bold tracking-[-0.03em] text-[var(--ink)] sm:text-4xl">
               Ready to find your next research home?
             </h2>
