@@ -77,6 +77,7 @@ public class SavedItemService {
             case RESEARCH_PROJECT -> researchProjectRepository.existsById(id);
             case WEBINAR -> webinarRepository.existsById(id);
             case RESOURCE -> libraryResourceRepository.existsById(id);
+            case BLOG_POST, FUNDING_CAMPAIGN, VENUE -> id != null && id > 0;
         };
     }
 }

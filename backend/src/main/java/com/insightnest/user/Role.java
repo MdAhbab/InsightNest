@@ -4,5 +4,6 @@ public enum Role {
     ADMIN,
     LEARNER,
     FACULTY,
-    UNIVERSITY_REP
+    UNIVERSITY_REP,
+    FUNDER
 }

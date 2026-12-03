@@ -1,5 +1,5 @@
-// An explicit, browser-only adapter. No demo token or mutation reaches the real API.
-export const PROTOTYPE_MODE = import.meta.env.VITE_PROTOTYPE_MODE !== "false";
+// An explicit, browser-only adapter (opt-in via VITE_PROTOTYPE_MODE=true). Default is live backend API.
+export const PROTOTYPE_MODE = import.meta.env.VITE_PROTOTYPE_MODE === "true";
 export const PROTOTYPE_AUTH_KEY = "insightnest.prototype.auth";
 const DATA_KEY = "insightnest.prototype.data.v1";
 const day = 86400000;

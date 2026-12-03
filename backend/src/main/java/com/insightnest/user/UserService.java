@@ -12,6 +12,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Optional;
+
 @Service
 public class UserService {
     private final UserRepository userRepository;
@@ -30,11 +32,16 @@ public class UserService {
     }
 
     public User getCurrentUser() {
+        return findCurrentUser()
+                .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "Not authenticated"));
+    }
+
+    public Optional<User> findCurrentUser() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !(authentication.getPrincipal() instanceof User)) {
-            throw new ApiException(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        if (authentication == null || !(authentication.getPrincipal() instanceof User user)) {
+            return Optional.empty();
         }
-        return (User) authentication.getPrincipal();
+        return Optional.of(user);
     }
 
     public Page<User> getUsers(Pageable pageable) {

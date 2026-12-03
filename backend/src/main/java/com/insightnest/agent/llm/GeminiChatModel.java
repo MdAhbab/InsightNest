@@ -6,16 +6,20 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.Map;
 
 /**
- * Fallback provider: Google Gemini (Generative Language API {@code :generateContent}).
- * Gemini has no "assistant"/"system" message roles — the system prompt is sent as
- * {@code systemInstruction} and the user turn as a {@code user} content part. Active only
- * when an API key is set (key lives in {@code backend/.env}, never committed).
+ * Google Gemini provider (Generative Language API {@code :generateContent}).
+ * Supports both single-turn {@link #complete(String, String)} and multi-turn
+ * {@link #completeChat(String, List)} conversations. Active whenever
+ * {@code GEMINI_API_KEY} is set in {@code backend/.env}.
  */
 @Component
 public class GeminiChatModel extends AbstractHttpChatModel {
+
+    /** Multi-turn message; {@code role} must be {@code "user"} or {@code "model"}. */
+    public record ChatTurn(String role, String text) {}
 
     public GeminiChatModel(ObjectMapper mapper, AgentLlmProperties props) {
         super(mapper, props);
@@ -33,6 +37,10 @@ public class GeminiChatModel extends AbstractHttpChatModel {
 
     @Override
     public String complete(String systemPrompt, String userPrompt) {
+        return completeChat(systemPrompt, List.of(new ChatTurn("user", userPrompt)));
+    }
+
+    public String completeChat(String systemPrompt, List<ChatTurn> turns) {
         AgentLlmProperties.Provider c = props.getGemini();
         ObjectNode body = mapper.createObjectNode();
 
@@ -41,9 +49,12 @@ public class GeminiChatModel extends AbstractHttpChatModel {
             sysInstruction.putArray("parts").addObject().put("text", systemPrompt);
         }
         ArrayNode contents = body.putArray("contents");
-        ObjectNode turn = contents.addObject();
-        turn.put("role", "user");
-        turn.putArray("parts").addObject().put("text", userPrompt);
+        for (ChatTurn turn : turns) {
+            if (turn == null || turn.text() == null || turn.text().isBlank()) continue;
+            ObjectNode item = contents.addObject();
+            item.put("role", "model".equalsIgnoreCase(turn.role()) ? "model" : "user");
+            item.putArray("parts").addObject().put("text", turn.text());
+        }
 
         ObjectNode generationConfig = body.putObject("generationConfig");
         generationConfig.put("temperature", props.getLlm().getTemperature());

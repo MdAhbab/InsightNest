@@ -58,8 +58,15 @@ public class SecurityConfig {
                                 "/api/v1/resources/**",
                                 "/api/v1/forums/**",
                                 "/api/v1/webinars/**",
-                                "/api/v1/faqs/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/contact").permitAll()
+                                "/api/v1/faqs/**",
+                                "/api/v1/discovery/**",
+                                "/api/v1/faculty",
+                                "/api/v1/faculty/*",
+                                "/api/v1/funding/campaigns/**",
+                                "/api/v1/blogs/**",
+                                "/api/v1/community/network",
+                                "/api/v1/publishing/venues/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/contact", "/api/v1/publishing/match").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(handling -> handling
                         .authenticationEntryPoint((request, response, ex) ->
