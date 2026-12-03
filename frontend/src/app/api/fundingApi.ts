@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from "./client";
+import { apiGet, apiPatch, apiPost, apiPut } from "./client";
 
 export type FundingCampaignStatus = "ACTIVE" | "FUNDED" | "PAUSED";
 export type DisclosureTier = "BASIC" | "STRUCTURED" | "VERIFIED" | "OPEN_SCIENCE";
@@ -119,6 +119,7 @@ export interface FundingCampaignDetailDto {
   dataRepoUrl: string | null;
   ndaRequiredForDeepDetails: boolean;
   ndaUnlocked: boolean;
+  ndaAcceptedAt?: string | null;
   isOwner: boolean;
   deepDetailsNotice: string | null;
   disclosureScore: number;
@@ -132,14 +133,18 @@ export interface FundingCampaignDetailDto {
 
 export interface MyPledgeItemDto {
   pledgeId: number;
+  grantRef?: string;
   campaignId: number;
   campaignTitle: string;
   institution: string | null;
+  labName?: string | null;
   field: string | null;
+  researcherId?: number | null;
   researcherName: string | null;
   campaignStatus: FundingCampaignStatus | null;
   disclosureScore: number;
   disclosureTier: DisclosureTier;
+  ndaUnlocked?: boolean;
   campaignGoalUsd: number;
   campaignRaisedUsd: number;
   amountUsd: number;
@@ -155,6 +160,46 @@ export interface MyFundingPortfolioDto {
   pledgesCount: number;
   campaignsSupportedCount: number;
   pledges: MyPledgeItemDto[];
+}
+
+export interface FunderNdaVaultItemDto {
+  campaignId: number;
+  campaignTitle: string;
+  institution?: string | null;
+  lab?: string | null;
+  researcherName?: string | null;
+  researcherId?: number | null;
+  disclosureScore: number;
+  acceptedAt: string;
+}
+
+export interface FunderLabReportFeedItemDto {
+  id: number;
+  campaignId: number;
+  campaignTitle: string;
+  institution?: string | null;
+  authorName?: string | null;
+  title: string;
+  summary: string;
+  findings?: string | null;
+  spendSummary?: string | null;
+  nextMilestone?: string | null;
+  relation: "BACKED" | "SHORTLISTED";
+  createdAt: string;
+}
+
+export interface FunderWorkspaceDto {
+  totalCommittedUsd: number;
+  activeGrantsCount: number;
+  pledgesCount: number;
+  completedMilestonesFundedCount: number;
+  weightedDisclosureAvg: number;
+  unlockedNdaCount: number;
+  shortlistedCount: number;
+  pledges: MyPledgeItemDto[];
+  ndaVault: FunderNdaVaultItemDto[];
+  labReportsFeed: FunderLabReportFeedItemDto[];
+  shortlistedCampaigns: FundingCampaignSummaryDto[];
 }
 
 export interface CreateFundingCampaignPayload {
@@ -222,6 +267,20 @@ export function fundingCreateCampaign(
   return apiPost<FundingCampaignDetailDto>("/funding/campaigns", payload);
 }
 
+export function fundingUpdateCampaign(
+  id: number,
+  payload: Partial<CreateFundingCampaignPayload>
+): Promise<FundingCampaignDetailDto> {
+  return apiPut<FundingCampaignDetailDto>(`/funding/campaigns/${id}`, payload);
+}
+
+export function fundingPatchCampaignStatus(
+  id: number,
+  status: FundingCampaignStatus
+): Promise<FundingCampaignDetailDto> {
+  return apiPatch<FundingCampaignDetailDto>(`/funding/campaigns/${id}/status`, { status });
+}
+
 export function fundingCreatePledge(
   campaignId: number,
   payload: CreateFundingPledgePayload
@@ -244,16 +303,20 @@ export function fundingMyPortfolio(): Promise<MyFundingPortfolioDto> {
   return apiGet<MyFundingPortfolioDto>("/funding/pledges/me");
 }
 
+export function fundingWorkspaceMe(): Promise<FunderWorkspaceDto> {
+  return apiGet<FunderWorkspaceDto>("/funding/workspace/me");
+}
+
 export function tierLabel(tier: DisclosureTier): string {
   switch (tier) {
     case "OPEN_SCIENCE":
-      return "OPEN SCIENCE";
+      return "Open Science";
     case "VERIFIED":
-      return "VERIFIED";
+      return "Verified";
     case "STRUCTURED":
-      return "STRUCTURED";
+      return "Structured";
     default:
-      return "BASIC";
+      return "Basic";
   }
 }
 

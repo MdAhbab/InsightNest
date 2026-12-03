@@ -4,13 +4,34 @@ import type { Role } from "./SessionProvider";
  * Local demo mode: skips the sign-in screen by signing in with a seeded account.
  *
  * Enabled only when `VITE_DEMO_MODE=true` and `VITE_DEMO_PASSWORD` are set (in the
- * gitignored `frontend/.env`). Production builds leave both unset, so no credentials end up
- * in the bundle and the normal sign-in flow applies. The backend is unchanged: demo sessions
- * use real JWTs and the same role checks as any other user.
+ * gitignored `frontend/.env`). Explicit Sign Out sets `insightnest.demo.signedOut` in
+ * `sessionStorage` so clicking Sign out never immediately auto-relogins on the next render.
  */
 const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD ?? "";
 
 export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === "true" && DEMO_PASSWORD !== "";
+
+export const DEMO_SIGNED_OUT_KEY = "insightnest.demo.signedOut";
+
+export function isDemoSignedOut(): boolean {
+  try {
+    return sessionStorage.getItem(DEMO_SIGNED_OUT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function markDemoSignedOut(): void {
+  try {
+    sessionStorage.setItem(DEMO_SIGNED_OUT_KEY, "1");
+  } catch {}
+}
+
+export function clearDemoSignedOut(): void {
+  try {
+    sessionStorage.removeItem(DEMO_SIGNED_OUT_KEY);
+  } catch {}
+}
 
 /** Seeded account used for each role (see extras/seed/insightnest_seed.sql). */
 const DEMO_ACCOUNTS: Record<Role, string> = {

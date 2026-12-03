@@ -1,18 +1,35 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CornerMark } from "./Seal";
+import { normalizeMediaUrl } from "../api/format";
 
 /** Shown when a record has no image, or its image fails to load. */
 const FALLBACK_IMAGE =
   "https://images.unsplash.com/photo-1568667256549-094345857637?auto=format&fit=crop&w=2000&q=80";
 
-/** Wide duotone image plate used as the hero of detail pages. */
-export function HeroPlate({ imageUrl, caption, alt }: { imageUrl?: string | null; caption: string; alt: string }) {
+/** Wide image plate used on detail pages with dark-mode-safe #F8FAFC caption vignette. */
+export function HeroPlate({
+  imageUrl,
+  caption,
+  alt,
+}: {
+  imageUrl?: string | null;
+  caption: string;
+  alt: string;
+}) {
+  const normalized = normalizeMediaUrl(imageUrl);
   const [failed, setFailed] = useState(false);
-  const src = !imageUrl || failed ? FALLBACK_IMAGE : imageUrl;
+
+  useEffect(() => {
+    setFailed(false);
+  }, [normalized]);
+
+  const src = !normalized || failed ? FALLBACK_IMAGE : normalized;
 
   return (
-    <figure className="relative aspect-[21/9] overflow-hidden" style={{ background: "var(--paper-deep)" }}>
-      {/* The duotone tint is a ::after overlay, which <img> can't host, so it sits on a wrapper. */}
+    <figure
+      className="relative aspect-[16/10] overflow-hidden rounded-[22px] ring-1 ring-[var(--rule)] sm:aspect-[21/9]"
+      style={{ background: "var(--paper-deep)" }}
+    >
       <div className="absolute inset-0 duotone">
         <img
           src={src}
@@ -20,11 +37,28 @@ export function HeroPlate({ imageUrl, caption, alt }: { imageUrl?: string | null
           decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setFailed(true)}
-          className="w-full h-full object-cover"
+          className="h-full w-full object-cover"
         />
       </div>
-      <div className="absolute top-4 left-4"><CornerMark /></div>
-      <figcaption className="absolute bottom-4 right-4 mono" style={{ color: "var(--paper)" }}>{caption}</figcaption>
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-24"
+        style={{
+          background:
+            "linear-gradient(to top, rgba(6, 10, 18, 0.76) 0%, rgba(6, 10, 18, 0.28) 52%, transparent 100%)",
+        }}
+      />
+      <div className="absolute top-4 left-4">
+        <CornerMark />
+      </div>
+      {caption && (
+        <figcaption
+          className="absolute right-4 bottom-3.5 max-w-[calc(100%-2rem)] truncate rounded-full border border-white/15 bg-black/35 px-3 py-1 font-mono text-[11px] font-medium tracking-wider backdrop-blur-xs"
+          style={{ color: "#F8FAFC" }}
+        >
+          {caption}
+        </figcaption>
+      )}
     </figure>
   );
 }

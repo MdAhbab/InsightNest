@@ -9,6 +9,12 @@ const PRESERVED_ACRONYMS = new Set([
   "CV",
   "PDF",
   "DOI",
+  "ORCID",
+  "ISSN",
+  "IRB",
+  "NDA",
+  "OA",
+  "APC",
   "URL",
   "PhD",
   "MSc",
@@ -21,6 +27,9 @@ const PRESERVED_ACRONYMS = new Set([
   "EUR",
   "GBP",
   "BDT",
+  "UK",
+  "US",
+  "EU",
 ]);
 
 function toCalmSentenceCase(raw: string): string {
@@ -54,15 +63,24 @@ function formatCategoryChip(kicker: string): string | null {
     .replace(/\s*·\s*-\s*$/, "")
     .trim();
   if (!cleaned) return null;
+  // Preserve clean multi-part scholarly kickers (e.g. "Funding Campaign · BUET · Water Lab") without destructive slicing
   const candidate =
-    cleaned.length > 48 && cleaned.includes("·")
-      ? cleaned.split("·")[0].trim()
+    cleaned.length > 110 && cleaned.includes("·")
+      ? cleaned.split("·").slice(0, 3).join(" · ").trim()
       : cleaned;
-  if (!candidate || candidate.length > 48) return null;
+  if (!candidate) return null;
   return toCalmSentenceCase(candidate);
 }
 
-/** Clean reading shell with 8/4 responsive layout and unclipped sticky rail. */
+function cleanEditorialHeading(title: ReactNode): ReactNode {
+  if (typeof title !== "string") return title;
+  const trimmed = title.trim();
+  if (!trimmed.endsWith(".") || trimmed.endsWith("...")) return title;
+  if (/(?:\b[A-Z]\.|Ph\.D\.|M\.Sc\.|B\.Sc\.)$/.test(trimmed)) return title;
+  return trimmed.slice(0, -1);
+}
+
+/** Scholarly reading shell with Newsreader display H1, 8/4 responsive grid, and sticky rail. */
 export function DetailShell({
   back,
   kicker,
@@ -105,24 +123,24 @@ export function DetailShell({
         {(category || displayMeta) && (
           <div className="mt-5 flex flex-wrap items-center gap-2.5">
             {category && (
-              <span className="inline-flex items-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-medium tracking-normal text-[var(--ink-soft)]">
+              <span className="inline-flex max-w-full items-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-medium tracking-normal text-[var(--ink-soft)]">
                 {category}
               </span>
             )}
             {displayMeta && (
-              <span className="text-[13px] font-medium text-[var(--ink-faint)] tabular">
+              <span className="font-mono text-xs font-medium text-[var(--ink-faint)] tabular-nums">
                 {displayMeta}
               </span>
             )}
           </div>
         )}
 
-        <h1 className="mt-4 max-w-[24ch] pb-1 text-balance text-3xl font-bold leading-[1.1] tracking-tight text-[var(--ink)] sm:text-5xl sm:leading-[1.08]">
-          {title}
+        <h1 className="editorial-display mt-4 max-w-[24ch] text-balance text-3xl text-[var(--ink)] sm:text-5xl">
+          {cleanEditorialHeading(title)}
         </h1>
 
         {lede && (
-          <p className="mt-4 max-w-[62ch] text-base leading-relaxed text-[var(--ink-soft)]">
+          <p className="mt-4 max-w-[64ch] text-base leading-relaxed text-[var(--ink-soft)]">
             {lede}
           </p>
         )}
@@ -165,7 +183,7 @@ export function DataList({ rows }: { rows: { k: string; v: ReactNode }[] }) {
 export function H2({ children, index: _index }: { children: ReactNode; index?: string }) {
   return (
     <div className="border-b border-[var(--rule)] pb-3">
-      <h2 className="text-xl font-semibold tracking-tight text-[var(--ink)] sm:text-2xl">
+      <h2 className="serif text-xl font-medium tracking-tight text-[var(--ink)] sm:text-2xl">
         {children}
       </h2>
     </div>

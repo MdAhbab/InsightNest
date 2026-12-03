@@ -28,6 +28,8 @@ export interface StoredAuth {
     fullName: string;
     email: string;
     roles: string[];
+    representedUniversityId?: number | null;
+    representedUniversityName?: string | null;
   };
 }
 

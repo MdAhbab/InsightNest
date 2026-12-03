@@ -1,4 +1,4 @@
-import { apiGet, apiPatch, apiPost, PageResponse } from "./client";
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut, type PageResponse } from "./client";
 import type { ForumCommentDto, ForumThreadDto } from "./endpoints";
 
 /** Extended ForumThread DTO matching backend ThreadResponse with Q&A fields. */
@@ -20,12 +20,18 @@ export function forumThreadsListQa(params?: {
   size?: number;
   q?: string;
   category?: string;
+  tag?: string;
+  status?: string;
+  sort?: string;
 }): Promise<PageResponse<ForumQaThreadDto>> {
   const sp = new URLSearchParams();
   if (params?.page != null) sp.set("page", String(params.page));
   if (params?.size != null) sp.set("size", String(params.size));
   if (params?.q) sp.set("q", params.q);
   if (params?.category) sp.set("category", params.category);
+  if (params?.tag) sp.set("tag", params.tag);
+  if (params?.status) sp.set("status", params.status);
+  if (params?.sort) sp.set("sort", params.sort);
   const qs = sp.toString();
   return apiGet<PageResponse<ForumQaThreadDto>>(`/forums/threads${qs ? `?${qs}` : ""}`);
 }
@@ -41,6 +47,26 @@ export function forumThreadsCreateQa(payload: {
   tags?: string;
 }): Promise<ForumQaThreadDto> {
   return apiPost<ForumQaThreadDto>("/forums/threads", payload);
+}
+
+export function forumThreadsUpdateQa(
+  id: number,
+  payload: {
+    title: string;
+    body: string;
+    category?: string;
+    tags?: string;
+  }
+): Promise<ForumQaThreadDto> {
+  return apiPut<ForumQaThreadDto>(`/forums/threads/${id}`, payload);
+}
+
+export function forumThreadsDeleteQa(id: number): Promise<void> {
+  return apiDelete<void>(`/forums/threads/${id}`);
+}
+
+export function forumCommentsDeleteQa(threadId: number, commentId: number): Promise<void> {
+  return apiDelete<void>(`/forums/threads/${threadId}/comments/${commentId}`);
 }
 
 /**
