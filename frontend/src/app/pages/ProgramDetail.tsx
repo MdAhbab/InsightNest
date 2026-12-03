@@ -1,5 +1,6 @@
-import { HeroPlate } from "../components/HeroPlate";
 import { useCallback, useEffect, useState } from "react";
+import { ArrowRight, Bookmark, Coins, FileText, GraduationCap } from "lucide-react";
+import { HeroPlate } from "../components/HeroPlate";
 import { useRouter } from "../router";
 import { DetailShell, DataList, H2, Para } from "../components/DetailShell";
 import { ApplyFlow } from "../components/ApplyFlow";
@@ -8,20 +9,36 @@ import { fmtDate } from "../api/format";
 import { useSession } from "../providers/SessionProvider";
 import { useToast } from "../components/Toast";
 import {
+  BezelCard,
+  CleanEmptyState,
+  PillButton,
+  PillLink,
+} from "../components/DesignPrimitives";
+import {
   programsGet,
   programApply,
   savedItemsList,
   savedItemsCreate,
   savedItemsDelete,
-  ProgramDto,
+  type ProgramDto,
 } from "../api/endpoints";
+
+function safeDate(iso?: string | null): string {
+  return iso ? fmtDate(iso) : "Rolling";
+}
 
 function Skeleton() {
   return (
-    <main className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-36 pb-32">
-      {Array.from({ length: 5 }).map((_, i) => (
-        <div key={i} className="my-4 h-4 rounded" style={{ background: "var(--rule-strong)", width: `${80 - i * 10}%`, opacity: 0.5 }} />
-      ))}
+    <main className="mx-auto max-w-[1280px] px-5 pb-24 pt-28 sm:px-8">
+      <BezelCard>
+        {Array.from({ length: 5 }).map((_, i) => (
+          <div
+            key={i}
+            className="my-4 h-4 rounded-full motion-safe:animate-pulse"
+            style={{ background: "var(--rule-strong)", width: `${80 - i * 10}%`, opacity: 0.55 }}
+          />
+        ))}
+      </BezelCard>
     </main>
   );
 }
@@ -53,11 +70,14 @@ export default function ProgramDetail() {
     try {
       const data = await programsGet(id);
       setP(data);
-      // Check if already saved
       if (session.signedIn) {
-        const saved = await savedItemsList();
-        const found = saved.find(s => s.itemType === "PROGRAM" && s.itemId === id);
-        setSavedId(found?.id ?? null);
+        try {
+          const saved = await savedItemsList();
+          const found = saved.find((s) => s.itemType === "PROGRAM" && s.itemId === id);
+          setSavedId(found?.id ?? null);
+        } catch {
+          // non-critical
+        }
       }
     } catch (e) {
       if (e instanceof ApiError) {
@@ -70,25 +90,27 @@ export default function ProgramDetail() {
     }
   }, [id, session.signedIn]);
 
-  useEffect(() => { loadDetail(); }, [loadDetail]);
+  useEffect(() => {
+    loadDetail();
+  }, [loadDetail]);
 
   const handleApplySubmit = async (answers: Record<string, string>) => {
     if (!p) return;
     setApplyPending(true);
     setApplyError("");
     try {
-      // Build readable statement from all step answers
+      const educationSummary = `Prior study: ${answers.degree ?? ""} at ${answers.inst ?? ""}, GPA/mark: ${answers.gpa ?? ""}`;
       const statement = [
         `Identification: ${answers.name ?? ""}, ${answers.email ?? ""}, ${answers.nat ?? ""}`,
-        `Prior study: ${answers.degree ?? ""} at ${answers.inst ?? ""}, GPA/mark: ${answers.gpa ?? ""}`,
+        educationSummary,
         `Research proposal: ${answers.title ?? ""}\nAbstract: ${answers.abstract ?? ""}\nSupervisor: ${answers.sup ?? ""}`,
         `Statement of purpose: ${answers.statement ?? ""}`,
       ].join("\n\n");
-      await programApply(p.id, { statement });
+      await programApply(p.id, { statement, educationSummary });
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : "Submission failed.";
       setApplyError(msg);
-      throw new Error(msg); // Propagate to ApplyFlow to show in modal
+      throw new Error(msg);
     } finally {
       setApplyPending(false);
     }
@@ -105,14 +127,14 @@ export default function ProgramDetail() {
       if (savedId != null) {
         await savedItemsDelete(savedId);
         setSavedId(null);
-        toast("Removed from folio", "info");
+        toast("Removed from saved list", "info");
       } else {
         const saved = await savedItemsCreate({ itemType: "PROGRAM", itemId: p.id });
         setSavedId(saved.id);
-        toast("Saved to folio", "ok");
+        toast("Saved to your workspace", "ok");
       }
     } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Save failed.", "error" as any);
+      toast(e instanceof ApiError ? e.message : "Save failed.", "err");
     } finally {
       setSavePending(false);
     }
@@ -122,24 +144,26 @@ export default function ProgramDetail() {
 
   if (error) {
     return (
-      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-36 pb-32">
-        <a href="#/programs" className="mono inline-flex items-center gap-2" style={{ color: "var(--ink-soft)" }}>
-          <span style={{ color: "var(--gold)" }}>←</span> Course catalogue
-        </a>
-        <div className="mt-20 text-center">
-          {error.status === 404 ? (
-            <>
-              <div className="mono" style={{ color: "var(--gold)", fontSize: 11 }}>404 — NOT FOUND</div>
-              <h1 className="serif mt-6" style={{ fontSize: "clamp(2rem, 5vw, 4rem)", fontWeight: 300 }}>Programme not found.</h1>
-              <a href="#/programs" className="btn-ink mt-8 inline-flex"><span>Back to catalogue</span></a>
-            </>
-          ) : (
-            <>
-              <div className="mono" style={{ color: "var(--oxblood)", fontSize: 11 }}>{error.message}</div>
-              <button onClick={loadDetail} className="btn-ink mt-6"><span>Retry</span></button>
-            </>
-          )}
-        </div>
+      <main className="mx-auto max-w-[1280px] px-5 pb-24 pt-28 sm:px-8">
+        <CleanEmptyState
+          title={error.status === 404 ? "Programme not found" : "Could not load programme"}
+          description={
+            error.status === 404
+              ? "The degree programme you requested could not be found in the catalogue."
+              : error.message
+          }
+          action={
+            error.status === 404 ? (
+              <PillLink href="#/programs" variant="primary">
+                Back to programmes
+              </PillLink>
+            ) : (
+              <PillButton variant="ghost" onClick={loadDetail}>
+                Retry
+              </PillButton>
+            )
+          }
+        />
       </main>
     );
   }
@@ -149,153 +173,300 @@ export default function ProgramDetail() {
   return (
     <>
       <DetailShell
-        back={{ href: "#/programs", label: "Course catalogue" }}
-        kicker={`PROGRAMME · ${p.department ?? "—"}`}
-        index={p.type ?? "—"}
+        back={{ href: "#/programs", label: "Degree programmes" }}
+        kicker={`Programme · ${p.department ?? "Academic"}`}
+        index={p.type ?? "Degree"}
         title={p.name}
         hero={
-          <HeroPlate imageUrl={p.imageUrl ?? p.university?.imageUrl} alt={p.name} caption={`PLATE · ${(p.university?.name ?? "PROGRAMME").toUpperCase()}`} />
+          <HeroPlate
+            imageUrl={p.imageUrl ?? p.university?.imageUrl}
+            alt={p.name}
+            caption={(p.university?.name ?? "Programme").toUpperCase()}
+          />
         }
-        meta={`DEADLINE · ${fmtDate(p.applicationDeadline)}`}
-        lede={<>A {(p.duration ?? "—").toLowerCase()} programme in {(p.department ?? "—").toLowerCase()} at {p.university?.name ?? "—"}, with thesis component and electives drawn from adjacent departments.</>}
+        meta={`Deadline: ${safeDate(p.applicationDeadline)}`}
+        lede={
+          <>
+            A {(p.duration ?? "full-time").toLowerCase()} programme in{" "}
+            {(p.department ?? "advanced studies").toLowerCase()} at{" "}
+            {p.university?.name ?? "the host university"}, combining core seminars, electives, and supervised research.
+          </>
+        }
         body={
           <>
-            <H2 index="01">Outline</H2>
-            {p.description ? (
-              <Para>{p.description}</Para>
-            ) : (
-              <Para>
-                The programme is structured around a research dissertation supported by a sequence of taught modules in the
-                first year. Students undertake one term abroad if their topic permits, and are expected to present
-                at the departmental colloquium in the second year.
-              </Para>
-            )}
-            <Para>
-              Faculty are drawn primarily from the {p.department ?? "—"} department, with cross-appointments from
-              adjacent groups. The thesis is examined orally by an internal and external panel.
-            </Para>
+            <BezelCard>
+              <H2 index="01">Programme outline</H2>
+              <div className="mt-4 space-y-4">
+                {p.description ? (
+                  <Para>{p.description}</Para>
+                ) : (
+                  <Para>
+                    The programme combines foundational coursework in the first year with an independent research dissertation supervised by departmental faculty. Students participate in regular research seminars and present work in progress prior to final examination.
+                  </Para>
+                )}
+                <Para>
+                  Teaching and supervision are led by the {p.department ?? "academic"} department alongside affiliated research groups.
+                </Para>
+              </div>
+            </BezelCard>
 
-            <H2 index="02">Curriculum</H2>
-            <ul className="grid grid-cols-1 md:grid-cols-2 gap-px" style={{ background: "var(--rule)" }}>
-              {[
-                { t: "Foundations", d: "Core methods in the discipline; mandatory in term I." },
-                { t: "Research methods", d: "Quantitative and archival; chosen with supervisor." },
-                { t: "Elective stream", d: "Two papers from a list of fifteen, including cross-faculty." },
-                { t: "Dissertation", d: "20,000–30,000 words; six-month supervised programme." },
-              ].map((c, i) => (
-                <li key={c.t} className="p-6" style={{ background: "var(--paper-raised)" }}>
-                  <div className="mono" style={{ color: "var(--gold)", fontSize: 10 }}>{String(i+1).padStart(2,"0")}</div>
-                  <div className="serif mt-2" style={{ fontSize: "1.125rem" }}>{c.t}</div>
-                  <div className="mt-1" style={{ color: "var(--ink-soft)" }}>{c.d}</div>
-                </li>
-              ))}
-            </ul>
+            <BezelCard>
+              <H2 index="02">Curriculum structure</H2>
+              <ul className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
+                {[
+                  {
+                    t: "Core foundations",
+                    d: "Required disciplinary methods and theoretical seminars in term 1.",
+                  },
+                  {
+                    t: "Research methods",
+                    d: "Quantitative, experimental, or archival training chosen with your advisor.",
+                  },
+                  {
+                    t: "Elective track",
+                    d: "Specialized graduate modules including cross-departmental options.",
+                  },
+                  {
+                    t: "Dissertation",
+                    d: "Supervised independent thesis project with oral examination.",
+                  },
+                ].map((c, i) => (
+                  <li
+                    key={c.t}
+                    className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-5"
+                  >
+                    <div className="font-mono text-xs font-semibold text-[var(--oxford)]">
+                      {String(i + 1).padStart(2, "0")}
+                    </div>
+                    <div className="mt-2 text-base font-semibold text-[var(--ink)]">{c.t}</div>
+                    <p className="mt-1 !text-sm text-[var(--ink-soft)]">{c.d}</p>
+                  </li>
+                ))}
+              </ul>
+            </BezelCard>
 
-            <H2 index="03">Entry requirements</H2>
-            <ul className="space-y-3">
-              {[
-                "An honours degree in a related discipline, normally 2:1 or international equivalent.",
-                "A research proposal of 1,500–2,500 words, prepared in conversation with a prospective supervisor.",
-                "Two academic letters of reference; industry references admissible with explanation.",
-                "Evidence of English-language competence where required by national policy.",
-              ].map((s, i) => (
-                <li key={i} className="grid grid-cols-12 gap-3 py-3 border-b border-[var(--rule)]">
-                  <span className="col-span-1 mono tabular" style={{ color: "var(--gold)" }}>{String(i+1).padStart(2,"0")}</span>
-                  <span className="col-span-11 serif" style={{ fontSize: "1.0625rem" }}>{s}</span>
-                </li>
-              ))}
-            </ul>
+            <BezelCard>
+              <H2 index="03">Entry requirements</H2>
+              <ul className="mt-4 divide-y divide-[var(--rule)]">
+                {[
+                  "An honours undergraduate degree in a related discipline, typically 2:1 or international equivalent.",
+                  "A concise research proposal of 1,500 to 2,500 words aligned with a prospective supervisor.",
+                  "Two academic letters of reference; relevant industry references are accepted with explanation.",
+                  "Proof of English-language proficiency where required by institutional regulations.",
+                ].map((s, i) => (
+                  <li key={i} className="flex items-start gap-3 py-3.5 text-sm text-[var(--ink)]">
+                    <span className="font-mono text-xs font-semibold text-[var(--oxford)]">
+                      {String(i + 1).padStart(2, "0")}
+                    </span>
+                    <span>{s}</span>
+                  </li>
+                ))}
+              </ul>
+            </BezelCard>
 
-            <H2 index="04">How to apply</H2>
-            <ol className="space-y-3">
-              {[
-                "Open an account on InsightNest and link your folio.",
-                "Save this programme to your folio and review the supervisor list.",
-                "Draft the research proposal; the resource library provides a framework.",
-                "File the application via the green button — five steps, twenty minutes.",
-              ].map((s, i) => (
-                <li key={i} className="grid grid-cols-12 gap-3 py-3 border-b border-[var(--rule)]">
-                  <span className="col-span-1 mono tabular" style={{ color: "var(--gold)" }}>{String(i+1).padStart(2,"0")}</span>
-                  <span className="col-span-11" style={{ color: "var(--ink)" }}>{s}</span>
-                </li>
-              ))}
-            </ol>
+            <BezelCard>
+              <H2 index="04">How to apply</H2>
+              <ol className="mt-4 divide-y divide-[var(--rule)]">
+                {[
+                  "Sign in to InsightNest and complete your learner profile.",
+                  "Save this programme and review prospective faculty supervisors.",
+                  "Prepare your research proposal and supporting transcripts.",
+                  "Submit the guided application directly using the Apply button in the side panel.",
+                ].map((s, i) => (
+                  <li key={i} className="flex items-start gap-3 py-3.5 text-sm text-[var(--ink)]">
+                    <span className="font-mono text-xs font-semibold text-[var(--oxford)]">
+                      {String(i + 1).padStart(2, "0")}
+                    </span>
+                    <span>{s}</span>
+                  </li>
+                ))}
+              </ol>
+            </BezelCard>
           </>
         }
         rail={
           <>
-            <div className="border border-[var(--rule-strong)] p-6">
-              <div className="mono pb-3 border-b border-[var(--rule)]" style={{ color: "var(--gold)" }}>RECORD</div>
-              <DataList rows={[
-                { k: "LEVEL", v: p.type ?? "—" },
-                { k: "INSTITUTION", v: <a href={p.university?.id ? `#/universities/${p.university.id}` : "#/universities"} className="hover:text-[var(--gold)]">{p.university?.name ?? "—"}</a> },
-                { k: "COUNTRY", v: p.university?.country ?? "—" },
-                { k: "DISCIPLINE", v: p.department ?? "—" },
-                { k: "DURATION", v: p.duration ?? "—" },
-                { k: "TUITION", v: p.tuition ?? "—" },
-                { k: "DEADLINE", v: <span className="mono" style={{ color: "var(--gold)" }}>{fmtDate(p.applicationDeadline)}</span> },
-              ]} />
-            </div>
-            <div className="border border-[var(--rule-strong)] p-6">
-              <div className="mono pb-3 border-b border-[var(--rule)]" style={{ color: "var(--gold)" }}>ACTIONS</div>
-              <div className="space-y-3 mt-4">
+            <BezelCard innerClassName="p-6">
+              <div className="border-b border-[var(--rule)] pb-3 text-xs font-semibold text-[var(--oxford)]">
+                Programme details
+              </div>
+              <div className="mt-2">
+                <DataList
+                  rows={[
+                    { k: "Level", v: p.type ?? "Not listed" },
+                    {
+                      k: "Institution",
+                      v: (
+                        <a
+                          href={
+                            p.university?.id ? `#/universities/${p.university.id}` : "#/universities"
+                          }
+                          className="font-semibold text-[var(--oxford)] hover:underline"
+                        >
+                          {p.university?.name ?? "Not listed"}
+                        </a>
+                      ),
+                    },
+                    { k: "Country", v: p.university?.country ?? "Not listed" },
+                    { k: "Discipline", v: p.department ?? "Not listed" },
+                    { k: "Duration", v: p.duration ?? "Not listed" },
+                    { k: "Tuition", v: p.tuition ?? "Not listed" },
+                    {
+                      k: "Deadline",
+                      v: (
+                        <span className="font-semibold text-[var(--oxford)]">
+                          {safeDate(p.applicationDeadline)}
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
+              </div>
+            </BezelCard>
+
+            <BezelCard innerClassName="p-6">
+              <div className="border-b border-[var(--rule)] pb-3 text-xs font-semibold text-[var(--oxford)]">
+                Actions
+              </div>
+              <div className="mt-4 space-y-3">
                 {session.signedIn ? (
-                  <button
-                    onClick={() => { setApplyError(""); setApply(true); }}
+                  <PillButton
+                    variant="accent"
+                    withIcon={false}
+                    onClick={() => {
+                      setApplyError("");
+                      setApply(true);
+                    }}
                     disabled={applyPending}
-                    className="btn-ink btn-gold w-full justify-center"
+                    className="w-full justify-center"
                   >
-                    <span>{applyPending ? "Submitting…" : "Apply now"}</span>
-                  </button>
+                    {applyPending ? "Submitting..." : "Apply now"}
+                  </PillButton>
                 ) : (
-                  <a href={`#/login?next=/programs/${p.id}`} className="btn-ink btn-gold w-full justify-center"><span>Sign in to apply</span></a>
+                  <PillLink
+                    href={`#/login?next=/programs/${p.id}`}
+                    variant="accent"
+                    className="w-full justify-center"
+                  >
+                    Sign in to apply
+                  </PillLink>
                 )}
-                <button
+
+                <PillButton
+                  variant="primary"
+                  withIcon={false}
                   onClick={handleSave}
                   disabled={savePending}
-                  className="btn-ink w-full justify-center"
-                  style={{ opacity: savePending ? 0.65 : 1 }}
+                  className="w-full justify-center"
                 >
-                  <span>{savedId != null ? "Saved to folio ✓" : "Save to folio"}</span>
-                </button>
-                <a href="#/messages" className="btn-ink btn-ghost w-full justify-center"><span>Ask admissions</span></a>
+                  <span className="inline-flex items-center gap-2">
+                    <Bookmark className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                    {savedId != null ? "Saved to workspace" : "Save programme"}
+                  </span>
+                </PillButton>
+
+                <PillLink href="#/messages" variant="ghost" className="w-full justify-center">
+                  Ask admissions
+                </PillLink>
               </div>
-            </div>
+            </BezelCard>
+
+            <BezelCard innerClassName="p-6">
+              <div className="border-b border-[var(--rule)] pb-3 text-xs font-semibold text-[var(--ink-faint)]">
+                Related hubs
+              </div>
+              <div className="mt-2 divide-y divide-[var(--rule)] text-sm font-medium">
+                <a
+                  href="#/faculty"
+                  className="flex items-center justify-between py-2.5 text-[var(--ink)] hover:text-[var(--oxford)]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <GraduationCap className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} />
+                    Faculty supervisors
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </a>
+                <a
+                  href="#/funding"
+                  className="flex items-center justify-between py-2.5 text-[var(--ink)] hover:text-[var(--oxford)]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Coins className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} />
+                    Research funding
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </a>
+                <a
+                  href="#/publishing"
+                  className="flex items-center justify-between py-2.5 text-[var(--ink)] hover:text-[var(--oxford)]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <FileText className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} />
+                    Publishing studio
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </a>
+              </div>
+            </BezelCard>
           </>
         }
       />
+
       {apply && (
         <ApplyFlow
           title={p.name}
           refCode={`AP-${String(p.id).padStart(3, "0")}`}
-          onClose={() => { setApply(false); setApplyError(""); }}
+          onClose={() => {
+            setApply(false);
+            setApplyError("");
+          }}
           submitError={applyError}
           onSubmit={handleApplySubmit}
           steps={[
-            { title: "I — Identification", fields: [
-              { key: "name", label: "Full name" },
-              { key: "email", label: "Return address", type: "short" },
-              { key: "nat", label: "Nationality" },
-            ]},
-            { title: "II — Prior study", fields: [
-              { key: "degree", label: "Most recent degree" },
-              { key: "inst", label: "Awarding institution" },
-              { key: "gpa", label: "Final mark / GPA" },
-            ]},
-            { title: "III — Research proposal", fields: [
-              { key: "title", label: "Proposed title" },
-              { key: "abstract", label: "Abstract (300 words)", type: "long" },
-              { key: "sup", label: "Preferred supervisor" },
-            ]},
-            { title: "IV — Documents", fields: [
-              { key: "cv", label: "Curriculum vitae", type: "file" },
-              { key: "transcript", label: "Transcript", type: "file" },
-              { key: "letters", label: "Two reference letters", type: "file" },
-            ]},
-            { title: "V — Statement & review", fields: [
-              { key: "statement", label: "Statement of purpose", type: "long" },
-              { key: "agree", label: "I have read the regulations", type: "select", options: ["Yes", "No"] },
-            ]},
+            {
+              title: "Step 1: Identification",
+              fields: [
+                { key: "name", label: "Full name" },
+                { key: "email", label: "Email address", type: "short" },
+                { key: "nat", label: "Nationality" },
+              ],
+            },
+            {
+              title: "Step 2: Prior study",
+              fields: [
+                { key: "degree", label: "Most recent degree" },
+                { key: "inst", label: "Awarding institution" },
+                { key: "gpa", label: "Final mark / GPA" },
+              ],
+            },
+            {
+              title: "Step 3: Research proposal",
+              fields: [
+                { key: "title", label: "Proposed title" },
+                { key: "abstract", label: "Abstract (300 words)", type: "long" },
+                { key: "sup", label: "Preferred supervisor" },
+              ],
+            },
+            {
+              title: "Step 4: Supporting documents",
+              fields: [
+                { key: "cv", label: "Curriculum vitae", type: "file" },
+                { key: "transcript", label: "Transcript", type: "file" },
+                { key: "letters", label: "Two reference letters", type: "file" },
+              ],
+            },
+            {
+              title: "Step 5: Statement & declaration",
+              fields: [
+                { key: "statement", label: "Statement of purpose", type: "long" },
+                {
+                  key: "agree",
+                  label: "I confirm the details above are accurate",
+                  type: "select",
+                  options: ["Yes", "No"],
+                },
+              ],
+            },
           ]}
         />
       )}

@@ -31,8 +31,13 @@ public class LibraryResourceController {
         return resourceService.list(pageable).map(ResourceResponse::from);
     }
 
+    @GetMapping("/{id}")
+    public ResourceResponse get(@PathVariable Long id) {
+        return ResourceResponse.from(resourceService.getById(id));
+    }
+
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('LEARNER','FACULTY')")
+    @PreAuthorize("hasAnyRole('LEARNER','FACULTY','ADMIN')")
     public ResourceResponse upload(@RequestParam String title,
                                    @RequestParam(required = false) String description,
                                    @RequestParam(defaultValue = "true") boolean publicAccess,

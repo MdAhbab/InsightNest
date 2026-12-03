@@ -6,5 +6,8 @@ public enum SavedItemType {
     SCHOLARSHIP,
     RESEARCH_PROJECT,
     WEBINAR,
-    RESOURCE
+    RESOURCE,
+    BLOG_POST,
+    FUNDING_CAMPAIGN,
+    VENUE
 }

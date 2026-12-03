@@ -93,7 +93,7 @@ export function ApplyFlow({
                 <textarea rows={5} value={v[f.key] ?? ""} onChange={(e) => setV({ ...v, [f.key]: e.target.value })} style={{ resize: "vertical" }} />
               ) : f.type === "select" ? (
                 <select value={v[f.key] ?? ""} onChange={(e) => setV({ ...v, [f.key]: e.target.value })}>
-                  <option value="">—</option>
+                  <option value="">Select an option</option>
                   {f.options!.map((o) => <option key={o}>{o}</option>)}
                 </select>
               ) : f.type === "file" ? (

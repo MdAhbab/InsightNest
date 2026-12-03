@@ -21,6 +21,15 @@ public class ForumThread extends BaseEntity {
     @ManyToOne
     private User author;
 
+    @Column(length = 500)
+    private String tags;
+
+    @Column(name = "upvote_count", columnDefinition = "int default 0")
+    private Integer upvoteCount = 0;
+
+    @Column(name = "accepted_comment_id")
+    private Long acceptedCommentId;
+
     public String getTitle() {
         return title;
     }
@@ -51,5 +60,29 @@ public class ForumThread extends BaseEntity {
 
     public void setAuthor(User author) {
         this.author = author;
+    }
+
+    public String getTags() {
+        return tags;
+    }
+
+    public void setTags(String tags) {
+        this.tags = tags;
+    }
+
+    public int getUpvoteCount() {
+        return upvoteCount == null ? 0 : upvoteCount;
+    }
+
+    public void setUpvoteCount(int upvoteCount) {
+        this.upvoteCount = Math.max(0, upvoteCount);
+    }
+
+    public Long getAcceptedCommentId() {
+        return acceptedCommentId;
+    }
+
+    public void setAcceptedCommentId(Long acceptedCommentId) {
+        this.acceptedCommentId = acceptedCommentId;
     }
 }

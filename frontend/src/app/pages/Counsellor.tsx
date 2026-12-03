@@ -1,33 +1,40 @@
 import { useEffect, useRef, useState } from "react";
-import { PageIntro } from "../components/PageIntro";
-import { useToast } from "../components/Toast";
+import { motion, useReducedMotion } from "motion/react";
+import { ArrowUpRight, Bookmark, Check, GraduationCap, Send } from "lucide-react";
 import { ApiError } from "../api/client";
-import { fmtDate } from "../api/format";
 import {
   agentCounsellor,
-  savedItemsCreate,
   AgentCitation,
   ConversationHistoryItem,
+  savedItemsCreate,
 } from "../api/endpoints";
-
-// ─── Types ────────────────────────────────────────────────────────────────────
+import { fmtDate } from "../api/format";
+import { AcademicToolNav } from "../components/AcademicInsights";
+import { BezelCard, PillButton } from "../components/DesignPrimitives";
+import { PageIntro } from "../components/PageIntro";
+import { useToast } from "../components/Toast";
 
 type Msg =
   | { from: "you"; text: string }
   | { from: "nest"; text: string; cites?: AgentCitation[]; streaming?: boolean };
 
-// ─── Welcome message (single static line, no fake history) ───────────────────
+const FLUID_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
 const WELCOME: Msg = {
   from: "nest",
-  text: "Welcome. I read the catalogue so you do not have to. Tell me what you are looking for — a programme, a scholarship, a research group — and I will point you to the most relevant entries and explain my reasoning.",
+  text: "Welcome. Tell me what you are looking for, whether a programme, a scholarship, or a research path, and I will point you to the most relevant entries and explain why they fit.",
   cites: [],
 };
 
-// ─── Main ─────────────────────────────────────────────────────────────────────
+const STARTER_PROMPTS = [
+  "Which scholarships support international graduate research?",
+  "Recommend master's programmes in climate science or AI",
+  "How should I compare funded PhD opportunities?",
+];
 
 export default function Counsellor() {
   const toast = useToast();
+  const reduceMotion = useReducedMotion();
   const [msgs, setMsgs] = useState<Msg[]>([WELCOME]);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
@@ -35,10 +42,9 @@ export default function Counsellor() {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: 9e6, behavior: "smooth" });
-  }, [msgs.length]);
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+  }, [msgs]);
 
-  // Build history from current messages (excluding the welcome line)
   const buildHistory = (): ConversationHistoryItem[] => {
     const result: ConversationHistoryItem[] = [];
     for (const m of msgs) {
@@ -49,15 +55,12 @@ export default function Counsellor() {
     return result;
   };
 
-  const ask = async () => {
-    if (!input.trim() || pending) return;
-    const q = input.trim();
+  const ask = async (preset?: string) => {
+    const q = (preset ?? input).trim();
+    if (!q || pending) return;
     setInput("");
-    setMsgs((m) => [...m, { from: "you", text: q }]);
+    setMsgs((m) => [...m, { from: "you", text: q }, { from: "nest", text: "", streaming: true }]);
     setPending(true);
-
-    // Add streaming placeholder
-    setMsgs((m) => [...m, { from: "nest", text: "", streaming: true }]);
 
     try {
       const res = await agentCounsellor({
@@ -66,165 +69,232 @@ export default function Counsellor() {
       });
 
       const reply = res.reply ?? "";
-      // Accumulate new citations to dossier
       if (res.citations?.length) {
         setDossier((prev) => {
-          const existingIds = new Set(prev.map(c => `${c.type}-${c.id}`));
-          const newCites = res.citations.filter(c => !existingIds.has(`${c.type}-${c.id}`));
+          const existingIds = new Set(prev.map((c) => `${c.type}-${c.id}`));
+          const newCites = res.citations.filter((c) => !existingIds.has(`${c.type}-${c.id}`));
           return [...prev, ...newCites];
         });
       }
 
-      // Bug 11: typewriter over real reply text
       setMsgs((m) => {
         const copy = [...m];
         copy[copy.length - 1] = { from: "nest", text: "", cites: res.citations, streaming: true };
         return copy;
       });
 
-      // Typewriter effect on the real reply
-      for (let i = 1; i <= reply.length; i += 3) {
-        await new Promise((r) => setTimeout(r, 12));
-        setMsgs((m) => {
-          const copy = [...m];
-          copy[copy.length - 1] = { from: "nest", text: reply.slice(0, i), cites: res.citations, streaming: true };
-          return copy;
-        });
+      if (!reduceMotion) {
+        for (let i = 1; i <= reply.length; i += 4) {
+          await new Promise((r) => setTimeout(r, 10));
+          setMsgs((m) => {
+            const copy = [...m];
+            copy[copy.length - 1] = {
+              from: "nest",
+              text: reply.slice(0, i),
+              cites: res.citations,
+              streaming: true,
+            };
+            return copy;
+          });
+        }
       }
 
-      // Finalise
       setMsgs((m) => {
         const copy = [...m];
         copy[copy.length - 1] = { from: "nest", text: reply, cites: res.citations, streaming: false };
         return copy;
       });
     } catch (e) {
-      // Replace placeholder with error line
       setMsgs((m) => {
         const copy = [...m];
         copy[copy.length - 1] = {
           from: "nest",
-          text: e instanceof ApiError
-            ? `[Error — ${e.message}. Please try again.]`
-            : "[The archive could not be consulted. Please try again.]",
+          text:
+            e instanceof ApiError
+              ? `Could not complete that request: ${e.message}. Please try again.`
+              : "The catalogue could not be consulted right now. Please try again.",
           streaming: false,
         };
         return copy;
       });
-      toast("Counsellor error — try again", "error" as any);
+      toast("Counsellor request failed. Please try again.", "err");
     } finally {
       setPending(false);
     }
   };
 
   return (
-    <>
+    <main className="pb-28">
       <PageIntro
-        index="α"
-        kicker="NEST COUNSELLOR · BETA"
-        title={<>A conversation with the editors.</>}
-        lede="Type as you would write — in sentences, not in keywords. The counsellor reads carefully and cites as it goes."
+        index="Counsellor"
+        kicker="Academic Advisory"
+        title="A clearer path to your academic goals."
+        lede="Discuss your interests and study goals to receive advice linked directly to live programmes and scholarships."
       />
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32 grid grid-cols-12 gap-6 md:gap-10">
-        <div className="col-span-12 md:col-span-8">
-          <div ref={scrollRef} className="border-y border-[var(--rule-strong)] py-10 space-y-12 max-h-[60vh] overflow-y-auto pr-2">
-            {msgs.map((m, i) => (
-              <div key={i}>
-                {m.from === "you" ? (
-                  <div className="ml-auto max-w-[80%] text-right">
-                    <div className="mono mb-2" style={{ color: "var(--gold)" }}>YOU</div>
-                    <p className="mono" style={{ fontSize: 13, color: "var(--ink)" }}>{m.text}</p>
-                  </div>
-                ) : (
-                  <div className="max-w-[44em]">
-                    <div className="mono mb-3" style={{ color: "var(--ink-faint)" }}>
-                      NEST COUNSELLOR{m === WELCOME ? " · WELCOME" : ""}
-                    </div>
-                    {/* "consulting the index…" line while pending + streaming */}
-                    {m.streaming && m.text === "" && pending && (
-                      <p className="mono" style={{ color: "var(--ink-soft)", fontSize: 12 }}>consulting the index…</p>
-                    )}
-                    {m.text !== "" && (
-                      <p className="serif" style={{ fontSize: "clamp(1.125rem, 1.5vw, 1.375rem)", fontWeight: 300, lineHeight: 1.5 }}>
-                        <span className="serif" style={{ float: "left", fontSize: "3.5em", lineHeight: 0.85, paddingRight: "0.12em", color: "var(--gold)", fontWeight: 300 }}>
-                          {m.text.charAt(0)}
-                        </span>
-                        {m.text.slice(1)}
-                        {m.streaming && (
-                          <span style={{ display: "inline-block", width: 8, height: "1em", marginLeft: 4, background: "var(--gold)", animation: "lineMaskUp 0.6s steps(2) infinite alternate" }} />
-                        )}
-                      </p>
-                    )}
-                    {m.cites && m.cites.length > 0 && !m.streaming && (
-                      <div className="mt-4 mono" style={{ color: "var(--ink-faint)" }}>
-                        Cites:{" "}
-                        {m.cites.map((c, idx) => (
-                          <a
-                            key={`${c.type}-${c.id}`}
-                            href={c.type === "PROGRAM" ? `#/programs/${c.id}` : `#/scholarships/${c.id}`}
-                            className="mr-3"
-                            style={{ color: "var(--gold)" }}
-                          >
-                            [{idx + 1}]
-                          </a>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
 
-          <div className="mt-6 flex items-center gap-4 field-underline" style={{ paddingTop: 0 }}>
-            <input
-              placeholder={pending ? "Consulting the index…" : "Write to the counsellor…"}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") ask(); }}
-              disabled={pending}
-              style={{ fontSize: "1.125rem", opacity: pending ? 0.6 : 1 }}
-            />
-            <button
-              onClick={ask}
-              disabled={pending || !input.trim()}
-              className="btn-ink"
-              style={{ opacity: pending ? 0.65 : 1 }}
+      <section className="mx-auto max-w-[1280px] px-5 sm:px-8">
+        <AcademicToolNav />
+
+        <motion.div
+          initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, ease: FLUID_EASE }}
+          className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_340px]"
+        >
+          {/* Left calm chat card */}
+          <BezelCard innerClassName="flex flex-col p-5 sm:p-7">
+            <div
+              ref={scrollRef}
+              className="ledger-scroll min-h-[360px] max-h-[58vh] space-y-6 overflow-y-auto pr-2"
             >
-              <span>{pending ? "…" : "Send"}</span>
-            </button>
-          </div>
-          {pending && (
-            <div className="mt-2 mono" style={{ color: "var(--ink-faint)", fontSize: 10 }}>
-              consulting the index — one moment…
-            </div>
-          )}
-        </div>
-
-        <aside id="dossier" className="col-span-12 md:col-span-4 md:sticky md:top-28 self-start">
-          <div className="mono pb-3 border-b border-[var(--rule-strong)]" style={{ color: "var(--ink-faint)" }}>DOSSIER · ACCUMULATED CITATIONS</div>
-          {dossier.length === 0 ? (
-            <div className="py-6 mono" style={{ color: "var(--ink-faint)", fontSize: 10 }}>
-              Citations from the counsellor's replies will appear here.
-            </div>
-          ) : (
-            <ul>
-              {dossier.map((c, i) => (
-                <DossierEntry key={`${c.type}-${c.id}`} cite={c} index={i + 1} onSave={() => toast("Saved to folio", "ok")} />
+              {msgs.map((m, i) => (
+                <div key={i}>
+                  {m.from === "you" ? (
+                    <div className="ml-auto max-w-[82%] rounded-2xl rounded-br-sm bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-4 py-3.5 text-sm leading-relaxed text-[var(--ink)]">
+                      {m.text}
+                    </div>
+                  ) : (
+                    <div className="flex items-start gap-3.5 max-w-[66ch]">
+                      <span
+                        className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--paper-deep)] text-[var(--oxford)]"
+                        aria-hidden="true"
+                      >
+                        <GraduationCap className="h-4 w-4" strokeWidth={1.75} />
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <div className="text-xs font-semibold text-[var(--ink-faint)]">
+                          Academic Counsellor
+                        </div>
+                        {m.streaming && m.text === "" && pending && (
+                          <div className="space-y-2 py-1 motion-safe:animate-pulse" role="status">
+                            <div className="h-3.5 w-52 rounded-full bg-[var(--paper-deep)]" />
+                            <div className="h-3.5 w-36 rounded-full bg-[var(--paper-deep)]" />
+                          </div>
+                        )}
+                        {m.text !== "" && (
+                          <p className="whitespace-pre-line !text-[0.95rem] leading-relaxed text-[var(--ink)]">
+                            {m.text}
+                            {m.streaming && (
+                              <span
+                                className="ml-1 inline-block h-4 w-1.5 rounded-full bg-[var(--oxford)] align-middle motion-safe:animate-pulse"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </p>
+                        )}
+                        {m.cites && m.cites.length > 0 && !m.streaming && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {m.cites.map((c, idx) => (
+                              <a
+                                key={`${c.type}-${c.id}`}
+                                href={c.type === "PROGRAM" ? `#/programs/${c.id}` : `#/scholarships/${c.id}`}
+                                className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-3 py-1 text-xs font-semibold text-[var(--oxford)] transition-colors hover:bg-[var(--oxford)] hover:text-[var(--primary-foreground)]"
+                              >
+                                <span className="tabular">[{idx + 1}]</span>
+                                <span className="max-w-[200px] truncate">{c.title}</span>
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
               ))}
-            </ul>
-          )}
-        </aside>
+            </div>
+
+            {msgs.length === 1 && !pending && (
+              <div className="mt-5 flex flex-wrap gap-2 border-t border-[var(--rule)] pt-4">
+                {STARTER_PROMPTS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => ask(prompt)}
+                    className="rounded-full bg-[var(--paper-deep)] px-3.5 py-1.5 text-left text-xs font-medium text-[var(--ink-soft)] transition-colors hover:bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] hover:text-[var(--oxford)]"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Composer */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                ask();
+              }}
+              className="mt-5 flex items-center gap-2 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] p-1.5 pl-4 transition-[border-color,box-shadow] focus-within:border-[var(--oxford)] focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--oxford)_20%,transparent)]"
+            >
+              <input
+                aria-label="Ask the academic counsellor"
+                placeholder={pending ? "Reviewing the catalogue..." : "Ask about programmes, funding, or study goals..."}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                disabled={pending}
+                className="min-h-10 min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none disabled:opacity-60"
+              />
+              <PillButton
+                type="submit"
+                disabled={pending || !input.trim()}
+                variant="primary"
+                withIcon={false}
+                className="!px-4 !py-2.5 !text-xs"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Send className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{pending ? "Thinking..." : "Send"}</span>
+                </span>
+              </PillButton>
+            </form>
+          </BezelCard>
+
+          {/* Right sticky citations card */}
+          <aside id="dossier" className="sticky-rail">
+            <BezelCard innerClassName="p-6">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="!text-base font-semibold text-[var(--ink)]">Cited entries</h2>
+                <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-xs font-semibold tabular text-[var(--ink-soft)]">
+                  {dossier.length}
+                </span>
+              </div>
+
+              {dossier.length === 0 ? (
+                <p className="mt-4 !text-sm text-[var(--ink-soft)]">
+                  Programmes and scholarships referenced during your conversation will be collected here for quick saving.
+                </p>
+              ) : (
+                <ul className="mt-4 space-y-3">
+                  {dossier.map((c, i) => (
+                    <DossierEntry
+                      key={`${c.type}-${c.id}`}
+                      cite={c}
+                      index={i + 1}
+                      onSave={() => toast("Saved to your shortlist.", "ok")}
+                    />
+                  ))}
+                </ul>
+              )}
+            </BezelCard>
+          </aside>
+        </motion.div>
       </section>
-    </>
+    </main>
   );
 }
 
-// ─── Dossier entry ────────────────────────────────────────────────────────────
-
-function DossierEntry({ cite, index, onSave }: { cite: AgentCitation; index: number; onSave: () => void }) {
+function DossierEntry({
+  cite,
+  index,
+  onSave,
+}: {
+  cite: AgentCitation;
+  index: number;
+  onSave: () => void;
+}) {
   const toast = useToast();
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
 
   const handleSave = async () => {
     setSaving(true);
@@ -233,42 +303,59 @@ function DossierEntry({ cite, index, onSave }: { cite: AgentCitation; index: num
         itemType: cite.type === "PROGRAM" ? "PROGRAM" : "SCHOLARSHIP",
         itemId: cite.id,
       });
+      setSaved(true);
       onSave();
     } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Could not save.", "error" as any);
+      toast(e instanceof ApiError ? e.message : "Could not save this entry.", "err");
     } finally {
       setSaving(false);
     }
   };
 
+  const href = cite.type === "PROGRAM" ? `#/programs/${cite.id}` : `#/scholarships/${cite.id}`;
+
   return (
-    <li className="py-4 border-b border-[var(--rule)]">
-      <div className="flex items-baseline gap-3">
-        <span className="mono tabular" style={{ color: "var(--gold)" }}>[{index}]</span>
-        <div className="min-w-0">
+    <li className="rounded-2xl bg-[var(--paper)] p-4 ring-1 ring-[var(--rule)]">
+      <div className="flex items-start gap-2.5">
+        <span className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-1.5 text-[11px] font-semibold tabular text-[var(--oxford)]">
+          {index}
+        </span>
+        <div className="min-w-0 flex-1">
           <a
-            href={cite.type === "PROGRAM" ? `#/programs/${cite.id}` : `#/scholarships/${cite.id}`}
-            className="serif hover:text-[var(--gold)]"
-            style={{ fontSize: "1.0625rem" }}
+            href={href}
+            className="inline-flex items-start gap-1 text-sm font-semibold leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
           >
-            {cite.title}
+            <span>{cite.title}</span>
+            <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ink-faint)]" strokeWidth={1.75} aria-hidden="true" />
           </a>
-          {cite.subtitle && (
-            <div className="mono" style={{ color: "var(--ink-soft)", fontSize: 10 }}>
-              {cite.subtitle}
-              {cite.deadline ? ` · DL ${fmtDate(cite.deadline)}` : ""}
+          {(cite.subtitle || cite.deadline) && (
+            <div className="mt-1 text-xs text-[var(--ink-soft)]">
+              {[cite.subtitle, cite.deadline ? `Deadline ${fmtDate(cite.deadline)}` : null]
+                .filter(Boolean)
+                .join(" · ")}
             </div>
           )}
         </div>
       </div>
-      <button
-        onClick={handleSave}
-        disabled={saving}
-        className="mt-2 mono hover:text-[var(--gold)]"
-        style={{ fontSize: 10, opacity: saving ? 0.6 : 1 }}
-      >
-        {saving ? "SAVING…" : "SAVE TO FOLIO →"}
-      </button>
+
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-soft)]">
+          {cite.type === "PROGRAM" ? "Programme" : "Scholarship"}
+        </span>
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={saving || saved}
+          className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--paper-raised)] px-3 text-xs font-semibold text-[var(--ink)] ring-1 ring-[var(--rule-strong)] transition-colors hover:bg-[var(--paper-deep)] disabled:opacity-65"
+        >
+          {saved ? (
+            <Check className="h-3.5 w-3.5 text-[var(--moss)]" strokeWidth={2} aria-hidden="true" />
+          ) : (
+            <Bookmark className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+          )}
+          <span>{saved ? "Saved" : saving ? "Saving..." : "Save"}</span>
+        </button>
+      </div>
     </li>
   );
 }

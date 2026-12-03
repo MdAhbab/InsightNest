@@ -5,8 +5,20 @@ import { ToastProvider } from "./components/Toast";
 import { Router, useHashRoute, matchRoute } from "./router";
 import { NavBar } from "./components/NavBar";
 import { Footer } from "./components/Footer";
+import { PROTOTYPE_MODE } from "./api/prototype";
 
 import Home from "./pages/Home";
+import PrototypeHome from "./pages/PrototypeHome";
+import Explore from "./pages/Explore";
+import FacultyDirectory from "./pages/FacultyDirectory";
+import FacultyHub from "./pages/FacultyHub";
+import Funding from "./pages/Funding";
+import FundingDetail from "./pages/FundingDetail";
+import Blogs from "./pages/Blogs";
+import BlogDetail from "./pages/BlogDetail";
+import PublishingHub from "./pages/PublishingHub";
+import Pricing from "./pages/Pricing";
+import AIWorkspace from "./pages/AIWorkspace";
 import Universities from "./pages/Universities";
 import UniversityDetail from "./pages/UniversityDetail";
 import Programs from "./pages/Programs";
@@ -39,6 +51,17 @@ import NotFound from "./pages/NotFound";
 
 const ROUTES = [
   { pattern: "/", Component: Home },
+  { pattern: "/workspace", Component: PrototypeHome },
+  { pattern: "/explore", Component: Explore },
+  { pattern: "/faculty", Component: FacultyDirectory },
+  { pattern: "/faculty/:id", Component: FacultyHub },
+  { pattern: "/funding", Component: Funding },
+  { pattern: "/funding/:id", Component: FundingDetail },
+  { pattern: "/blogs", Component: Blogs },
+  { pattern: "/blogs/:id", Component: BlogDetail },
+  { pattern: "/publishing", Component: PublishingHub },
+  { pattern: "/pricing", Component: Pricing },
+  { pattern: "/ai", Component: AIWorkspace },
   { pattern: "/universities", Component: Universities },
   { pattern: "/universities/:id", Component: UniversityDetail },
   { pattern: "/programs", Component: Programs },
@@ -89,14 +112,14 @@ export default function App() {
             <ReadingProgress />
             <NavBar />
             <RouteGuard path={path}>
-              <div key={path} className="page-fade">
+              <div key={path} className="page-fade min-w-0 overflow-x-clip">
                 <Page />
               </div>
             </RouteGuard>
-            {!fullBleed && <Footer />}
+            {!fullBleed && !PROTOTYPE_MODE && <Footer />}
             <style>{`
               .page-fade { animation: pageFadeIn 0.5s cubic-bezier(0.22,1,0.36,1); }
-              @keyframes pageFadeIn { from { opacity: 0; } to { opacity: 1; } }
+              @keyframes pageFadeIn { from { transform: translateY(5px); } to { transform: translateY(0); } }
               @media (prefers-reduced-motion: reduce) { .page-fade { animation: none; } }
             `}</style>
           </Router>
@@ -108,6 +131,7 @@ export default function App() {
 
 /** Routes that require sign-in */
 const PROTECTED = [
+  "/workspace",
   "/dashboard",
   "/messages",
   "/researcher",
@@ -164,6 +188,23 @@ function DemoSignInPending() {
 }
 
 function SignInWall({ path }: { path: string }) {
+  if (PROTOTYPE_MODE) {
+    return (
+      <main className="mx-auto max-w-[1040px] px-5 pb-24 pt-36 sm:px-8">
+        <div className="rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-7 sm:p-10">
+          <div className="text-[11px] font-medium tracking-[.15em] text-[var(--oxford)]">YOUR PRIVATE WORKSPACE</div>
+          <h1 className="mt-4 max-w-[18ch] !text-[clamp(2.4rem,5vw,4.4rem)] !leading-[1.05]">Sign in to continue your research.</h1>
+          <p className="mt-5 max-w-[58ch] !text-base text-[var(--ink-soft)]">
+            Choose a demo role to open the right dashboard for your work. No account or password is required.
+          </p>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <a href={`#/login?next=${encodeURIComponent(path)}`} className="inline-flex min-h-12 items-center rounded bg-[var(--ink)] px-5 text-sm text-[var(--paper)]">Choose a role</a>
+            <a href="#/" className="inline-flex min-h-12 items-center rounded border border-[var(--rule-strong)] px-5 text-sm">Back to home</a>
+          </div>
+        </div>
+      </main>
+    );
+  }
   return (
     <main className="max-w-[1440px] mx-auto px-6 md:px-10 pt-40 pb-32 grid grid-cols-12 gap-10">
       <div className="col-span-12 md:col-span-7">

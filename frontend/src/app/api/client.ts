@@ -1,9 +1,10 @@
 // Fetch-based API client for InsightNest
 // Base URL from VITE_API_URL env var (default: http://localhost:8080/api/v1)
 
+import { PROTOTYPE_MODE, PROTOTYPE_AUTH_KEY, prototypeRequest, prototypeDocumentUrl } from "./prototype";
 const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8080/api/v1";
 
-const AUTH_KEY = "insightnest.auth.v2";
+export const AUTH_KEY = PROTOTYPE_MODE ? PROTOTYPE_AUTH_KEY : "insightnest.auth.v2";
 
 /** Normalized error thrown by all API calls */
 export class ApiError extends Error {
@@ -66,7 +67,7 @@ function saveAuth(auth: StoredAuth) {
 export function clearAuth() {
   localStorage.removeItem(AUTH_KEY);
   // Drop legacy key (bug 10)
-  localStorage.removeItem("insightnest.session");
+  if (!PROTOTYPE_MODE) localStorage.removeItem("insightnest.session");
 }
 
 export function getStoredAuth(): StoredAuth | null {
@@ -136,6 +137,7 @@ function expireSession(message: string): never {
 
 /** Core fetch wrapper — attaches the Bearer token and renews it once on a 401. */
 async function apiFetch(path: string, init: RequestInit = {}, _retry = false): Promise<Response> {
+  if (PROTOTYPE_MODE) return prototypeRequest(path, init);
   const auth = loadAuth();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -226,6 +228,7 @@ export async function apiUpload<T>(path: string, formData: FormData): Promise<T>
 
 /** Download a file (auth-gated). Returns object URL. */
 export async function apiDownloadUrl(path: string): Promise<string> {
+  if (PROTOTYPE_MODE) return prototypeDocumentUrl();
   const auth = loadAuth();
   const headers: Record<string, string> = {};
   if (auth?.accessToken) headers["Authorization"] = `Bearer ${auth.accessToken}`;
@@ -253,6 +256,11 @@ export function unwrapPage<T>(data: PageResponse<T>): { items: T[]; meta: PageRe
 
 /** Direct auth fetch (no token — used for login/register/refresh) */
 export async function apiAuthPost<T>(path: string, body: unknown): Promise<T> {
+  if (PROTOTYPE_MODE) {
+    const res = await prototypeRequest(path, { method: "POST", body: JSON.stringify(body) });
+    if (!res.ok) throw await parseError(res);
+    return res.json() as Promise<T>;
+  }
   const res = await fetch(`${BASE}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

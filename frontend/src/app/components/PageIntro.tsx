@@ -1,32 +1,94 @@
 import type { ReactNode } from "react";
 
-/** Consistent page-intro grammar: gold rule + serif h1 + mono kicker. */
+const PRESERVED_ACRONYMS = new Set([
+  "AI",
+  "ML",
+  "FAQ",
+  "Q&A",
+  "CV",
+  "PDF",
+  "PhD",
+  "MSc",
+  "BSc",
+  "SOP",
+  "GPA",
+  "IELTS",
+  "TOEFL",
+]);
+
+function toCalmSentenceCase(raw: string): string {
+  const cleaned = raw.replace(/[\u2014\u2013]/g, "-").trim();
+  if (!cleaned) return "";
+  const isAllCaps = cleaned === cleaned.toUpperCase() && /[A-Z]/.test(cleaned);
+  if (!isAllCaps) return cleaned;
+
+  const words = cleaned.split(/\s+/);
+  return words
+    .map((word, idx) => {
+      const stripped = word.replace(/[^A-Za-z&]/g, "");
+      if (PRESERVED_ACRONYMS.has(stripped)) return word;
+      const lower = word.toLowerCase();
+      if (idx === 0) return lower.charAt(0).toUpperCase() + lower.slice(1);
+      return lower;
+    })
+    .join(" ");
+}
+
+function formatCategoryPill(kicker: string): string | null {
+  const cleaned = kicker
+    .replace(/[\u2014\u2013]/g, "-")
+    .replace(/\s*·\s*beta\b/gi, "")
+    .replace(/\s*·\s*-\s*$/, "")
+    .trim();
+  if (!cleaned) return null;
+  const candidate =
+    cleaned.length > 42 && cleaned.includes("·")
+      ? cleaned.split("·")[0].trim()
+      : cleaned;
+  if (!candidate || candidate.length > 42) return null;
+  return toCalmSentenceCase(candidate);
+}
+
+/** Airy, uncluttered page header matching Soft Structuralism tokens. */
 export function PageIntro({
-  index,
+  index: _index,
   kicker,
   title,
   lede,
   meta,
 }: {
-  index: string;
+  index?: string;
   kicker: string;
   title: ReactNode;
   lede?: ReactNode;
   meta?: ReactNode;
 }) {
+  const category = formatCategoryPill(kicker);
+  const displayMeta = typeof meta === "string" ? toCalmSentenceCase(meta) : meta;
+
   return (
-    <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-32 md:pt-44 pb-10 md:pb-20">
-      <span className="intro-rule" style={{ width: 96 }} />
-      <div className="mt-6 flex items-baseline gap-5">
-        <span className="section-index">{index}</span>
-        <span className="mono" style={{ color: "var(--ink-faint)" }}>{kicker}</span>
-        {meta && <span className="mono ml-auto hidden md:inline" style={{ color: "var(--ink-faint)" }}>{meta}</span>}
-      </div>
-      <h1 className="serif mt-6 md:mt-8 max-w-[18ch] text-balance" style={{ fontWeight: 300, fontSize: "clamp(2.25rem, 7vw, 6rem)", lineHeight: 1 }}>
-        <span className="intro-line-wrap"><span className="intro-line">{title}</span></span>
+    <section className="mx-auto max-w-[1280px] px-5 pt-28 pb-10 sm:px-8">
+      {(category || displayMeta) && (
+        <div className="mb-4 flex flex-wrap items-center gap-2.5">
+          {category && (
+            <span className="inline-flex items-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-medium tracking-normal text-[var(--ink-soft)]">
+              {category}
+            </span>
+          )}
+          {displayMeta && (
+            <span className="text-[13px] font-medium text-[var(--ink-faint)] tabular">
+              {displayMeta}
+            </span>
+          )}
+        </div>
+      )}
+
+      <h1 className="max-w-[24ch] pb-1 text-balance text-3xl font-bold leading-[1.1] tracking-tight text-[var(--ink)] sm:text-5xl sm:leading-[1.08]">
+        {title}
       </h1>
+
       {lede && (
-        <p className="intro-rise mt-8 max-w-[60ch]" style={{ color: "var(--ink-soft)", animationDelay: "0.4s" }}>
+        <p className="mt-4 max-w-[60ch] text-base leading-relaxed text-[var(--ink-soft)]">
           {lede}
         </p>
       )}

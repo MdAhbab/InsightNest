@@ -1,18 +1,15 @@
 package com.insightnest.forum;
 
-import com.insightnest.exception.ApiException;
 import com.insightnest.forum.dto.CommentRequest;
 import com.insightnest.forum.dto.CommentResponse;
 import com.insightnest.forum.dto.ThreadRequest;
 import com.insightnest.forum.dto.ThreadResponse;
-import com.insightnest.user.User;
-import com.insightnest.user.UserService;
+import com.insightnest.forum.dto.UpvoteResponse;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -21,62 +18,49 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/forums")
 public class ForumController {
-    private final ForumThreadRepository threadRepository;
-    private final ForumCommentRepository commentRepository;
-    private final UserService userService;
+    private final ForumQaService forumQaService;
 
-    public ForumController(ForumThreadRepository threadRepository,
-                           ForumCommentRepository commentRepository,
-                           UserService userService) {
-        this.threadRepository = threadRepository;
-        this.commentRepository = commentRepository;
-        this.userService = userService;
+    public ForumController(ForumQaService forumQaService) {
+        this.forumQaService = forumQaService;
     }
 
     @GetMapping("/threads")
     public Page<ThreadResponse> listThreads(
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return threadRepository.findAll(pageable).map(t ->
-                ThreadResponse.from(t, commentRepository.countByThreadId(t.getId()),
-                        commentRepository.findLastReplyAt(t.getId())));
+        return forumQaService.listThreads(pageable);
     }
 
     @GetMapping("/threads/{id}")
     public ThreadResponse getThread(@PathVariable Long id) {
-        ForumThread thread = threadRepository.findById(id)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Thread not found"));
-        return ThreadResponse.from(thread, commentRepository.countByThreadId(id),
-                commentRepository.findLastReplyAt(id));
+        return forumQaService.getThread(id);
     }
 
     @PostMapping("/threads")
-    @PreAuthorize("hasAnyRole('LEARNER','FACULTY')")
+    @PreAuthorize("isAuthenticated()")
     public ThreadResponse createThread(@Valid @RequestBody ThreadRequest request) {
-        User user = userService.getCurrentUser();
-        ForumThread thread = new ForumThread();
-        thread.setTitle(request.getTitle());
-        thread.setBody(request.getBody());
-        thread.setCategory(request.getCategory());
-        thread.setAuthor(user);
-        return ThreadResponse.from(threadRepository.save(thread));
+        return forumQaService.createThread(request);
     }
 
     @GetMapping("/threads/{id}/comments")
     public List<CommentResponse> listComments(@PathVariable Long id) {
-        return commentRepository.findByThreadIdOrderByCreatedAtAsc(id).stream()
-                .map(CommentResponse::from).toList();
+        return forumQaService.listComments(id);
     }
 
     @PostMapping("/threads/{id}/comments")
-    @PreAuthorize("hasAnyRole('LEARNER','FACULTY')")
+    @PreAuthorize("isAuthenticated()")
     public CommentResponse addComment(@PathVariable Long id, @Valid @RequestBody CommentRequest request) {
-        User user = userService.getCurrentUser();
-        ForumThread thread = threadRepository.findById(id)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Thread not found"));
-        ForumComment comment = new ForumComment();
-        comment.setThread(thread);
-        comment.setBody(request.getBody());
-        comment.setAuthor(user);
-        return CommentResponse.from(commentRepository.save(comment));
+        return forumQaService.addComment(id, request);
+    }
+
+    @PostMapping("/threads/{id}/upvote")
+    @PreAuthorize("isAuthenticated()")
+    public UpvoteResponse toggleUpvote(@PathVariable Long id) {
+        return forumQaService.toggleUpvote(id);
+    }
+
+    @PatchMapping("/threads/{threadId}/comments/{commentId}/accept")
+    @PreAuthorize("isAuthenticated()")
+    public ThreadResponse toggleAcceptedAnswer(@PathVariable Long threadId, @PathVariable Long commentId) {
+        return forumQaService.toggleAcceptedAnswer(threadId, commentId);
     }
 }

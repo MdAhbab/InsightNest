@@ -10,6 +10,7 @@ public record UserSummary(Long id, String fullName, Set<Role> roles) {
         if (user == null) {
             return null;
         }
-        return new UserSummary(user.getId(), user.getFullName(), user.getRoles());
+        Set<Role> roles = user.getRoles() == null ? Set.of() : Set.copyOf(user.getRoles());
+        return new UserSummary(user.getId(), user.getFullName(), roles);
     }
 }

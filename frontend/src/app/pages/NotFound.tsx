@@ -66,14 +66,17 @@ export default function NotFound() {
   }, []);
 
   return (
-    <main className="relative" style={{ minHeight: "100vh" }}>
+    <main className="relative min-h-[100dvh]">
       <canvas ref={ref} className="absolute inset-0 w-full h-full" />
-      <div className="relative h-screen flex flex-col items-center justify-center text-center px-6">
-        <div className="mono" style={{ color: "var(--gold)" }}>VOLUME I · PAGE NOT FOUND</div>
-        <p className="serif mt-6 max-w-[40ch]" style={{ fontSize: "clamp(1.125rem, 1.6vw, 1.5rem)", fontWeight: 300, color: "var(--ink-soft)" }}>
-          The page you wrote to has not been catalogued — or has been moved to the archive.
+      <div className="relative min-h-[100dvh] flex flex-col items-center justify-center text-center px-6">
+        <div className="text-sm font-medium text-[var(--oxford)]">Page not found</div>
+        <h1 className="mt-3 text-3xl sm:text-5xl font-bold tracking-tight text-[var(--ink)]">
+          We could not find that page.
+        </h1>
+        <p className="mt-4 max-w-[44ch] text-base text-[var(--ink-soft)]">
+          The page you requested is unavailable or has moved to a new address.
         </p>
-        <a href="#/" className="btn-ink mt-10"><span>Return to the atlas</span></a>
+        <a href="#/" className="btn-ink mt-8"><span>Return home</span></a>
       </div>
     </main>
   );

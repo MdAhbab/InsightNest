@@ -17,10 +17,10 @@ import {
   getStoredAuth,
   SESSION_EXPIRED_EVENT,
   StoredAuth,
+  AUTH_KEY,
 } from "../api/client";
 import { DEMO_MODE, demoCredentials } from "./demoMode";
-
-const AUTH_KEY = "insightnest.auth.v2";
+import { PROTOTYPE_MODE, prototypeAuth } from "../api/prototype";
 
 function persistAuth(data: AuthResponse) {
   const stored: StoredAuth = {
@@ -33,19 +33,20 @@ function persistAuth(data: AuthResponse) {
       roles: data.user.roles,
     },
   };
-  localStorage.setItem(AUTH_KEY, JSON.stringify(stored));
+  try { localStorage.setItem(AUTH_KEY, JSON.stringify(stored)); } catch {}
 }
 
 // FE display role
-export type Role = "Learner" | "Faculty" | "Rep" | "Admin";
+export type Role = "Learner" | "Faculty" | "Rep" | "Funder" | "Admin";
 
 /** Map backend role strings to FE Role label.
- * Picks highest-privilege if multiple: Admin > Rep > Faculty > Learner
+ * Picks highest-privilege if multiple: Admin > Rep > Faculty > Funder > Learner
  */
 export function mapRoles(roles: string[]): Role {
   if (roles.includes("ADMIN")) return "Admin";
   if (roles.includes("UNIVERSITY_REP")) return "Rep";
   if (roles.includes("FACULTY")) return "Faculty";
+  if (roles.includes("FUNDER")) return "Funder";
   return "Learner";
 }
 
@@ -54,6 +55,7 @@ export function roleHome(role: Role): string {
     case "Admin":   return "#/admin";
     case "Rep":     return "#/rep";
     case "Faculty": return "#/researcher";
+    case "Funder":  return "#/funding";
     default:        return "#/dashboard";
   }
 }
@@ -114,7 +116,7 @@ type SessionCtx = {
     fullName: string,
     email: string,
     password: string,
-    role: "LEARNER" | "FACULTY" | "UNIVERSITY_REP"
+    role: "LEARNER" | "FACULTY" | "UNIVERSITY_REP" | "FUNDER"
   ) => Promise<void>;
   /** Sign out — calls POST /auth/logout, clears storage */
   logout: () => Promise<void>;
@@ -143,7 +145,7 @@ const Ctx = createContext<SessionCtx>({
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session>(() => {
     // Drop legacy key (bug 10)
-    localStorage.removeItem("insightnest.session");
+    if (!PROTOTYPE_MODE) localStorage.removeItem("insightnest.session");
     const stored = getStoredAuth();
     if (stored) return sessionFromAuth(stored);
     return DEFAULT_SESSION;
@@ -178,7 +180,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       fullName: string,
       email: string,
       password: string,
-      role: "LEARNER" | "FACULTY" | "UNIVERSITY_REP"
+      role: "LEARNER" | "FACULTY" | "UNIVERSITY_REP" | "FUNDER"
     ) => {
       const data = await authRegister({ fullName, email, password, role });
       persistAuth(data);
@@ -209,7 +211,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [authPending, setAuthPending] = useState(DEMO_MODE && !session.signedIn);
   const demoAttempted = useRef(false);
   useEffect(() => {
-    if (!DEMO_MODE || session.signedIn || demoAttempted.current) return;
+    if (PROTOTYPE_MODE || !DEMO_MODE || session.signedIn || demoAttempted.current) return;
     demoAttempted.current = true;
     const { email, password } = demoCredentials("Learner");
     setAuthPending(true);
@@ -222,6 +224,20 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [session.signedIn, login]);
 
   const setRole = useCallback(async (role: Role) => {
+    if (PROTOTYPE_MODE) {
+      const backendRole = {
+        Learner: "LEARNER",
+        Faculty: "FACULTY",
+        Rep: "UNIVERSITY_REP",
+        Funder: "FUNDER",
+        Admin: "ADMIN",
+      }[role];
+      const data = prototypeAuth(backendRole) as AuthResponse;
+      persistAuth(data);
+      setSession(sessionFromAuth(data));
+      window.location.hash = roleHome(role);
+      return;
+    }
     if (!DEMO_MODE) return;
     const { email, password } = demoCredentials(role);
     demoAttempted.current = true; // keep the auto sign-in effect out of the way
@@ -245,7 +261,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [logout]);
 
   return (
-    <Ctx.Provider value={{ session, authPending, demoMode: DEMO_MODE, login, register, logout, setRole, signIn, signOut }}>
+    <Ctx.Provider value={{ session, authPending, demoMode: PROTOTYPE_MODE || DEMO_MODE, login, register, logout, setRole, signIn, signOut }}>
       {children}
     </Ctx.Provider>
   );

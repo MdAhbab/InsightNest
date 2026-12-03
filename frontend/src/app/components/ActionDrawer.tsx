@@ -70,7 +70,7 @@ export function DField({ label, value, onChange, type = "text", textarea = false
       <label>{label}</label>
       {options ? (
         <select value={value} onChange={(e) => onChange(e.target.value)}>
-          <option value="">—</option>
+          <option value="">Select an option</option>
           {options.map((o) => <option key={o}>{o}</option>)}
         </select>
       ) : textarea ? (

@@ -15,6 +15,7 @@ import {
   apiDownloadUrl,
   PageResponse,
 } from "./client";
+import { PROTOTYPE_MODE, prototypeDocumentUrl } from "./prototype";
 
 // ─── Shared ───────────────────────────────────────────────────────────────────
 
@@ -26,7 +27,7 @@ export interface AuthUser {
   id: number;
   fullName: string;
   email: string;
-  roles: string[]; // e.g. ["LEARNER"] | ["FACULTY"] | ["UNIVERSITY_REP"] | ["ADMIN"]
+  roles: string[]; // e.g. ["LEARNER"] | ["FACULTY"] | ["UNIVERSITY_REP"] | ["FUNDER"] | ["ADMIN"]
 }
 
 export interface AuthResponse {
@@ -39,7 +40,7 @@ export function authRegister(payload: {
   fullName: string;
   email: string;
   password: string;
-  role: "LEARNER" | "FACULTY" | "UNIVERSITY_REP";
+  role: "LEARNER" | "FACULTY" | "UNIVERSITY_REP" | "FUNDER";
 }): Promise<AuthResponse> {
   return apiAuthPost<AuthResponse>("/auth/register", payload);
 }
@@ -533,10 +534,11 @@ export function resourcesGet(id: number): Promise<ResourceDto> {
 }
 
 export function resourcesUpload(formData: FormData): Promise<ResourceDto> {
-  return apiUpload<ResourceDto>("/resources", formData);
+  return apiUpload<ResourceDto>("/resources/upload", formData);
 }
 
 export function resourceDownloadUrl(id: number): string {
+  if (PROTOTYPE_MODE) return prototypeDocumentUrl();
   const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8080/api/v1";
   return `${BASE}/resources/${id}/download`;
 }
@@ -758,7 +760,10 @@ export type SavedItemType =
   | "SCHOLARSHIP"
   | "RESEARCH_PROJECT"
   | "WEBINAR"
-  | "RESOURCE";
+  | "RESOURCE"
+  | "BLOG_POST"
+  | "FUNDING_CAMPAIGN"
+  | "VENUE";
 
 export interface SavedItemDto {
   id: number;

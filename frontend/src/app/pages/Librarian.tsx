@@ -1,13 +1,30 @@
 import { useRef, useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
+import { ArrowUpRight, BookOpen, Download, Search } from "lucide-react";
+import { ApiError } from "../api/client";
+import {
+  agentLibrarian,
+  LibrarianResponse,
+  resourceDownloadUrl,
+} from "../api/endpoints";
+import { AcademicToolNav } from "../components/AcademicInsights";
+import { BezelCard, CleanEmptyState, PillButton } from "../components/DesignPrimitives";
 import { PageIntro } from "../components/PageIntro";
 import { useToast } from "../components/Toast";
-import { ApiError } from "../api/client";
-import { resourceDownloadUrl } from "../api/endpoints";
-import { agentLibrarian, LibrarianResponse } from "../api/endpoints";
+import { useSession } from "../providers/SessionProvider";
 
-// ─── Main ─────────────────────────────────────────────────────────────────────
+const FLUID_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+
+const SAMPLE_QUESTIONS = [
+  "How long should a research proposal be for a UK PhD?",
+  "What sources do scholarship committees value most?",
+  "What is the difference between an MSc and an MRes?",
+];
 
 export default function Librarian() {
+  const { session } = useSession();
+  const toast = useToast();
+  const reduceMotion = useReducedMotion();
   const [q, setQ] = useState("");
   const [result, setResult] = useState<LibrarianResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -17,6 +34,11 @@ export default function Librarian() {
   const ask = async (question?: string) => {
     const finalQ = (question ?? q).trim();
     if (!finalQ || loading) return;
+    if (!session.signedIn) {
+      toast("Sign in to query the Archive Librarian.", "info");
+      window.location.hash = `#/login?next=${encodeURIComponent("/resources/librarian")}`;
+      return;
+    }
     setLoading(true);
     setError("");
     setResult(null);
@@ -36,152 +58,224 @@ export default function Librarian() {
   };
 
   return (
-    <>
+    <main className="pb-28">
       <PageIntro
-        index="γ"
-        kicker="ASK THE LIBRARY · BETA"
-        title={<>A semantic enquiry desk.</>}
-        lede="Ask a question in plain English; the librarian replies with an answer and points you to the shelves."
+        index="Librarian"
+        kicker="Archive Research"
+        title="Find answers grounded in library sources."
+        lede="Ask a research question and review cited explanations alongside downloadable archive materials."
       />
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pb-32">
-        <div className="flex items-center gap-3 pb-4 border-b border-[var(--ink)]">
-          <span className="mono" style={{ color: "var(--gold)" }}>›</span>
-          <input
-            ref={inputRef}
-            placeholder="Ask the archive…"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") ask(); }}
-            disabled={loading}
-            className="flex-1 bg-transparent"
-            style={{ fontFamily: "var(--font-serif)", fontSize: "clamp(1.5rem, 3vw, 2.25rem)", fontWeight: 300, color: "var(--ink)" }}
-          />
-          <button
-            onClick={() => ask()}
-            disabled={loading || !q.trim()}
-            className="btn-ink"
-            style={{ opacity: loading ? 0.65 : 1 }}
+
+      <section className="mx-auto max-w-[1280px] px-5 sm:px-8 space-y-8">
+        <AcademicToolNav />
+
+        {/* Calm query composer */}
+        <BezelCard innerClassName="p-6 sm:p-7">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              ask();
+            }}
+            className="space-y-4"
           >
-            <span>{loading ? "Searching…" : "Enquire"}</span>
-          </button>
-        </div>
-
-        {!result && !loading && !error && (
-          <div className="mt-10">
-            <div className="mono" style={{ color: "var(--ink-faint)" }}>
-              EXAMPLES — click to try:
-            </div>
-            <div className="mt-3 flex flex-wrap gap-3">
-              {[
-                "How long should a research proposal be for a UK PhD?",
-                "What sources do scholarship committees value most?",
-                "What is the difference between an MSc and an MRes?",
-              ].map((ex) => (
-                <button
-                  key={ex}
-                  onClick={() => handleExample(ex)}
-                  className="mono px-3 py-2 border border-[var(--rule-strong)] hover:border-[var(--gold)] hover:text-[var(--gold)]"
-                  style={{ fontSize: 11, textAlign: "left" }}
-                >
-                  {ex}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {loading && (
-          <div className="mt-10 mono" style={{ color: "var(--ink-faint)" }}>
-            Searching the archive…
-          </div>
-        )}
-
-        {!loading && error && (
-          <div className="mt-10 flex flex-col gap-4">
-            <div className="mono" style={{ color: "var(--oxblood)", fontSize: 11 }}>{error}</div>
-            <button onClick={() => ask()} className="btn-ink btn-ghost self-start"><span>Retry</span></button>
-          </div>
-        )}
-
-        {!loading && !error && result && (
-          <div className="mt-12 grid grid-cols-12 gap-10">
-            <article className="col-span-12 md:col-span-8 serif" style={{ fontSize: "1.125rem", fontWeight: 300, lineHeight: 1.7 }}>
-              <div className="mono mb-4" style={{ color: "var(--gold)" }}>
-                ANSWER · {result.sources.length} source{result.sources.length !== 1 ? "s" : ""}
+            <label htmlFor="librarian-query" className="block text-sm font-semibold text-[var(--ink)]">
+              Ask the archive
+            </label>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <div className="relative flex-1">
+                <Search
+                  className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-faint)]"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <input
+                  id="librarian-query"
+                  ref={inputRef}
+                  aria-label="Ask the academic resource librarian"
+                  placeholder="Ask a question about proposals, methods, or scholarships..."
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  disabled={loading}
+                  className="min-h-12 w-full rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] pl-11 pr-4 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none transition-[border-color,box-shadow] focus:border-[var(--oxford)] focus:ring-2 focus:ring-[color-mix(in_srgb,var(--oxford)_20%,transparent)] disabled:opacity-60"
+                />
               </div>
-              {result.answer
-                ? renderAnswerWithCitations(result.answer, result.sources.length)
-                : (
-                  <p style={{ color: "var(--ink-soft)", fontStyle: "italic" }}>
-                    No relevant material was found in the archive for that question.
+              <PillButton type="submit" disabled={loading || !q.trim()} variant="primary">
+                {loading ? "Searching..." : "Search archive"}
+              </PillButton>
+            </div>
+
+            {!session.signedIn && (
+              <p className="!text-xs text-[var(--ink-soft)]">
+                Sign in is required to run archive queries.{" "}
+                <a
+                  href={`#/login?next=${encodeURIComponent("/resources/librarian")}`}
+                  className="font-semibold text-[var(--oxford)] underline underline-offset-4"
+                >
+                  Sign in
+                </a>
+              </p>
+            )}
+
+            {!result && !loading && !error && (
+              <div className="pt-2">
+                <div className="text-xs font-medium text-[var(--ink-faint)]">Try a sample question:</div>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  {SAMPLE_QUESTIONS.map((ex) => (
+                    <button
+                      key={ex}
+                      type="button"
+                      onClick={() => handleExample(ex)}
+                      className="rounded-full bg-[var(--paper-deep)] px-3.5 py-2 text-left text-xs font-medium text-[var(--ink-soft)] transition-colors hover:bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] hover:text-[var(--oxford)]"
+                    >
+                      {ex}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </form>
+        </BezelCard>
+
+        {/* Loading skeleton */}
+        {loading && (
+          <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]" role="status" aria-label="Searching library archive">
+            <BezelCard innerClassName="p-6 sm:p-8">
+              <div className="space-y-3 motion-safe:animate-pulse">
+                <div className="h-5 w-28 rounded-full bg-[var(--paper-deep)]" />
+                <div className="h-4 w-full rounded-lg bg-[var(--paper-deep)]" />
+                <div className="h-4 w-11/12 rounded-lg bg-[var(--paper-deep)]" />
+                <div className="h-4 w-4/5 rounded-lg bg-[var(--paper-deep)]" />
+              </div>
+            </BezelCard>
+            <BezelCard innerClassName="p-6">
+              <div className="space-y-3 motion-safe:animate-pulse">
+                <div className="h-5 w-24 rounded-full bg-[var(--paper-deep)]" />
+                <div className="h-16 rounded-2xl bg-[var(--paper-deep)]" />
+                <div className="h-16 rounded-2xl bg-[var(--paper-deep)]" />
+              </div>
+            </BezelCard>
+          </div>
+        )}
+
+        {/* Error state */}
+        {!loading && error && (
+          <CleanEmptyState
+            title="Could not consult the archive"
+            description={error}
+            action={
+              <PillButton variant="ghost" onClick={() => ask()}>
+                Retry search
+              </PillButton>
+            }
+          />
+        )}
+
+        {/* Answer + Sources */}
+        {!loading && !error && result && (
+          <motion.div
+            initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: FLUID_EASE }}
+            className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_360px]"
+          >
+            <BezelCard innerClassName="p-6 sm:p-8">
+              <article className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--rule)] pb-4">
+                  <div className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                    <BookOpen className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Archive answer</span>
+                  </div>
+                  <span className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-3 py-1 text-xs font-semibold tabular text-[var(--oxford)]">
+                    {result.sources.length} source{result.sources.length !== 1 ? "s" : ""}
+                  </span>
+                </div>
+
+                {result.answer ? (
+                  <div className="max-w-[66ch] text-[0.98rem] leading-relaxed text-[var(--ink)]">
+                    {renderAnswerWithCitations(result.answer, result.sources.length)}
+                  </div>
+                ) : (
+                  <p className="!text-sm text-[var(--ink-soft)]">
+                    No relevant material was found in the archive for that question. Try phrasing it with broader academic terms.
                   </p>
-                )
-              }
-            </article>
+                )}
+              </article>
+            </BezelCard>
 
             {result.sources.length > 0 && (
-              <aside className="col-span-12 md:col-span-4">
-                <div className="mono pb-3 border-b border-[var(--rule-strong)]" style={{ color: "var(--ink-faint)" }}>SOURCES</div>
-                <ol>
-                  {result.sources.map((src, i) => (
-                    <li key={src.resourceId} className="py-4 border-b border-[var(--rule)]">
-                      <div className="flex items-baseline gap-2">
-                        <span className="mono tabular" style={{ color: "var(--gold)" }}>{i + 1}.</span>
-                        <div className="min-w-0">
-                          <a
-                            href={`#/resources/${src.resourceId}`}
-                            className="serif hover:text-[var(--gold)]"
-                            style={{ fontSize: "1rem" }}
-                          >
-                            {src.title}
-                          </a>
-                          <div className="mono" style={{ color: "var(--ink-soft)" }}>
-                            {[src.author, src.year].filter(Boolean).join(" · ")}
+              <aside className="sticky-rail">
+                <BezelCard innerClassName="p-6">
+                  <h2 className="!text-base font-semibold text-[var(--ink)]">Referenced sources</h2>
+                  <ol className="mt-4 space-y-3">
+                    {result.sources.map((src, i) => (
+                      <li
+                        key={src.resourceId}
+                        className="rounded-2xl bg-[var(--paper)] p-4 ring-1 ring-[var(--rule)]"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <span className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-1.5 text-[11px] font-semibold tabular text-[var(--oxford)]">
+                            {i + 1}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <a
+                              href={`#/resources/${src.resourceId}`}
+                              className="inline-flex items-start gap-1 text-sm font-semibold leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                            >
+                              <span>{src.title}</span>
+                              <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ink-faint)]" strokeWidth={1.75} aria-hidden="true" />
+                            </a>
+                            {(src.author || src.year) && (
+                              <div className="mt-1 text-xs text-[var(--ink-soft)]">
+                                {[src.author, src.year].filter(Boolean).join(" · ")}
+                              </div>
+                            )}
+                            {src.relevance && (
+                              <p className="mt-1.5 !text-xs text-[var(--ink-faint)]">{src.relevance}</p>
+                            )}
+                            <a
+                              href={resourceDownloadUrl(src.resourceId)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[var(--paper-raised)] px-3 py-1 text-xs font-semibold text-[var(--oxford)] ring-1 ring-[var(--rule-strong)] transition-colors hover:bg-[var(--paper-deep)]"
+                            >
+                              <Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                              <span>Download</span>
+                            </a>
                           </div>
-                          {src.relevance && (
-                            <div className="mono mt-1" style={{ color: "var(--ink-faint)", fontSize: 10 }}>{src.relevance}</div>
-                          )}
-                          <a
-                            href={resourceDownloadUrl(src.resourceId)}
-                            className="mono hover:text-[var(--gold)] mt-1 inline-block"
-                            style={{ fontSize: 10 }}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            DOWNLOAD ↓
-                          </a>
                         </div>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
+                      </li>
+                    ))}
+                  </ol>
+                </BezelCard>
               </aside>
             )}
-          </div>
+          </motion.div>
         )}
       </section>
-    </>
+    </main>
   );
 }
 
-// ─── Helper: render answer with optional superscript citations ────────────────
-
 function renderAnswerWithCitations(answer: string, sourceCount: number) {
-  // If the answer already contains [n] citation markers, render them as superscripts
   if (!/\[\d+\]/.test(answer)) {
-    return <p>{answer}</p>;
+    return <p className="whitespace-pre-line">{answer}</p>;
   }
 
   const parts = answer.split(/(\[\d+\])/g);
   return (
-    <p>
+    <p className="whitespace-pre-line">
       {parts.map((part, i) => {
         const match = part.match(/^\[(\d+)\]$/);
         if (match) {
           const n = parseInt(match[1], 10);
           if (n >= 1 && n <= sourceCount) {
             return (
-              <sup key={i} style={{ color: "var(--gold)" }}>{n}</sup>
+              <sup
+                key={i}
+                className="mx-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)] px-1 text-[10px] font-semibold tabular text-[var(--oxford)]"
+              >
+                {n}
+              </sup>
             );
           }
         }

@@ -13,6 +13,9 @@ import com.insightnest.profile.LearnerProfile;
 import com.insightnest.profile.LearnerProfileRepository;
 import com.insightnest.program.Program;
 import com.insightnest.program.ProgramRepository;
+import com.insightnest.publishing.SubmissionPlan;
+import com.insightnest.publishing.SubmissionPlanRepository;
+import com.insightnest.publishing.SubmissionPlanStatus;
 import com.insightnest.research.ResearchProject;
 import com.insightnest.research.ResearchProjectRepository;
 import com.insightnest.research.ResearchProjectStatus;
@@ -54,6 +57,7 @@ public class HeuristicBrain implements AgentBrain {
     private final LearnerProfileRepository learnerProfileRepository;
     private final SavedItemRepository savedItemRepository;
     private final WebinarRegistrationRepository webinarRegistrationRepository;
+    private final SubmissionPlanRepository submissionPlanRepository;
 
     public HeuristicBrain(ProgramRepository programRepository,
                           ScholarshipRepository scholarshipRepository,
@@ -61,7 +65,8 @@ public class HeuristicBrain implements AgentBrain {
                           LibraryResourceRepository resourceRepository,
                           LearnerProfileRepository learnerProfileRepository,
                           SavedItemRepository savedItemRepository,
-                          WebinarRegistrationRepository webinarRegistrationRepository) {
+                          WebinarRegistrationRepository webinarRegistrationRepository,
+                          SubmissionPlanRepository submissionPlanRepository) {
         this.programRepository = programRepository;
         this.scholarshipRepository = scholarshipRepository;
         this.researchProjectRepository = researchProjectRepository;
@@ -69,6 +74,7 @@ public class HeuristicBrain implements AgentBrain {
         this.learnerProfileRepository = learnerProfileRepository;
         this.savedItemRepository = savedItemRepository;
         this.webinarRegistrationRepository = webinarRegistrationRepository;
+        this.submissionPlanRepository = submissionPlanRepository;
     }
 
     @Override
@@ -221,6 +227,23 @@ public class HeuristicBrain implements AgentBrain {
                         else if (!sc.getDeadline().isAfter(approachingCutoff)) approaching.add(di);
                     }
                 });
+            }
+        }
+
+        // Manuscript submission plans (upcoming journal/conference deadlines)
+        List<SubmissionPlan> plans = submissionPlanRepository.findByUserOrderByTargetDeadlineAscCreatedAtDesc(user);
+        for (SubmissionPlan plan : plans) {
+            if (plan.getStatus() != SubmissionPlanStatus.SUBMITTED
+                    && plan.getTargetDeadline() != null
+                    && !plan.getTargetDeadline().isBefore(today)) {
+                DigestItem di = new DigestItem(
+                        "SUBMISSION_PLAN",
+                        plan.getId(),
+                        plan.getManuscriptTitle(),
+                        plan.getVenueName() + (plan.getVenueType() != null ? " · " + plan.getVenueType() : ""),
+                        plan.getTargetDeadline());
+                if (!plan.getTargetDeadline().isAfter(urgentCutoff)) urgent.add(di);
+                else if (!plan.getTargetDeadline().isAfter(approachingCutoff)) approaching.add(di);
             }
         }
 

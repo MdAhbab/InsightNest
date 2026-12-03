@@ -1,73 +1,95 @@
-import { useScrollProgress } from "../hooks/useScrollProgress";
+const EXPLORE_LINKS = [
+  { href: "#/explore", label: "Explore" },
+  { href: "#/universities", label: "Universities" },
+  { href: "#/programs", label: "Programs" },
+  { href: "#/faculty", label: "Faculty" },
+  { href: "#/research", label: "Research Projects" },
+  { href: "#/funding", label: "Research Funding" },
+] as const;
+
+const RESOURCE_LINKS = [
+  { href: "#/scholarships", label: "Scholarships" },
+  { href: "#/publishing", label: "Publishing Studio" },
+  { href: "#/blogs", label: "Academic Blogs" },
+  { href: "#/forums", label: "Forums" },
+  { href: "#/webinars", label: "Webinars" },
+  { href: "#/resources", label: "Library" },
+  { href: "#/ai", label: "AI Advisors" },
+  { href: "#/digest", label: "Deadline Digest" },
+] as const;
 
 export function Footer() {
-  const { ref, p } = useScrollProgress<HTMLElement>();
-  const ty = (1 - p) * 80; // parallax slide
+  const year = new Date().getFullYear();
 
   return (
-    <footer ref={ref} className="relative mt-24 overflow-hidden" style={{ borderTop: "1px solid var(--rule)" }}>
-      {/* outlined wordmark — parallax */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute left-0 right-0 -bottom-6 md:-bottom-12 select-none whitespace-nowrap"
-        style={{
-          transform: `translateY(${ty}px)`,
-          fontFamily: "var(--font-serif)",
-          fontWeight: 300,
-          fontSize: "clamp(7rem, 22vw, 22rem)",
-          lineHeight: 0.9,
-          letterSpacing: "-0.04em",
-          color: "transparent",
-          WebkitTextStroke: "1px var(--rule-strong)",
-        }}
-      >
-        InsightNest
-      </div>
+    <footer className="mt-24 border-t border-[var(--rule)]">
+      <div className="mx-auto max-w-[1280px] px-5 py-16 sm:px-8">
+        <div className="grid grid-cols-1 gap-12 md:grid-cols-12 md:gap-8">
+          <div className="md:col-span-6">
+            <a
+              href="#/"
+              aria-label="InsightNest Home"
+              className="group inline-flex items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--oxford)]"
+            >
+              <span className="text-[17px] font-bold tracking-[-0.03em] text-[var(--ink)] transition-opacity duration-200 group-hover:opacity-85">
+                Insight<span className="font-semibold text-[var(--oxford)]">Nest</span>
+              </span>
+            </a>
 
-      <div className="relative max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-14 md:pt-20 pb-28 md:pb-40">
-        <div className="grid grid-cols-12 gap-6">
-          <div className="col-span-12 md:col-span-5">
-            <div className="section-index">EST. MMXXVI — VOLUME I</div>
-            <p className="serif mt-4" style={{ fontSize: "clamp(1.5rem, 2.6vw, 2.25rem)", fontWeight: 300, lineHeight: 1.15 }}>
-              Insight for your higher studies.
-            </p>
-            <p className="mt-6 max-w-md" style={{ color: "var(--ink-soft)" }}>
-              An editorial atlas of universities, programs, scholarships, research collaborations
-              and the people who write to them.
+            <p className="mt-4 max-w-[42ch] text-sm leading-relaxed text-[var(--ink-soft)]">
+              Discover universities and scholarships, connect with faculty supervisors, fund open
+              research, and plan your next publication in one calm academic workspace.
             </p>
           </div>
-          <div className="col-span-6 md:col-span-2">
-            <div className="mono" style={{ color: "var(--ink-faint)" }}>Discover</div>
-            <ul className="mt-4 space-y-2">
-              <li><a href="#/universities" className="hover:text-[var(--gold)]">Universities</a></li>
-              <li><a href="#/programs" className="hover:text-[var(--gold)]">Programs</a></li>
-              <li><a href="#/scholarships" className="hover:text-[var(--gold)]">Scholarships</a></li>
-              <li><a href="#/research" className="hover:text-[var(--gold)]">Research</a></li>
+
+          <div className="md:col-span-3">
+            <h2 className="text-sm font-semibold tracking-normal text-[var(--ink)]">Explore</h2>
+            <ul className="mt-4 space-y-2.5 text-sm text-[var(--ink-soft)]">
+              {EXPLORE_LINKS.map((item) => (
+                <li key={item.href}>
+                  <a
+                    href={item.href}
+                    className="transition-colors duration-200 hover:text-[var(--oxford)]"
+                  >
+                    {item.label}
+                  </a>
+                </li>
+              ))}
             </ul>
           </div>
-          <div className="col-span-6 md:col-span-2">
-            <div className="mono" style={{ color: "var(--ink-faint)" }}>Practice</div>
-            <ul className="mt-4 space-y-2">
-              <li><a href="#/resources" className="hover:text-[var(--gold)]">Resources</a></li>
-              <li><a href="#/forums" className="hover:text-[var(--gold)]">Forums</a></li>
-              <li><a href="#/webinars" className="hover:text-[var(--gold)]">Webinars</a></li>
-              <li><a href="#/counsellor" className="hover:text-[var(--gold)]">Nest Counsellor</a></li>
-            </ul>
-          </div>
-          <div className="col-span-12 md:col-span-3">
-            <div className="mono" style={{ color: "var(--ink-faint)" }}>Correspondence</div>
-            <ul className="mt-4 space-y-2">
-              <li><a href="#/contact" className="hover:text-[var(--gold)]">Contact the editors</a></li>
-              <li><a href="#/faq" className="hover:text-[var(--gold)]">Frequently asked</a></li>
-              <li><a href="#/digest">Deadline Sentinel · <span style={{ color: "var(--gold)" }}>subscribe</span></a></li>
+
+          <div className="md:col-span-3">
+            <h2 className="text-sm font-semibold tracking-normal text-[var(--ink)]">
+              Resources &amp; Plans
+            </h2>
+            <ul className="mt-4 space-y-2.5 text-sm text-[var(--ink-soft)]">
+              {RESOURCE_LINKS.map((item) => (
+                <li key={item.href}>
+                  <a
+                    href={item.href}
+                    className="transition-colors duration-200 hover:text-[var(--oxford)]"
+                  >
+                    {item.label}
+                  </a>
+                </li>
+              ))}
             </ul>
           </div>
         </div>
 
-        <div className="mt-16 pt-6 border-t border-[var(--rule)] flex flex-wrap items-center justify-between gap-4 mono" style={{ color: "var(--ink-faint)" }}>
-          <span>© MMXXVI · InsightNest Press, Volume I</span>
-          <span>Set in Fraunces, General Sans &amp; JetBrains Mono</span>
-          <span>Printed on the open web</span>
+        <div className="mt-14 flex flex-col gap-4 border-t border-[var(--rule)] pt-6 text-[13px] text-[var(--ink-faint)] sm:flex-row sm:items-center sm:justify-between">
+          <span>© {year} InsightNest. All rights reserved.</span>
+          <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-6">
+            <a href="#/contact" className="transition-colors duration-200 hover:text-[var(--ink)]">
+              Contact
+            </a>
+            <a href="#/faq" className="transition-colors duration-200 hover:text-[var(--ink)]">
+              FAQ
+            </a>
+            <a href="#/pricing" className="transition-colors duration-200 hover:text-[var(--ink)]">
+              Pricing
+            </a>
+          </nav>
         </div>
       </div>
     </footer>
