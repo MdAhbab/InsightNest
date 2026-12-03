@@ -1,189 +1,96 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import {
-  ArrowRight,
-  ArrowUpRight,
-  BookOpen,
-  Building2,
-  CalendarDays,
-  Check,
-  Coins,
-  Compass,
-  FileText,
-  GraduationCap,
-  Microscope,
-  Newspaper,
-  Search,
-  Sparkles,
-  Users,
-} from "lucide-react";
+import { ArrowRight, Search } from "lucide-react";
+import heroLabPhoto from "../../assets/research-collaboration.png";
 import { roleHome, useSession } from "../providers/SessionProvider";
-import { AcademicTools, InsightChart } from "../components/AcademicInsights";
-import { ResearchAvatar, ResearchVisual } from "../components/ResearchVisual";
 import { fmtDate } from "../api/format";
 import { PROTOTYPE_MODE } from "../api/prototype";
 import PrototypeLanding from "./PrototypeLanding";
 import {
-  universitiesList,
+  BezelCard,
+  CleanEmptyState,
+  PillButton,
+  PillLink,
+} from "../components/DesignPrimitives";
+import {
   programsList,
-  scholarshipsList,
   researchList,
-  webinarsList,
-  UniversityDto,
-  ScholarshipDto,
   ResearchProjectDto,
-  WebinarDto,
+  ScholarshipDto,
+  scholarshipsList,
+  universitiesList,
+  UniversityDto,
 } from "../api/endpoints";
 
-const SEARCH_SCOPES = [
-  { key: "ALL", label: "All entities" },
-  { key: "UNIVERSITY", label: "Universities" },
-  { key: "LAB", label: "Labs" },
-  { key: "PERSON", label: "Professors" },
-  { key: "RESEARCH", label: "Research" },
+const OPPORTUNITY_TABS = ["Universities", "Research", "Scholarships"] as const;
+type OpportunityTab = (typeof OPPORTUNITY_TABS)[number];
+
+const HERO_JUMP_LINKS = [
+  { label: "Browse universities", href: "#/universities" },
+  { label: "Meet faculty", href: "#/faculty" },
+  { label: "Explore funding", href: "#/funding" },
 ] as const;
 
-const EXAMPLE_QUERIES = [
-  "machine learning climate oxford",
-  "University of Cambridge",
-  "public health digital equity",
-  "remote sensing water sensors",
-];
+const EASE_FLUID = [0.32, 0.72, 0, 1] as const;
 
-const PLATFORM_SHOWCASE = [
-  {
-    eyebrow: "CLASSICAL ML · LOCAL IR",
-    title: "Unified ML Discovery",
-    copy: "Search universities, labs, professors, and open projects with local TF-IDF + BM25 + keyword-priority ranking and personalized university picks.",
-    href: "#/explore",
-    cta: "Open Explorer",
-    Icon: Compass,
-  },
-  {
-    eyebrow: "READING GATE + GEMINI AI",
-    title: "Faculty Hub & Interview Prep",
-    copy: "Read a professor's uploaded papers to unlock direct messaging, then practice multi-turn interviews grounded in their real work.",
-    href: "#/faculty",
-    cta: "Browse Faculty",
-    Icon: GraduationCap,
-  },
-  {
-    eyebrow: "4-LEVEL TRANSPARENCY",
-    title: "Disclosure-Driven Funding",
-    copy: "Evaluate research campaigns by disclosure score, inspect itemized budgets, unlock NDA technical dossiers, and back milestones directly.",
-    href: "#/funding",
-    cta: "Explore Funding",
-    Icon: Coins,
-  },
-  {
-    eyebrow: "COMMUNITY & LAB NOTES",
-    title: "Academic Blogs & Network",
-    copy: "Read methodology notes and lab stories, follow active investigators, join topic circles, and debate questions across the community.",
-    href: "#/blogs",
-    cta: "Read Blogs",
-    Icon: Newspaper,
-  },
-  {
-    eyebrow: "32 Q1 / A* VENUES",
-    title: "Publishing & Venue Studio",
-    copy: "Match your manuscript abstract to journals and conferences, generate 7-step submission plans, and run cover-letter or reviewer audits.",
-    href: "#/publishing",
-    cta: "Open Studio",
-    Icon: FileText,
-  },
-] as const;
-
-const ROLE_CARDS = [
-  {
-    title: "Learner & Applicant",
-    label: "DISCOVER & PREPARE",
-    copy: "Search universities with ML picks, complete faculty readings, rehearse interviews with Gemini, and track applications.",
-    href: "#/register",
-    cta: "Start as Learner",
-    Icon: GraduationCap,
-  },
-  {
-    title: "Faculty & Principal Investigator",
-    label: "LEAD & PUBLISH",
-    copy: "Publish open projects, gate DMs behind prerequisite papers, match target journals, and pitch funded labs.",
-    href: "#/faculty",
-    cta: "Explore Faculty Hub",
-    Icon: Microscope,
-  },
-  {
-    title: "Research Funder & Sponsor",
-    label: "BACK DISCLOSED SCIENCE",
-    copy: "Filter campaigns by disclosure transparency, unlock confidential technical dossiers, and fund milestones transparently.",
-    href: "#/funding",
-    cta: "Browse Disclosed Funding",
-    Icon: Coins,
-  },
-  {
-    title: "University Representative",
-    label: "REPRESENT & ADMIT",
-    copy: "Maintain institutional programmes, scholarships, open-office webinars, and direct applicant correspondence.",
-    href: "#/universities",
-    cta: "View Institutions",
-    Icon: Building2,
-  },
-] as const;
-
-const DISCOVERY_TABS = ["Research", "Universities", "Scholarships"] as const;
+type OpportunityCardItem = {
+  key: string | number;
+  href: string;
+  eyebrow: string;
+  badge?: string;
+  title: string;
+  description: string;
+  footnote?: string;
+  cta: string;
+};
 
 export default function Home() {
-  return PROTOTYPE_MODE ? <PrototypeLanding /> : <LiveHome />;
+  if (PROTOTYPE_MODE) return <PrototypeLanding />;
+  return <LiveHome />;
 }
 
 function LiveHome() {
   const { session } = useSession();
   const reduceMotion = useReducedMotion();
 
-  const [tab, setTab] = useState<(typeof DISCOVERY_TABS)[number]>("Research");
   const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<(typeof SEARCH_SCOPES)[number]["key"]>("ALL");
+  const [tab, setTab] = useState<OpportunityTab>("Universities");
 
   const [universities, setUniversities] = useState<UniversityDto[]>([]);
-  const [scholarships, setScholarships] = useState<ScholarshipDto[]>([]);
   const [research, setResearch] = useState<ResearchProjectDto[]>([]);
-  const [webinars, setWebinars] = useState<WebinarDto[]>([]);
-  const [counts, setCounts] = useState<number[]>([]);
+  const [scholarships, setScholarships] = useState<ScholarshipDto[]>([]);
+  const [counts, setCounts] = useState<{ research: number | null; programs: number | null }>({
+    research: null,
+    programs: null,
+  });
   const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState<string[]>([]);
-  const [updated, setUpdated] = useState("");
+  const [failedTabs, setFailedTabs] = useState<OpportunityTab[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
     const results = await Promise.allSettled([
       universitiesList({ size: 3 }),
-      scholarshipsList({ size: 3 }),
       researchList({ size: 3, status: "OPEN" }),
+      scholarshipsList({ size: 3 }),
       programsList({ size: 1 }),
-      webinarsList({ size: 20 }),
     ]);
-    const errors: string[] = [];
-    const names = ["Universities", "Scholarships", "Research", "Programs", "Webinars"];
-    results.forEach((result, i) => {
-      if (result.status === "rejected") errors.push(names[i]);
-    });
+
+    const errors: OpportunityTab[] = [];
     if (results[0].status === "fulfilled") setUniversities(results[0].value.content);
-    if (results[1].status === "fulfilled") setScholarships(results[1].value.content);
-    if (results[2].status === "fulfilled") setResearch(results[2].value.content);
-    if (results[4].status === "fulfilled") {
-      setWebinars(
-        results[4].value.content
-          .filter(
-            (w) =>
-              w.scheduledAt &&
-              new Date(w.scheduledAt).getTime() > Date.now() &&
-              !["CANCELED", "COMPLETED", "PAST"].includes(w.status ?? "")
-          )
-          .slice(0, 3)
-      );
-    }
-    setCounts(results.slice(0, 4).map((r) => (r.status === "fulfilled" ? r.value.page.totalElements : -1)));
-    setFailed(errors);
+    else errors.push("Universities");
+
+    if (results[1].status === "fulfilled") setResearch(results[1].value.content);
+    else errors.push("Research");
+
+    if (results[2].status === "fulfilled") setScholarships(results[2].value.content);
+    else errors.push("Scholarships");
+
+    setCounts({
+      research: results[1].status === "fulfilled" ? results[1].value.page.totalElements : null,
+      programs: results[3].status === "fulfilled" ? results[3].value.page.totalElements : null,
+    });
+    setFailedTabs(errors);
     setLoading(false);
-    setUpdated(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
   }, []);
 
   useEffect(() => {
@@ -192,866 +99,394 @@ function LiveHome() {
 
   const submitSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    const params = new URLSearchParams();
-    if (query.trim()) params.set("q", query.trim());
-    if (scope !== "ALL") params.set("type", scope);
-    window.location.hash = `#/explore${params.size ? `?${params}` : ""}`;
+    const cleaned = query.trim();
+    window.location.hash = cleaned ? `#/explore?q=${encodeURIComponent(cleaned)}` : "#/explore";
   };
 
-  const statItems = [
-    { label: "Universities", count: counts[0], note: "With personalized ML picks", href: "#/universities" },
-    { label: "Scholarships", count: counts[1], note: "Fellowships & degree awards", href: "#/scholarships" },
-    { label: "Open research", count: counts[2], note: "Active labs & supervisors", href: "#/research" },
-    { label: "Academic programs", count: counts[3], note: "Postgraduate & honours", href: "#/programs" },
-  ];
+  const viewAllHref =
+    tab === "Universities" ? "#/universities" : tab === "Research" ? "#/research" : "#/scholarships";
 
-  const destination = tab === "Universities" ? "universities" : tab === "Scholarships" ? "scholarships" : "research";
+  const activeItems: OpportunityCardItem[] =
+    tab === "Universities"
+      ? universities.slice(0, 3).map((u) => ({
+          key: u.id,
+          href: `#/universities/${u.id}`,
+          eyebrow: [u.city, u.country].filter(Boolean).join(", ") || "University",
+          badge: u.ranking != null ? `Rank #${u.ranking}` : undefined,
+          title: u.name,
+          description:
+            u.description || "Explore degree programs, active labs, and personalized recommendations.",
+          cta: "View university",
+        }))
+      : tab === "Research"
+        ? research.slice(0, 3).map((project) => ({
+            key: project.id,
+            href: `#/research/${project.id}`,
+            eyebrow: project.field || "Open research",
+            badge:
+              project.openings != null
+                ? `${project.openings} ${project.openings === 1 ? "opening" : "openings"}`
+                : undefined,
+            title: project.title,
+            description:
+              project.description || "Review project goals, skills, and how to connect with the lab.",
+            footnote:
+              [project.pi ?? project.createdBy?.fullName, project.institution ?? project.lab]
+                .filter(Boolean)
+                .join(" · ") || "Research team",
+            cta: "View project",
+          }))
+        : scholarships.slice(0, 3).map((s) => ({
+            key: s.id,
+            href: `#/scholarships/${s.id}`,
+            eyebrow: s.level || s.region || "Scholarship",
+            badge: s.deadline ? `Due ${fmtDate(s.deadline)}` : undefined,
+            title: s.title,
+            description:
+              s.eligibility ||
+              s.description ||
+              "Review eligibility criteria, grant details, and how to apply.",
+            footnote: s.funder || s.region || "Funding award",
+            cta: "View scholarship",
+          }));
 
   return (
     <main className="overflow-x-hidden bg-[var(--paper)] text-[var(--ink)]">
-      {/* ── HERO: Research Network Aesthetic + Unified Natural-Language ML Search ── */}
-      <section className="relative isolate overflow-hidden border-b border-[var(--rule)] pb-14 pt-24 lg:pb-16 lg:pt-28">
-        <motion.div
-          initial={reduceMotion ? false : { opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
-          className="relative z-10 mx-auto grid max-w-[1440px] items-center gap-8 px-5 sm:px-8 lg:grid-cols-[1.08fr_0.92fr] lg:gap-10 lg:px-12"
-        >
+      {/* Section 1: Asymmetric Split Hero (fits cleanly in 1280x800 viewport) */}
+      <section className="mx-auto max-w-[1280px] px-5 pt-24 pb-16 sm:px-8 lg:pt-24 lg:pb-20">
+        <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12">
           <motion.div
-            initial={reduceMotion ? false : "hidden"}
-            animate="visible"
-            variants={{
-              hidden: {},
-              visible: { transition: { staggerChildren: 0.08, delayChildren: 0.1 } },
-            }}
-            className="flex min-w-0 flex-col justify-center py-6 lg:py-10"
+            initial={reduceMotion ? false : { opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.65, ease: EASE_FLUID }}
+            className="min-w-0 lg:col-span-6"
           >
-            <motion.div
-              variants={{ hidden: { opacity: 0, y: 10 }, visible: { opacity: 1, y: 0 } }}
-              className="inline-flex w-fit items-center gap-2 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 py-1.5 text-[11px] font-bold tracking-[.12em] text-[var(--oxford)]"
-            >
-              <motion.span
-                animate={reduceMotion ? undefined : { scale: [1, 1.4, 1] }}
-                transition={{ duration: 2.2, repeat: Infinity }}
-                className="h-2 w-2 rounded-full bg-[var(--moss)]"
-              />
-              RESEARCH NETWORK · LIVE PLATFORM v2
-            </motion.div>
+            <h1 className="max-w-[16ch] text-4xl font-bold leading-[1.06] tracking-[-0.035em] text-[var(--ink)] sm:text-5xl lg:text-[3.35rem]">
+              Find your lab, mentor, and funding in one place.
+            </h1>
 
-            <motion.h1
-              variants={{ hidden: { opacity: 0, y: 14 }, visible: { opacity: 1, y: 0 } }}
-              className="mt-6 max-w-[15ch] !text-[clamp(2.5rem,4.9vw,4.6rem)] !leading-[1.03] !tracking-[-.04em]"
-            >
-              Build better research, <em className="text-[var(--oxford)]">together.</em>
-            </motion.h1>
+            <p className="mt-5 max-w-[46ch] text-base leading-relaxed text-[var(--ink-soft)] sm:text-[1.0625rem]">
+              Search universities, read faculty work, practice interviews, and discover open research built for scholars.
+            </p>
 
-            <motion.p
-              variants={{ hidden: { opacity: 0, y: 12 }, visible: { opacity: 1, y: 0 } }}
-              className="mt-5 max-w-[54ch] !text-base text-[var(--ink-soft)]"
+            <form
+              onSubmit={submitSearch}
+              className="mt-7 rounded-full bg-[var(--bezel-shell)] p-1.5 shadow-[inset_0_0_0_1px_var(--rule)] transition-shadow duration-300 focus-within:shadow-[inset_0_0_0_1.5px_var(--oxford)]"
             >
-              Search universities, labs, professors, and open projects with local classical ML.
-              Prepare for faculty outreach through required readings and Gemini interviews, back
-              disclosed research, and match your manuscript to top journals.
-            </motion.p>
-
-            {/* Prominent Unified Natural-Language Search Bar in Hero */}
-            <motion.div
-              variants={{ hidden: { opacity: 0, y: 12 }, visible: { opacity: 1, y: 0 } }}
-              className="mt-7"
-            >
-              <div className="mb-2.5 flex flex-wrap items-center gap-1.5" role="group" aria-label="Search entity scope">
-                {SEARCH_SCOPES.map((s) => (
-                  <button
-                    key={s.key}
-                    type="button"
-                    onClick={() => setScope(s.key)}
-                    aria-pressed={scope === s.key}
-                    className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
-                      scope === s.key
-                        ? "border-[var(--oxford)] bg-[var(--oxford)] text-[var(--paper)]"
-                        : "border-[var(--rule-strong)] bg-[var(--paper-raised)] text-[var(--ink-soft)] hover:text-[var(--ink)]"
-                    }`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-
-              <form
-                onSubmit={submitSearch}
-                className="grid overflow-hidden rounded-lg border-2 border-[var(--oxford)] bg-[var(--paper-raised)] shadow-sm outline outline-4 outline-[color-mix(in_srgb,var(--oxford)_10%,transparent)] transition-[outline-color] focus-within:outline-[color-mix(in_srgb,var(--oxford)_22%,transparent)] sm:grid-cols-[minmax(0,1fr)_auto]"
-              >
-                <label className="flex min-w-0 items-center gap-3 px-4 py-1">
-                  <Search className="h-5 w-5 shrink-0 text-[var(--oxford)]" aria-hidden="true" />
-                  <span className="sr-only">Search universities, labs, professors, and research</span>
-                  <input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Try “machine learning climate oxford”, “Cambridge”, or a lab topic…"
-                    className="min-h-13 min-w-0 flex-1 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none"
-                  />
+              <div className="flex items-center gap-2 rounded-full bg-[var(--paper-raised)] py-1.5 pl-4 pr-1.5 shadow-[var(--bezel-shadow)]">
+                <Search className="h-4 w-4 shrink-0 text-[var(--ink-faint)]" strokeWidth={1.65} aria-hidden="true" />
+                <label htmlFor="home-unified-search" className="sr-only">
+                  Search universities, labs, professors, and research
                 </label>
-                <button
-                  type="submit"
-                  className="inline-flex min-h-13 items-center justify-center gap-2 bg-[var(--oxford)] px-6 text-sm font-bold text-[var(--paper)] transition-opacity hover:opacity-90"
-                >
-                  Search all
-                  <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-                </button>
-              </form>
-
-              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-                <span className="mono text-[10px] text-[var(--ink-faint)]">TRY:</span>
-                {EXAMPLE_QUERIES.map((sample) => (
-                  <a
-                    key={sample}
-                    href={`#/explore?q=${encodeURIComponent(sample)}`}
-                    className="rounded border border-[var(--rule)] bg-[var(--paper-raised)] px-2.5 py-1 text-xs text-[var(--ink-soft)] transition-colors hover:border-[var(--gold)] hover:text-[var(--ink)]"
-                  >
-                    {sample}
-                  </a>
-                ))}
+                <input
+                  id="home-unified-search"
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search universities, labs, or topics..."
+                  className="min-h-10 min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] focus:outline-none sm:text-[0.95rem]"
+                />
+                <PillButton type="submit" variant="accent" withIcon={false} className="shrink-0">
+                  Search
+                </PillButton>
               </div>
-            </motion.div>
+            </form>
 
-            <motion.div
-              variants={{ hidden: { opacity: 0, y: 10 }, visible: { opacity: 1, y: 0 } }}
-              className="mt-7 flex flex-wrap gap-3"
-            >
-              <a
-                href={session.signedIn ? roleHome(session.role) : "#/register"}
-                className="inline-flex min-h-11 items-center gap-3 rounded-md bg-[var(--ink)] px-5 text-sm font-bold text-[var(--paper)] transition-opacity hover:opacity-90"
-              >
-                {session.signedIn ? "Open my workspace" : "Create free account"}
-                <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-              </a>
-              <a
-                href="#/faculty"
-                className="inline-flex min-h-11 items-center gap-2.5 rounded-md border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-5 text-sm font-bold text-[var(--ink)] hover:border-[var(--gold)]"
-              >
-                <GraduationCap className="h-4 w-4 text-[var(--oxford)]" aria-hidden="true" />
-                Faculty &amp; Interviews
-              </a>
-              <a
-                href="#/funding"
-                className="inline-flex min-h-11 items-center gap-2.5 rounded-md border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-5 text-sm font-bold text-[var(--ink)] hover:border-[var(--gold)]"
-              >
-                <Coins className="h-4 w-4 text-[var(--gold)]" aria-hidden="true" />
-                Disclosed Funding
-              </a>
-            </motion.div>
-
-            <motion.div
-              variants={{ hidden: { opacity: 0 }, visible: { opacity: 1 } }}
-              className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-xs text-[var(--ink-soft)]"
-            >
-              {["Local ML discovery", "Faculty reading gates", "Disclosure-scored funding", "Venue publishing studio"].map(
-                (item) => (
-                  <span key={item} className="flex items-center gap-1.5">
-                    <Check className="h-3.5 w-3.5 shrink-0 text-[var(--moss)]" aria-hidden="true" />
-                    {item}
-                  </span>
-                )
-              )}
-            </motion.div>
+            <nav aria-label="Quick links" className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm font-medium text-[var(--ink-soft)]">
+              {HERO_JUMP_LINKS.map((link) => (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  className="group inline-flex items-center gap-1.5 transition-colors duration-300 hover:text-[var(--oxford)]"
+                >
+                  <span>{link.label}</span>
+                  <ArrowRight className="h-3.5 w-3.5 transition-transform duration-300 group-hover:translate-x-0.5" strokeWidth={1.65} aria-hidden="true" />
+                </a>
+              ))}
+            </nav>
           </motion.div>
 
-          {/* Right column: Hamim's 3D rotating research network canvas wired with live status */}
-          <ResearchNetworkVisual
-            reduceMotion={Boolean(reduceMotion)}
-            universitiesCount={counts[0]}
-            openResearchCount={counts[2]}
-            loading={loading}
-          />
-        </motion.div>
-      </section>
-
-      {/* ── LIVE CATALOGUE SNAPSHOT STRIP ── */}
-      <section className="mx-auto max-w-[1440px] px-5 pt-10 pb-6 sm:px-8 lg:px-12">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-soft)]">
-          <span className="mono tracking-widest">LIVE ACADEMIC CATALOGUE</span>
-          <span>
-            {loading
-              ? "Connecting to Spring Boot API…"
-              : failed.length
-                ? "Some catalogue endpoints are temporarily unavailable"
-                : `Live API snapshot · ${updated}`}
-          </span>
-        </div>
-        <div className="github-glow grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[var(--rule)] bg-[var(--rule)] lg:grid-cols-4">
-          {statItems.map((item) => (
-            <a
-              key={item.label}
-              href={item.href}
-              className="group min-w-0 bg-[var(--paper-raised)] p-5 transition-colors hover:bg-[var(--paper-deep)] sm:p-6 focus-visible:ring-2"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <span className="serif text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">
-                  {loading ? "…" : item.count === -1 || item.count === undefined ? "—" : item.count.toLocaleString()}
-                </span>
-                <ArrowUpRight
-                  className="h-4 w-4 shrink-0 text-[var(--ink-soft)] transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
-                  aria-hidden="true"
+          <motion.div
+            initial={reduceMotion ? false : { opacity: 0, y: 22 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.75, delay: reduceMotion ? 0 : 0.1, ease: EASE_FLUID }}
+            className="min-w-0 lg:col-span-6"
+          >
+            <div className="bezel-outer rounded-[26px]">
+              <div className="bezel-inner overflow-hidden rounded-[20px] p-0">
+                <img
+                  src={heroLabPhoto}
+                  alt="University researchers collaborating together over experimental results in a daylight laboratory"
+                  className="aspect-[4/3] w-full rounded-[20px] object-cover"
+                  loading="eager"
+                  decoding="async"
                 />
               </div>
-              <div className="mt-2 text-sm font-semibold text-[var(--ink)]">{item.label}</div>
-              <div className="mt-1 text-xs text-[var(--ink-soft)]">{item.note}</div>
-            </a>
-          ))}
+            </div>
+          </motion.div>
         </div>
       </section>
 
-      {/* ── PLATFORM v2 LIVE SHOWCASE: 5 NEW CAPABILITIES ── */}
-      <section className="mx-auto max-w-[1440px] px-5 py-12 sm:px-8 lg:px-12">
-        <SectionHeading
-          eyebrow="01 / INSIGHTNEST PLATFORM v2"
-          title="Five live research hubs, built for real academic workflows."
-          copy="Every module runs against live platform data — from classical TF-IDF + BM25 search and faculty reading gates to disclosure-scored funding and venue matching."
-          action={{ label: "Open Unified Explorer", href: "#/explore" }}
-        />
+      {/* Section 2: Asymmetric 4-Cell Bento Grid */}
+      <section className="mx-auto max-w-[1280px] px-5 py-24 sm:px-8">
+        <div className="max-w-[52ch]">
+          <h2 className="text-3xl font-bold tracking-[-0.03em] text-[var(--ink)] sm:text-4xl">
+            Every step of your academic path, connected.
+          </h2>
+          <p className="mt-3 text-base leading-relaxed text-[var(--ink-soft)]">
+            Move calmly from discovering a lab to meeting mentors, securing funding, and publishing your findings.
+          </p>
+        </div>
 
-        <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {PLATFORM_SHOWCASE.map(({ eyebrow, title, copy, href, cta, Icon }, index) => (
-            <motion.a
-              key={title}
-              href={href}
-              initial={reduceMotion ? false : { opacity: 0, y: 18 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.25 }}
-              transition={{ duration: 0.45, delay: reduceMotion ? 0 : index * 0.06 }}
-              className={`group flex min-w-0 flex-col rounded-lg border border-[var(--rule)] bg-[var(--paper-raised)] p-6 transition-colors hover:border-[var(--gold)] focus-visible:ring-2 ${
-                index === 0 ? "md:col-span-2 lg:col-span-2" : ""
-              }`}
+        <div className="mt-12 grid grid-cols-1 gap-5 md:grid-cols-12">
+          <motion.a
+            href="#/faculty"
+            initial={reduceMotion ? false : { opacity: 0, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.2 }}
+            transition={{ duration: 0.6, ease: EASE_FLUID }}
+            className="group block md:col-span-7"
+          >
+            <BezelCard
+              interactive
+              className="h-full"
+              innerClassName="flex h-full flex-col justify-between p-7 sm:p-9 !bg-[linear-gradient(135deg,color-mix(in_srgb,var(--oxford)_11%,var(--paper-raised)),color-mix(in_srgb,var(--oxford)_3%,var(--paper-raised)))]"
             >
-              <div className="flex items-center justify-between gap-3">
-                <span className="flex h-11 w-11 items-center justify-center rounded-md border border-[var(--rule-strong)] bg-[var(--paper)]">
-                  <Icon className="h-5 w-5 text-[var(--oxford)]" aria-hidden="true" />
-                </span>
-                <span className="mono rounded border border-[var(--rule)] bg-[var(--paper)] px-2.5 py-1 text-[10px] text-[var(--gold)]">
-                  {eyebrow}
-                </span>
+              <div>
+                <h3 className="text-2xl font-semibold tracking-tight text-[var(--ink)]">
+                  Faculty Reading &amp; Mock Interviews
+                </h3>
+                <p className="mt-3 max-w-[48ch] text-sm leading-relaxed text-[var(--ink-soft)] sm:text-[0.95rem]">
+                  Read a professor&apos;s key papers to unlock direct messaging, then rehearse focused mock interviews based on their work.
+                </p>
               </div>
-              <h3 className="mt-5 !text-2xl">{title}</h3>
-              <p className="mt-2.5 flex-1 !text-sm text-[var(--ink-soft)]">{copy}</p>
-              <div className="mt-6 flex items-center justify-between border-t border-[var(--rule)] pt-4 text-sm font-semibold text-[var(--ink)]">
-                <span>{cta}</span>
-                <ArrowRight
-                  className="h-4 w-4 shrink-0 text-[var(--oxford)] transition-transform group-hover:translate-x-1"
-                  aria-hidden="true"
-                />
+              <div className="mt-10 inline-flex items-center gap-2 text-sm font-semibold text-[var(--oxford)]">
+                <span>Open faculty hub</span>
+                <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" strokeWidth={1.65} aria-hidden="true" />
               </div>
-            </motion.a>
-          ))}
+            </BezelCard>
+          </motion.a>
+
+          <motion.a
+            href="#/funding"
+            initial={reduceMotion ? false : { opacity: 0, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.2 }}
+            transition={{ duration: 0.6, delay: reduceMotion ? 0 : 0.06, ease: EASE_FLUID }}
+            className="group block md:col-span-5"
+          >
+            <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col justify-between p-7 sm:p-9">
+              <div>
+                <h3 className="text-2xl font-semibold tracking-tight text-[var(--ink)]">
+                  Transparent Research Funding
+                </h3>
+                <p className="mt-3 text-sm leading-relaxed text-[var(--ink-soft)] sm:text-[0.95rem]">
+                  Review clear budgets, request confidential technical dossiers when needed, and support real project milestones.
+                </p>
+              </div>
+              <div className="mt-10 inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink)] transition-colors group-hover:text-[var(--oxford)]">
+                <span>View funding campaigns</span>
+                <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" strokeWidth={1.65} aria-hidden="true" />
+              </div>
+            </BezelCard>
+          </motion.a>
+
+          <motion.a
+            href="#/publishing"
+            initial={reduceMotion ? false : { opacity: 0, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.2 }}
+            transition={{ duration: 0.6, delay: reduceMotion ? 0 : 0.1, ease: EASE_FLUID }}
+            className="group block md:col-span-5"
+          >
+            <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col justify-between p-7 sm:p-9">
+              <div>
+                <h3 className="text-2xl font-semibold tracking-tight text-[var(--ink)]">
+                  Journal &amp; Conference Matcher
+                </h3>
+                <p className="mt-3 text-sm leading-relaxed text-[var(--ink-soft)] sm:text-[0.95rem]">
+                  Match your manuscript abstract to strong target venues and build a step-by-step submission plan.
+                </p>
+                <div className="mt-6 grid grid-cols-2 gap-4 border-t border-[var(--rule)] pt-5">
+                  <div>
+                    <div className="tabular text-2xl font-bold tracking-tight text-[var(--ink)]">
+                      {loading ? "..." : counts.research != null ? counts.research.toLocaleString() : "Open"}
+                    </div>
+                    <div className="mt-0.5 text-xs text-[var(--ink-soft)]">Active research projects</div>
+                  </div>
+                  <div>
+                    <div className="tabular text-2xl font-bold tracking-tight text-[var(--ink)]">
+                      {loading ? "..." : counts.programs != null ? counts.programs.toLocaleString() : "Global"}
+                    </div>
+                    <div className="mt-0.5 text-xs text-[var(--ink-soft)]">Academic programs</div>
+                  </div>
+                </div>
+              </div>
+              <div className="mt-8 inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink)] transition-colors group-hover:text-[var(--oxford)]">
+                <span>Open publishing studio</span>
+                <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" strokeWidth={1.65} aria-hidden="true" />
+              </div>
+            </BezelCard>
+          </motion.a>
+
+          <motion.a
+            href="#/blogs"
+            initial={reduceMotion ? false : { opacity: 0, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.2 }}
+            transition={{ duration: 0.6, delay: reduceMotion ? 0 : 0.14, ease: EASE_FLUID }}
+            className="group block md:col-span-7"
+          >
+            <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col justify-between p-7 sm:p-9 !bg-[var(--paper-deep)]">
+              <div>
+                <h3 className="text-2xl font-semibold tracking-tight text-[var(--ink)]">
+                  Academic Blogs &amp; Community
+                </h3>
+                <p className="mt-3 max-w-[48ch] text-sm leading-relaxed text-[var(--ink-soft)] sm:text-[0.95rem]">
+                  Read lab notes written by active investigators, follow researchers in your field, and join focused discussions.
+                </p>
+              </div>
+              <div className="mt-10 inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink)] transition-colors group-hover:text-[var(--oxford)]">
+                <span>Read academic blogs</span>
+                <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" strokeWidth={1.65} aria-hidden="true" />
+              </div>
+            </BezelCard>
+          </motion.a>
         </div>
       </section>
 
-      {/* ── LIVE OPPORTUNITY DESK (WIRED TO REAL API) ── */}
-      <section className="border-y border-[var(--rule)] bg-[var(--paper-deep)]">
-        <div className="mx-auto max-w-[1440px] px-5 py-14 sm:px-8 lg:px-12">
-          <SectionHeading
-            eyebrow="02 / LIVE OPPORTUNITY DESK"
-            title="Active research, institutions, and scholarships."
-            copy="Directly streamed from the live InsightNest catalogue. Open any entry for personalized recommendations, faculty readings, or application workflows."
-          />
+      {/* Section 3: Live Opportunity Desk */}
+      <section className="border-t border-[var(--rule)] py-24">
+        <div className="mx-auto max-w-[1280px] px-5 sm:px-8">
+          <div className="max-w-[52ch]">
+            <h2 className="text-3xl font-bold tracking-[-0.03em] text-[var(--ink)] sm:text-4xl">
+              Live opportunities
+            </h2>
+            <p className="mt-3 text-base leading-relaxed text-[var(--ink-soft)]">
+              Explore active institutions, open lab roles, and current funding awards across the catalogue.
+            </p>
+          </div>
 
-          <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)]">
-            <div className="flex gap-5" role="tablist" aria-label="Featured live category">
-              {DISCOVERY_TABS.map((t) => (
+          <div className="mt-8 flex flex-wrap items-center justify-between gap-4">
+            <div
+              role="tablist"
+              aria-label="Opportunity categories"
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1"
+            >
+              {OPPORTUNITY_TABS.map((item) => (
                 <button
-                  key={t}
+                  key={item}
                   type="button"
                   role="tab"
-                  aria-selected={tab === t}
-                  aria-controls="opportunity-panel"
-                  id={`tab-${t}`}
-                  onClick={() => setTab(t)}
-                  className={`min-h-12 border-b-2 text-sm transition-colors focus-visible:ring-2 ${
-                    tab === t
-                      ? "border-[var(--gold)] font-bold text-[var(--ink)]"
-                      : "border-transparent font-medium text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                  id={`home-tab-${item.toLowerCase()}`}
+                  aria-selected={tab === item}
+                  aria-controls="home-opportunity-panel"
+                  onClick={() => setTab(item)}
+                  className={`rounded-full px-4 py-2 text-sm font-medium transition-all duration-300 ${
+                    tab === item
+                      ? "bg-[var(--paper-raised)] text-[var(--ink)] shadow-sm"
+                      : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
                   }`}
                 >
-                  {t}
+                  {item}
                 </button>
               ))}
             </div>
-            <a href={`#/${destination}`} className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[var(--oxford)]">
-              View all {tab.toLowerCase()}
-              <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+
+            <a href={viewAllHref} className="group inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--oxford)]">
+              <span>View all</span>
+              <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" strokeWidth={1.65} aria-hidden="true" />
             </a>
           </div>
 
-          <div id="opportunity-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="mt-6 grid gap-4 lg:grid-cols-3">
+          <div id="home-opportunity-panel" role="tabpanel" aria-labelledby={`home-tab-${tab.toLowerCase()}`} className="mt-8">
             {loading ? (
-              [0, 1, 2].map((i) => (
-                <div
-                  key={i}
-                  aria-label="Loading live listing"
-                  className="h-64 rounded-lg border border-[var(--rule)] bg-[var(--paper-raised)] p-6 motion-safe:animate-pulse"
-                >
-                  <div className="h-4 w-2/3 rounded bg-[var(--paper-deep)]" />
-                  <div className="mt-6 h-20 rounded bg-[var(--paper-deep)]" />
-                  <div className="mt-6 h-4 w-1/2 rounded bg-[var(--paper-deep)]" />
-                </div>
-              ))
-            ) : failed.includes(tab) ? (
-              <div className="col-span-full rounded-lg border border-dashed border-[var(--rule-strong)] bg-[var(--paper-raised)] p-8">
-                <h3 className="!text-xl">The live catalogue is temporarily unavailable.</h3>
-                <p className="mt-2 !text-sm text-[var(--ink-soft)]">
-                  We could not reach the Spring Boot API for {tab.toLowerCase()}. No fake entries are being substituted.
-                </p>
-                <button type="button" onClick={load} className="mt-4 min-h-11 rounded border border-[var(--rule-strong)] px-4 text-sm font-semibold">
-                  Retry live connection
-                </button>
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-3" role="status" aria-label="Loading opportunities">
+                {[0, 1, 2].map((i) => (
+                  <BezelCard key={i}>
+                    <div className="space-y-4 motion-safe:animate-pulse">
+                      <div className="h-4 w-24 rounded-full bg-[var(--paper-deep)]" />
+                      <div className="h-6 w-4/5 rounded-lg bg-[var(--paper-deep)]" />
+                      <div className="h-12 w-full rounded-lg bg-[var(--paper-deep)]" />
+                      <div className="h-4 w-1/3 rounded-full bg-[var(--paper-deep)] pt-4" />
+                    </div>
+                  </BezelCard>
+                ))}
               </div>
-            ) : tab === "Research" ? (
-              research.length === 0 ? (
-                <p className="col-span-full py-8 !text-sm text-[var(--ink-soft)]">No open research projects found in the catalogue yet.</p>
-              ) : (
-                research.map((project, idx) => (
-                  <article
-                    key={project.id}
-                    className="github-glow flex min-w-0 flex-col overflow-hidden rounded-lg border border-[var(--rule)] bg-[var(--paper-raised)]"
-                  >
-                    <a href={`#/research/${project.id}`} aria-label={`Inspect ${project.title}`}>
-                      <ResearchVisual variant={idx} />
-                    </a>
-                    <div className="flex flex-1 flex-col p-5">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-[var(--oxford)]">{project.field ?? "Open research"}</span>
-                        <span className="inline-flex items-center gap-1.5 text-[var(--ink-soft)]">
-                          <span className="h-1.5 w-1.5 rounded-full bg-[var(--moss)]" />
-                          {project.status ?? "OPEN"}
-                        </span>
-                      </div>
-                      <h3 className="mt-3 !text-xl !leading-snug">
-                        <a href={`#/research/${project.id}`} className="hover:text-[var(--oxford)]">
-                          {project.title}
-                        </a>
-                      </h3>
-                      <p className="mt-2.5 line-clamp-2 !text-sm text-[var(--ink-soft)]">
-                        {project.description ?? "Explore collaboration requirements, required readings, and lab details."}
-                      </p>
-                      <div className="mt-4 flex items-center gap-2.5">
-                        <ResearchAvatar name={project.pi ?? project.createdBy?.fullName ?? "PI"} small />
-                        <div className="min-w-0 flex-1">
-                          {project.createdBy?.id ? (
-                            <a
-                              href={`#/faculty/${project.createdBy.id}`}
-                              className="block truncate text-sm font-semibold text-[var(--ink)] hover:text-[var(--gold)]"
-                            >
-                              {project.pi ?? project.createdBy.fullName}
-                            </a>
-                          ) : (
-                            <div className="truncate text-sm font-semibold text-[var(--ink)]">
-                              {project.pi ?? "Research team"}
-                            </div>
-                          )}
-                          <div className="truncate text-xs text-[var(--ink-soft)]">
-                            {project.institution ?? project.lab ?? "Partner lab"}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="mt-auto flex items-center justify-between gap-3 border-t border-[var(--rule)] pt-3.5 text-xs font-semibold">
-                        <a href={`#/research/${project.id}`} className="inline-flex items-center gap-1.5 text-[var(--ink)] hover:text-[var(--oxford)]">
-                          View project <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                        </a>
-                        {project.createdBy?.id && (
-                          <a href={`#/faculty/${project.createdBy.id}`} className="text-[var(--gold)] hover:underline">
-                            PI Readings &amp; Interview →
-                          </a>
+            ) : failedTabs.includes(tab) ? (
+              <CleanEmptyState
+                title={`Could not load ${tab.toLowerCase()} right now`}
+                description="Please check your connection and try refreshing the list."
+                action={
+                  <PillButton onClick={load} variant="ghost">
+                    Try again
+                  </PillButton>
+                }
+              />
+            ) : activeItems.length === 0 ? (
+              <CleanEmptyState
+                title={`No ${tab.toLowerCase()} listed yet`}
+                description="Check back soon or switch categories to explore other active listings."
+              />
+            ) : (
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+                {activeItems.map((item) => (
+                  <a key={item.key} href={item.href} className="group block h-full">
+                    <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col p-6">
+                      <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--ink-faint)]">
+                        <span className="truncate">{item.eyebrow}</span>
+                        {item.badge && (
+                          <span className="shrink-0 rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink-soft)] tabular">
+                            {item.badge}
+                          </span>
                         )}
                       </div>
-                    </div>
-                  </article>
-                ))
-              )
-            ) : tab === "Universities" ? (
-              universities.length === 0 ? (
-                <p className="col-span-full py-8 !text-sm text-[var(--ink-soft)]">No universities listed yet.</p>
-              ) : (
-                universities.map((u) => (
-                  <a
-                    key={u.id}
-                    href={`#/universities/${u.id}`}
-                    className="flex min-w-0 flex-col rounded-lg border border-[var(--rule)] bg-[var(--paper-raised)] p-6 transition-colors hover:border-[var(--gold)] focus-visible:ring-2"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-soft)]">
-                      <span className="mono text-[10px] text-[var(--oxford)]">
-                        {u.ranking != null ? `RANK #${u.ranking}` : "INSTITUTION"}
-                      </span>
-                      <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    </div>
-                    <h3 className="mt-4 !text-2xl">{u.name}</h3>
-                    <div className="mt-1.5 text-sm text-[var(--ink-soft)]">
-                      {[u.city, u.country].filter(Boolean).join(", ")}
-                    </div>
-                    <p className="my-4 line-clamp-2 !text-sm text-[var(--ink-soft)]">
-                      {u.description ?? "Explore programmes, active labs, and personalized ML recommendations."}
-                    </p>
-                    <div className="mt-auto border-t border-[var(--rule)] pt-4 text-xs font-semibold text-[var(--gold)]">
-                      Open personalized ML recommendations →
-                    </div>
+                      <h3 className="mt-3 text-xl font-semibold tracking-tight text-[var(--ink)] transition-colors group-hover:text-[var(--oxford)]">
+                        {item.title}
+                      </h3>
+                      <p className="mt-2.5 line-clamp-2 text-sm leading-relaxed text-[var(--ink-soft)]">
+                        {item.description}
+                      </p>
+                      {item.footnote && (
+                        <div className="mt-4 truncate text-xs text-[var(--ink-faint)]">{item.footnote}</div>
+                      )}
+                      <div className="mt-auto flex items-center gap-1.5 pt-6 text-sm font-semibold text-[var(--oxford)]">
+                        <span>{item.cta}</span>
+                        <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" strokeWidth={1.65} aria-hidden="true" />
+                      </div>
+                    </BezelCard>
                   </a>
-                ))
-              )
-            ) : scholarships.length === 0 ? (
-              <p className="col-span-full py-8 !text-sm text-[var(--ink-soft)]">No scholarships listed yet.</p>
-            ) : (
-              scholarships.map((s) => (
-                <a
-                  key={s.id}
-                  href={`#/scholarships/${s.id}`}
-                  className="flex min-w-0 flex-col rounded-lg border border-[var(--rule)] bg-[var(--paper-raised)] p-6 transition-colors hover:border-[var(--gold)] focus-visible:ring-2"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-soft)]">
-                    <span className="mono text-[10px] text-[var(--oxford)]">{s.level ?? "SCHOLARSHIP"}</span>
-                    <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  </div>
-                  <h3 className="mt-4 !text-2xl">{s.title}</h3>
-                  <div className="mt-1.5 text-sm text-[var(--ink-soft)]">
-                    {s.funder ?? s.region ?? "Scholarship opportunity"}
-                  </div>
-                  <p className="my-4 line-clamp-2 !text-sm text-[var(--ink-soft)]">
-                    {s.eligibility ?? s.description ?? "Review eligibility, grant value, and application steps."}
-                  </p>
-                  <div className="mt-auto border-t border-[var(--rule)] pt-4 text-xs text-[var(--ink-soft)]">
-                    {s.deadline ? `Deadline · ${fmtDate(s.deadline)}` : "Review eligibility & funding details"}
-                  </div>
-                </a>
-              ))
+                ))}
+              </div>
             )}
           </div>
         </div>
       </section>
 
-      {/* ── BUILT FOR EVERY ROLE + LIVE LANDSCAPE CHART ── */}
-      <section className="mx-auto max-w-[1440px] px-5 py-14 sm:px-8 lg:px-12">
-        <SectionHeading
-          eyebrow="03 / BUILT FOR EVERY ROLE"
-          title="One connected network, tailored workspaces."
-          copy="Whether you are applying to postgraduate labs, recruiting students, funding disclosed science, or representing a university, every role gets purpose-built tools."
-        />
-
-        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {ROLE_CARDS.map(({ title, label, copy, href, cta, Icon }, idx) => (
-            <motion.article
-              key={title}
-              initial={reduceMotion ? false : { opacity: 0, y: 18 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.25 }}
-              transition={{ duration: 0.45, delay: reduceMotion ? 0 : idx * 0.07 }}
-              className="group flex flex-col rounded-lg border border-[var(--rule)] bg-[var(--paper-raised)] p-5"
-            >
-              <div className="flex items-center justify-between">
-                <span className="flex h-12 w-12 items-center justify-center rounded-full border border-[var(--rule-strong)] bg-[var(--paper)]">
-                  <Icon className="h-5 w-5 text-[var(--oxford)]" aria-hidden="true" />
-                </span>
-                <span className="mono text-xs text-[var(--ink-faint)]">0{idx + 1}</span>
-              </div>
-              <div className="mt-5 mono text-[10px] text-[var(--oxford)]">{label}</div>
-              <h3 className="mt-2 !text-xl">{title}</h3>
-              <p className="mt-2 flex-1 !text-sm text-[var(--ink-soft)]">{copy}</p>
-              <a
-                href={href}
-                className="mt-5 flex min-h-10 items-center justify-between border-t border-[var(--rule)] pt-3 text-xs font-bold text-[var(--ink)] hover:text-[var(--oxford)]"
-              >
-                {cta}
-                <ArrowUpRight className="h-4 w-4 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" aria-hidden="true" />
-              </a>
-            </motion.article>
-          ))}
-        </div>
-
-        <div className="mt-10 grid items-center gap-8 lg:grid-cols-[0.85fr_1.15fr]">
-          <div>
-            <div className="mono text-[11px] text-[var(--gold)]">LIVE CATALOGUE METRICS</div>
-            <h3 className="mt-3 !text-3xl !leading-tight">Transparent academic data, updated in real time.</h3>
-            <p className="mt-3 !text-sm text-[var(--ink-soft)]">
-              Every count reflects live records stored in the platform database — ready for local
-              ML search, faculty matching, and application tracking.
+      {/* Section 4: Calm Closing CTA Band */}
+      <section className="mx-auto max-w-[1280px] px-5 pt-8 pb-28 sm:px-8">
+        <motion.div
+          initial={reduceMotion ? false : { opacity: 0, y: 18 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.3 }}
+          transition={{ duration: 0.65, ease: EASE_FLUID }}
+          className="mx-auto max-w-[920px]"
+        >
+          <BezelCard innerClassName="px-7 py-14 text-center sm:px-14 sm:py-16 !bg-[radial-gradient(ellipse_80%_70%_at_50%_0%,color-mix(in_srgb,var(--oxford)_9%,var(--paper-raised)),var(--paper-raised)_72%)]">
+            <h2 className="mx-auto max-w-[20ch] text-3xl font-bold tracking-[-0.03em] text-[var(--ink)] sm:text-4xl">
+              Ready to find your next research home?
+            </h2>
+            <p className="mx-auto mt-4 max-w-[46ch] text-base leading-relaxed text-[var(--ink-soft)]">
+              Save universities, prepare for faculty conversations, and track every application in one calm workspace.
             </p>
-            <div className="mt-5 space-y-2.5 text-sm">
-              {[
-                "Classical TF-IDF + BM25 search with exact keyword priority",
-                "Prerequisite reading gate before student-to-faculty DMs",
-                "Verified disclosure scores & NDA dossiers on research funding",
-              ].map((line) => (
-                <div key={line} className="flex items-start gap-2.5">
-                  <Check className="mt-1 h-4 w-4 shrink-0 text-[var(--moss)]" aria-hidden="true" />
-                  <span>{line}</span>
-                </div>
-              ))}
+            <div className="mt-8 flex justify-center">
+              <PillLink href={session.signedIn ? roleHome(session.role) : "#/register"} variant="accent">
+                {session.signedIn ? "Open your workspace" : "Create your free account"}
+              </PillLink>
             </div>
-          </div>
-          <InsightChart
-            title="The opportunity landscape"
-            description="Current live catalogue totals across institutions, scholarships, open projects, and academic programs."
-            data={statItems.map((s) => ({ label: s.label, value: Math.max(0, s.count ?? 0) }))}
-            loading={loading}
-            error={failed.length ? "Unavailable" : ""}
-            onRetry={load}
-          />
-        </div>
-      </section>
-
-      {/* ── AI ADVISORY & STUDIO TOOLS ── */}
-      <section className="border-y border-[var(--rule)] bg-[var(--paper-deep)]">
-        <div className="mx-auto grid max-w-[1440px] gap-9 px-5 py-14 sm:px-8 lg:grid-cols-[0.82fr_1.18fr] lg:items-center lg:px-12">
-          <div>
-            <SectionHeading
-              eyebrow="04 / AI & RESEARCH STUDIO"
-              title="Practical intelligence for every stage of research."
-              copy="Pair cited academic advisory tools with live Gemini interview prep, journal venue matching, and backward-scheduled manuscript submission plans."
-            />
-            <div className="mt-6 flex flex-wrap gap-2.5">
-              <a
-                href="#/publishing"
-                className="inline-flex min-h-10 items-center gap-2 rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--gold)]"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-                Journal &amp; Conference Matcher
-              </a>
-              <a
-                href="#/faculty"
-                className="inline-flex min-h-10 items-center gap-2 rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--gold)]"
-              >
-                <Users className="h-3.5 w-3.5 text-[var(--oxford)]" aria-hidden="true" />
-                Gemini Interview Simulator
-              </a>
-              <a
-                href="#/ai"
-                className="inline-flex min-h-10 items-center gap-2 rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--gold)]"
-              >
-                <BookOpen className="h-3.5 w-3.5 text-[var(--moss)]" aria-hidden="true" />
-                All AI Tools →
-              </a>
-            </div>
-          </div>
-          <AcademicTools />
-        </div>
-      </section>
-
-      {/* ── UPCOMING WEBINARS & COMMUNITY ── */}
-      <section className="mx-auto max-w-[1440px] px-5 py-14 sm:px-8 lg:px-12">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <SectionHeading
-            eyebrow="05 / ACADEMIC COMMUNITY"
-            title="Ideas move faster in conversation."
-            copy="Join live office hours, read academic lab notes, and exchange methods across peer-reviewed forum discussions."
-          />
-          <div className="flex flex-wrap gap-4 text-sm font-semibold">
-            <a href="#/blogs" className="inline-flex min-h-11 items-center gap-1.5 text-[var(--oxford)] hover:underline">
-              Academic Blogs <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-            </a>
-            <a href="#/forums" className="inline-flex min-h-11 items-center gap-1.5 text-[var(--ink)] hover:text-[var(--gold)]">
-              Discussion Forums <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-            </a>
-          </div>
-        </div>
-
-        <div className="mt-7 grid gap-4 md:grid-cols-3">
-          {webinars.map((w) => (
-            <a
-              key={w.id}
-              href={`#/webinars/${w.id}`}
-              className="flex flex-col rounded-lg border border-[var(--rule)] bg-[var(--paper-raised)] p-6 transition-colors hover:border-[var(--gold)] focus-visible:ring-2"
-            >
-              <CalendarDays className="h-5 w-5 shrink-0 text-[var(--oxford)]" aria-hidden="true" />
-              <div className="mt-4 mono text-[11px] text-[var(--ink-soft)]">{fmtDate(w.scheduledAt)}</div>
-              <h3 className="mt-2.5 !text-xl !leading-snug">{w.title}</h3>
-              <div className="mt-auto pt-5 text-sm font-semibold text-[var(--oxford)]">
-                {w.host?.fullName ?? "View event & speaker details"} →
-              </div>
-            </a>
-          ))}
-          {!loading && webinars.length === 0 && (
-            <div className="col-span-full flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[var(--rule)] bg-[var(--paper-raised)] p-6">
-              <p className="!text-sm text-[var(--ink-soft)]">
-                {failed.includes("Webinars")
-                  ? "We could not load the upcoming webinar schedule."
-                  : "No upcoming webinars scheduled yet. Explore recorded sessions, blogs, and forums."}
-              </p>
-              <div className="flex gap-4">
-                <a href="#/webinars" className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[var(--oxford)]">
-                  Webinars <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </a>
-                <a href="#/blogs" className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[var(--gold)]">
-                  Academic Blogs <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </a>
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* ── CLOSING CTA BANNER ── */}
-      <section className="mx-5 mb-12 rounded-xl border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-6 py-12 text-center sm:mx-8 sm:px-10 lg:mx-auto lg:max-w-[1344px]">
-        <div className="mono text-[11px] text-[var(--gold)]">DISCOVER · READ · INTERVIEW · FUND · PUBLISH</div>
-        <h2 className="mx-auto mt-4 max-w-[22ch] !text-[clamp(1.9rem,3.6vw,3.1rem)] !leading-tight">
-          A serious workspace for higher studies and open research.
-        </h2>
-        <p className="mx-auto mt-3 max-w-[54ch] !text-sm text-[var(--ink-soft)]">
-          Start searching with local ML right now, or open an account as a Learner, Faculty member,
-          Research Funder, or University Representative.
-        </p>
-        <div className="mt-7 flex flex-wrap justify-center gap-3">
-          <a
-            href={session.signedIn ? roleHome(session.role) : "#/register"}
-            className="inline-flex min-h-12 items-center gap-3 rounded-md bg-[var(--oxford)] px-6 text-sm font-bold text-[var(--paper)] transition-opacity hover:opacity-90"
-          >
-            {session.signedIn ? "Go to my portal" : "Start your journey"}
-            <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-          </a>
-          <a
-            href="#/explore"
-            className="inline-flex min-h-12 items-center gap-2 rounded-md border border-[var(--rule-strong)] bg-[var(--paper)] px-6 text-sm font-bold text-[var(--ink)] hover:border-[var(--gold)]"
-          >
-            Open Unified Explorer
-          </a>
-        </div>
+          </BezelCard>
+        </motion.div>
       </section>
     </main>
   );
-}
-
-function SectionHeading({
-  eyebrow,
-  title,
-  copy,
-  action,
-}: {
-  eyebrow: string;
-  title: string;
-  copy: string;
-  action?: { label: string; href: string };
-}) {
-  return (
-    <div className="flex flex-wrap items-end justify-between gap-4">
-      <div>
-        <div className="mono text-[11px] text-[var(--gold)]">{eyebrow}</div>
-        <h2 className="mt-3 max-w-[26ch] !text-[clamp(1.75rem,3vw,2.65rem)] !leading-[1.12]">{title}</h2>
-        <p className="mt-3 max-w-[60ch] !text-sm text-[var(--ink-soft)]">{copy}</p>
-      </div>
-      {action && (
-        <a href={action.href} className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[var(--oxford)] hover:underline">
-          {action.label}
-          <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-        </a>
-      )}
-    </div>
-  );
-}
-
-function ResearchNetworkVisual({
-  reduceMotion,
-  universitiesCount,
-  openResearchCount,
-  loading,
-}: {
-  reduceMotion: boolean;
-  universitiesCount?: number;
-  openResearchCount?: number;
-  loading: boolean;
-}) {
-  const statusSummary = loading
-    ? "SYNCING LIVE CATALOGUE…"
-    : `${universitiesCount != null && universitiesCount >= 0 ? `${universitiesCount} INSTITUTIONS` : "GLOBAL ATLAS"} · ${
-        openResearchCount != null && openResearchCount >= 0 ? `${openResearchCount} OPEN PROJECTS` : "LIVE NETWORK"
-      }`;
-
-  return (
-    <div
-      className="relative min-h-[380px] overflow-hidden rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] sm:min-h-[440px] lg:min-h-[540px]"
-      role="img"
-      aria-label="Rotating three-dimensional dotted globe illustrating global university research collaboration"
-    >
-      <div className="relative z-10 flex items-center justify-between px-5 pt-4 mono text-[10px] text-[var(--ink-soft)] sm:px-6 sm:pt-5">
-        <span>GLOBAL RESEARCH GRAPH</span>
-        <span className="flex items-center gap-2 text-[var(--ink)]">
-          <motion.i
-            animate={reduceMotion ? undefined : { opacity: [0.35, 1, 0.35] }}
-            transition={{ duration: 1.8, repeat: Infinity }}
-            className="h-2 w-2 rounded-full bg-[var(--moss)]"
-          />
-          CLASSICAL ML + GEMINI
-        </span>
-      </div>
-
-      <DotWorldCanvas reduceMotion={reduceMotion} />
-
-      <div className="absolute inset-x-5 bottom-4 z-10 flex flex-wrap items-center gap-2 border-t border-[var(--rule)] pt-3 mono text-[10px] text-[var(--ink-soft)] sm:inset-x-6">
-        <span className="text-[var(--moss)]">●</span>
-        <span>LIVE API CONNECTED</span>
-        <span className="ml-auto">{statusSummary}</span>
-      </div>
-    </div>
-  );
-}
-
-type Point3D = { x: number; y: number; z: number };
-
-function geoPoint(longitude: number, latitude: number): Point3D {
-  const lon = (longitude * Math.PI) / 180;
-  const lat = (latitude * Math.PI) / 180;
-  return { x: Math.cos(lat) * Math.sin(lon), y: Math.sin(lat), z: Math.cos(lat) * Math.cos(lon) };
-}
-
-function DotWorldCanvas({ reduceMotion }: { reduceMotion: boolean }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-
-    const landMasses = [
-      [-105, 45, 64, 30], [-72, 18, 22, 18], [-60, -18, 28, 50],
-      [10, 50, 34, 17], [20, 7, 36, 48], [82, 38, 88, 35],
-      [135, -25, 34, 23], [48, -20, 12, 18],
-    ];
-    const isLand = (lon: number, lat: number) =>
-      landMasses.some(([cx, cy, rx, ry]) => ((lon - cx) / rx) ** 2 + ((lat - cy) / ry) ** 2 <= 1);
-
-    const points: (Point3D & { land: boolean })[] = [];
-    for (let latitude = -78; latitude <= 78; latitude += 6) {
-      for (let longitude = -180; longitude < 180; longitude += 6) {
-        points.push({ ...geoPoint(longitude, latitude), land: isLand(longitude, latitude) });
-      }
-    }
-
-    const hubs = [
-      geoPoint(-78, 43), geoPoint(-2, 52), geoPoint(25, 2),
-      geoPoint(90, 24), geoPoint(104, 1), geoPoint(145, -35),
-      geoPoint(-45, -20), geoPoint(45, 35), geoPoint(-120, -15), geoPoint(70, -30),
-    ];
-    const links = [
-      [0, 1], [1, 3], [1, 2], [2, 4], [3, 4], [0, 2], [4, 5],
-      [0, 3], [1, 4], [2, 5], [0, 5], [2, 3], [1, 5], [0, 4], [3, 5],
-      [0, 6], [2, 6], [5, 6], [1, 7], [2, 7], [3, 7], [0, 8],
-      [5, 8], [6, 8], [2, 9], [4, 9], [7, 9], [8, 9],
-    ];
-
-    let width = 0;
-    let height = 0;
-    let frame = 0;
-
-    const resize = () => {
-      const rect = canvas.getBoundingClientRect();
-      const ratio = Math.min(window.devicePixelRatio || 1, 2);
-      width = rect.width;
-      height = rect.height;
-      canvas.width = Math.round(width * ratio);
-      canvas.height = Math.round(height * ratio);
-      context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    };
-
-    const rotate = (point: Point3D, angle: number): Point3D => ({
-      x: point.x * Math.cos(angle) + point.z * Math.sin(angle),
-      y: point.y,
-      z: -point.x * Math.sin(angle) + point.z * Math.cos(angle),
-    });
-
-    const render = (time = 0) => {
-      context.clearRect(0, 0, width, height);
-      const angle = reduceMotion ? 0.45 : time * 0.00009;
-      const radius = Math.min(width * 0.52, height * 0.44);
-      const centerX = width * 0.5;
-      const centerY = height * 0.5;
-      const styles = getComputedStyle(canvas);
-      const color = styles.getPropertyValue("--oxford").trim() || "#58a6ff";
-      const accent = styles.getPropertyValue("--gold").trim() || "#d29922";
-
-      const project = (source: Point3D) => {
-        const point = rotate(source, angle);
-        const perspective = 1 / (1.72 - point.z * 0.38);
-        return {
-          x: centerX + point.x * radius * perspective,
-          y: centerY - point.y * radius * perspective,
-          z: point.z,
-          perspective,
-        };
-      };
-
-      const projected = points.map((point) => ({ ...project(point), land: point.land })).sort((a, b) => a.z - b.z);
-      for (const point of projected) {
-        const depth = (point.z + 1) / 2;
-        const size = (point.land ? 0.72 : 0.48) + depth * (point.land ? 1.55 : 0.9);
-        context.globalAlpha = (point.land ? 0.22 : 0.12) + depth * (point.land ? 0.5 : 0.26);
-        context.fillStyle = color;
-        context.beginPath();
-        context.arc(point.x, point.y, size, 0, Math.PI * 2);
-        context.fill();
-      }
-
-      for (const [startIndex, endIndex] of links) {
-        const start = hubs[startIndex];
-        const end = hubs[endIndex];
-        const route = new Path2D();
-        let drawing = false;
-        for (let step = 0; step <= 26; step++) {
-          const t = step / 26;
-          const lift = Math.sin(Math.PI * t) * 0.22;
-          const mixed = {
-            x: start.x * (1 - t) + end.x * t,
-            y: start.y * (1 - t) + end.y * t + lift,
-            z: start.z * (1 - t) + end.z * t,
-          };
-          const length = Math.hypot(mixed.x, mixed.y, mixed.z);
-          const projectedPoint = project({ x: mixed.x / length, y: mixed.y / length, z: mixed.z / length });
-          if (projectedPoint.z < -0.18) {
-            drawing = false;
-            continue;
-          }
-          if (!drawing) {
-            route.moveTo(projectedPoint.x, projectedPoint.y);
-            drawing = true;
-          } else {
-            route.lineTo(projectedPoint.x, projectedPoint.y);
-          }
-        }
-        context.globalAlpha = 0.14;
-        context.strokeStyle = color;
-        context.lineWidth = 4;
-        context.stroke(route);
-        context.globalAlpha = 0.8;
-        context.lineWidth = 1.6;
-        context.stroke(route);
-      }
-
-      hubs.forEach((hub, index) => {
-        const point = project(hub);
-        if (point.z < -0.18) return;
-        const pulse = reduceMotion ? 0 : (Math.sin(time * 0.003 + index) + 1) * 2.8;
-        context.globalAlpha = 0.28;
-        context.strokeStyle = index % 3 === 0 ? accent : color;
-        context.lineWidth = 1;
-        context.beginPath();
-        context.arc(point.x, point.y, 6.5 + pulse, 0, Math.PI * 2);
-        context.stroke();
-        context.globalAlpha = 1;
-        context.fillStyle = index % 3 === 0 ? accent : color;
-        context.beginPath();
-        context.arc(point.x, point.y, 3.2, 0, Math.PI * 2);
-        context.fill();
-      });
-      context.globalAlpha = 1;
-      if (!reduceMotion) frame = requestAnimationFrame(render);
-    };
-
-    resize();
-    const observer = new ResizeObserver(() => {
-      resize();
-      if (reduceMotion) render();
-    });
-    observer.observe(canvas);
-    render();
-    return () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-    };
-  }, [reduceMotion]);
-
-  return <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" aria-hidden="true" />;
 }

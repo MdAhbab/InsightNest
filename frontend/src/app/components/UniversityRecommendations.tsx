@@ -1,14 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  ArrowUpRight,
-  BookOpen,
-  Cpu,
-  GraduationCap,
-  Microscope,
-  RefreshCw,
-  Sparkles,
-  UserCheck,
-} from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { ApiError } from "../api/client";
 import { fmtDate } from "../api/format";
 import {
@@ -18,14 +9,28 @@ import {
   universityRecommendations,
   UniversityRecommendationsDto,
 } from "../api/discoveryApi";
+import {
+  BezelCard,
+  CleanEmptyState,
+  PillButton,
+  PillLink,
+} from "./DesignPrimitives";
 import { useSession } from "../providers/SessionProvider";
 
-type SubView = "all" | "subjects" | "research" | "professors";
+type RecommendationTab = "subjects" | "research" | "professors";
 
-function scoreTone(score: number): { fg: string; border: string } {
-  if (score >= 78) return { fg: "var(--moss)", border: "var(--moss)" };
-  if (score >= 55) return { fg: "var(--gold)", border: "var(--gold)" };
-  return { fg: "var(--oxford)", border: "var(--rule-strong)" };
+function humanizeReason(raw: string | null | undefined, personalized: boolean): string {
+  if (!raw) {
+    return personalized
+      ? "Matches your research interests."
+      : "Highlighted for this university.";
+  }
+  const cleaned = raw
+    .replace(/[\u2013\u2014]/g, " - ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  return cleaned || (personalized ? "Based on your interests." : "Featured at this university.");
 }
 
 export function UniversityRecommendations({
@@ -39,7 +44,7 @@ export function UniversityRecommendations({
   const [data, setData] = useState<UniversityRecommendationsDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [view, setView] = useState<SubView>("all");
+  const [activeTab, setActiveTab] = useState<RecommendationTab>("subjects");
 
   const load = useCallback(async () => {
     if (!universityId || Number.isNaN(universityId)) return;
@@ -48,8 +53,12 @@ export function UniversityRecommendations({
     try {
       const res = await universityRecommendations(universityId);
       setData(res);
+      if (res.subjects.length === 0) {
+        if (res.research.length > 0) setActiveTab("research");
+        else if (res.professors.length > 0) setActiveTab("professors");
+      }
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Could not load personalized recommendations.");
+      setError(e instanceof ApiError ? e.message : "Could not load recommendations right now.");
     } finally {
       setLoading(false);
     }
@@ -62,225 +71,199 @@ export function UniversityRecommendations({
   const subjects = data?.subjects ?? [];
   const research = data?.research ?? [];
   const professors = data?.professors ?? [];
+  const personalized = Boolean(data?.personalized);
+
+  const tabs: { id: RecommendationTab; label: string; count: number }[] = [
+    { id: "subjects", label: "Subjects", count: subjects.length },
+    { id: "research", label: "Ongoing research", count: research.length },
+    { id: "professors", label: "Professors", count: professors.length },
+  ];
+
+  const subtitle = loading
+    ? "Finding matching subjects, ongoing research, and professors..."
+    : personalized
+      ? "Tailored to your academic profile, saved items, and research interests."
+      : session.signedIn
+        ? `Showing top strengths at ${universityName}. Complete your profile or save items to personalize these picks.`
+        : `Showing top strengths at ${universityName}. Sign in to get picks tailored to your interests.`;
 
   return (
     <section
       data-university-id={universityId}
       aria-label={`Recommendations for ${universityName}`}
-      className="mt-8 rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-6 sm:p-7"
     >
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--rule)] pb-5">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
+      <BezelCard innerClassName="p-6 sm:p-7">
+        {/* Header */}
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--rule)] pb-5">
+          <div className="min-w-0 flex-1">
             <span
-              className="inline-flex items-center gap-1.5 border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.14em]"
-              style={{
-                borderColor: data?.personalized ? "var(--moss)" : "var(--gold)",
-                color: data?.personalized ? "var(--moss)" : "var(--gold)",
-              }}
+              className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold ${
+                personalized
+                  ? "bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)] text-[var(--oxford)]"
+                  : "bg-[var(--paper-deep)] text-[var(--ink-soft)]"
+              }`}
             >
-              <Cpu className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              {data?.personalized ? "Classical ML · Personalized" : "Classical ML · Institutional Fit"}
+              {personalized ? "Recommended for you" : "Top highlights"}
             </span>
-            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--ink-faint)]">
-              {data?.engine ?? "TF-IDF + BM25 + Keyword Priority"}
-            </span>
+
+            <h2 className="mt-3 text-xl font-bold tracking-tight text-[var(--ink)] sm:text-2xl">
+              {personalized ? `Picked for you at ${universityName}` : `Highlights at ${universityName}`}
+            </h2>
+            <p className="mt-1.5 max-w-[58ch] text-sm leading-relaxed text-[var(--ink-soft)]">
+              {subtitle}
+            </p>
           </div>
 
-          <h2 className="serif mt-3 !text-2xl sm:!text-3xl !leading-tight">
-            Recommended Pathways at {universityName}
-          </h2>
-          <p className="mt-2 max-w-[68ch] !text-sm text-[var(--ink-soft)]">
-            {data?.profileSummary ??
-              "Computing local TF-IDF cosine similarity and keyword overlap across programmes, active labs, and faculty."}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
           {!session.signedIn && (
-            <a
+            <PillLink
               href={`#/login?next=${encodeURIComponent(`/universities/${universityId}`)}`}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded border border-[var(--gold)] px-3.5 text-xs font-medium text-[var(--gold)] hover:bg-[var(--paper-deep)]"
+              variant="ghost"
+              className="shrink-0"
             >
-              <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               Sign in to personalize
-            </a>
+            </PillLink>
           )}
-          <a
-            href={`#/explore?q=${encodeURIComponent(universityName)}`}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded border border-[var(--rule-strong)] px-3.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-deep)]"
-          >
-            Unified search
-            <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          </a>
         </div>
-      </div>
 
-      {/* Sub-view switcher */}
-      <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Recommendation categories">
-        {(
-          [
-            { id: "all", label: "All 3 Pillars", count: subjects.length + research.length + professors.length },
-            { id: "subjects", label: "Recommended Subjects", count: subjects.length },
-            { id: "research", label: "Ongoing Research", count: research.length },
-            { id: "professors", label: "Professors to Connect With", count: professors.length },
-          ] as { id: SubView; label: string; count: number }[]
-        ).map((tab) => {
-          const active = view === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setView(tab.id)}
-              className="inline-flex min-h-9 items-center gap-2 rounded border px-3 py-1.5 text-xs font-medium transition-colors"
-              style={{
-                background: active ? "var(--ink)" : "var(--paper)",
-                color: active ? "var(--paper)" : "var(--ink-soft)",
-                borderColor: active ? "var(--ink)" : "var(--rule)",
-              }}
-            >
-              <span>{tab.label}</span>
-              <span className="font-mono text-[10px] tabular opacity-80">{loading ? "…" : tab.count}</span>
-            </button>
-          );
-        })}
-      </div>
+        {/* Clean 3-tab segmented pill switcher */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="tablist"
+            aria-label="Recommendation categories"
+            className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1"
+          >
+            {tabs.map((tab) => {
+              const selected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all duration-300 sm:text-sm ${
+                    selected
+                      ? "bg-[var(--paper-raised)] text-[var(--ink)] shadow-sm"
+                      : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span className="tabular text-xs text-[var(--ink-faint)]">
+                    {loading ? "..." : tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
-      {/* States */}
-      {loading ? (
-        <div className="mt-6 grid gap-4 md:grid-cols-3" role="status" aria-label="Loading recommendations">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="space-y-3 rounded border border-[var(--rule)] bg-[var(--paper)] p-5 motion-safe:animate-pulse">
-              <div className="h-4 w-2/3 bg-[var(--paper-deep)]" />
-              <div className="h-14 bg-[var(--paper-deep)]" />
-              <div className="h-14 bg-[var(--paper-deep)]" />
+        {/* Content */}
+        <div className="mt-6">
+          {loading ? (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2" role="status" aria-label="Loading recommendations">
+              {[0, 1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  className="rounded-[18px] border border-[var(--rule)] bg-[var(--paper)] p-5 motion-safe:animate-pulse"
+                >
+                  <div className="h-5 w-3/4 rounded-lg bg-[var(--paper-deep)]" />
+                  <div className="mt-3 h-4 w-1/2 rounded-lg bg-[var(--paper-deep)]" />
+                  <div className="mt-4 h-10 w-full rounded-lg bg-[var(--paper-deep)]" />
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      ) : error ? (
-        <div className="mt-6 rounded border border-dashed border-[var(--rule-strong)] bg-[var(--paper)] p-6" role="alert">
-          <div className="mono text-[var(--oxblood)]">RECOMMENDATION ENGINE UNAVAILABLE</div>
-          <p className="mt-2 !text-sm text-[var(--ink-soft)]">{error}</p>
-          <button
-            type="button"
-            onClick={load}
-            className="mt-4 inline-flex min-h-10 items-center gap-2 rounded border border-[var(--rule-strong)] px-4 text-xs font-medium"
-          >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> Retry
-          </button>
-        </div>
-      ) : (
-        <div className={`mt-6 grid gap-5 ${view === "all" ? "lg:grid-cols-3" : "grid-cols-1"}`}>
-          {(view === "all" || view === "subjects") && (
-            <PillarColumn
-              icon={<GraduationCap className="h-4 w-4 text-[var(--gold)]" aria-hidden="true" />}
-              kicker="01 · SUBJECTS"
-              title="Recommended Subjects"
-              emptyText={`No active programmes listed for ${universityName} yet.`}
-              count={subjects.length}
-            >
-              {(view === "all" ? subjects.slice(0, 3) : subjects).map((s) => (
-                <SubjectCard key={s.programId} item={s} />
+          ) : error ? (
+            <CleanEmptyState
+              title="Could not load recommendations"
+              description={error}
+              action={
+                <PillButton onClick={load} variant="ghost">
+                  Try again
+                </PillButton>
+              }
+            />
+          ) : activeTab === "subjects" ? (
+            subjects.length === 0 ? (
+              <CleanEmptyState
+                title="No subjects listed yet"
+                description={`No active programs are listed for ${universityName} right now.`}
+                action={
+                  <PillLink href="#/programs" variant="ghost">
+                    Browse all programs
+                  </PillLink>
+                }
+              />
+            ) : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {subjects.map((item) => (
+                  <SubjectCard key={item.programId} item={item} personalized={personalized} />
+                ))}
+              </div>
+            )
+          ) : activeTab === "research" ? (
+            research.length === 0 ? (
+              <CleanEmptyState
+                title="No ongoing research listed yet"
+                description="Explore the wider research directory to discover open lab positions."
+                action={
+                  <PillLink href="#/research" variant="ghost">
+                    Browse open research
+                  </PillLink>
+                }
+              />
+            ) : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {research.map((item) => (
+                  <ResearchCard key={item.projectId} item={item} personalized={personalized} />
+                ))}
+              </div>
+            )
+          ) : professors.length === 0 ? (
+            <CleanEmptyState
+              title="No professors matched yet"
+              description="Browse the faculty directory to find mentors and reading prerequisites."
+              action={
+                <PillLink href="#/faculty" variant="ghost">
+                  Browse faculty
+                </PillLink>
+              }
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {professors.map((item) => (
+                <ProfessorCard key={item.userId} item={item} personalized={personalized} />
               ))}
-            </PillarColumn>
-          )}
-
-          {(view === "all" || view === "research") && (
-            <PillarColumn
-              icon={<Microscope className="h-4 w-4 text-[var(--oxford)]" aria-hidden="true" />}
-              kicker="02 · LABS & PROJECTS"
-              title="Ongoing Research"
-              emptyText="No active research projects matched yet."
-              count={research.length}
-            >
-              {(view === "all" ? research.slice(0, 3) : research).map((r) => (
-                <ResearchCard key={r.projectId} item={r} />
-              ))}
-            </PillarColumn>
-          )}
-
-          {(view === "all" || view === "professors") && (
-            <PillarColumn
-              icon={<UserCheck className="h-4 w-4 text-[var(--moss)]" aria-hidden="true" />}
-              kicker="03 · FACULTY"
-              title="Professors to Connect With"
-              emptyText="No faculty profiles available to recommend yet."
-              count={professors.length}
-            >
-              {(view === "all" ? professors.slice(0, 3) : professors).map((p) => (
-                <ProfessorCard key={p.userId} item={p} />
-              ))}
-            </PillarColumn>
+            </div>
           )}
         </div>
-      )}
+      </BezelCard>
     </section>
   );
 }
 
-function PillarColumn({
-  icon,
-  kicker,
-  title,
-  count,
-  emptyText,
-  children,
-}: {
-  icon: React.ReactNode;
-  kicker: string;
-  title: string;
-  count: number;
-  emptyText: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex min-w-0 flex-col rounded border border-[var(--rule)] bg-[var(--paper)] p-4 sm:p-5">
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--rule)] pb-3">
-        <div>
-          <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.15em] text-[var(--ink-faint)]">
-            {icon}
-            <span>{kicker}</span>
-          </div>
-          <h3 className="serif mt-1 !text-lg">{title}</h3>
-        </div>
-        <span className="font-mono text-xs tabular text-[var(--gold)]">{count}</span>
-      </div>
-
-      {count === 0 ? (
-        <div className="py-8 text-center">
-          <BookOpen className="mx-auto h-5 w-5 text-[var(--ink-faint)]" aria-hidden="true" />
-          <p className="mt-2 !text-xs text-[var(--ink-soft)]">{emptyText}</p>
-        </div>
-      ) : (
-        <div className="mt-3 space-y-3">{children}</div>
-      )}
-    </div>
-  );
-}
-
-function MatchScoreBadge({ score }: { score: number }) {
-  const tone = scoreTone(score);
+function MatchPill({ score }: { score: number }) {
+  const high = score >= 75;
   return (
     <span
-      className="shrink-0 rounded border px-2 py-0.5 font-mono text-[10px] tabular"
-      style={{ color: tone.fg, borderColor: tone.border }}
+      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular ${
+        high
+          ? "bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)] text-[var(--oxford)]"
+          : "bg-[var(--paper-deep)] text-[var(--ink-soft)]"
+      }`}
     >
-      {score}% match
+      {score}% fit
     </span>
   );
 }
 
-function KeywordChips({ keywords }: { keywords: string[] }) {
+function KeywordPills({ keywords }: { keywords: string[] }) {
   if (!keywords || keywords.length === 0) return null;
   return (
-    <div className="mt-2 flex flex-wrap gap-1.5">
-      {keywords.slice(0, 4).map((kw) => (
+    <div className="mt-3 flex flex-wrap gap-1.5">
+      {keywords.slice(0, 3).map((kw) => (
         <span
           key={kw}
-          className="rounded border border-[var(--rule)] bg-[var(--paper-deep)] px-2 py-0.5 font-mono text-[10px] text-[var(--ink-soft)]"
+          className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-xs text-[var(--ink-soft)]"
         >
           {kw}
         </span>
@@ -289,105 +272,156 @@ function KeywordChips({ keywords }: { keywords: string[] }) {
   );
 }
 
-function SubjectCard({ item }: { item: RecommendedSubjectDto }) {
+function SubjectCard({
+  item,
+  personalized,
+}: {
+  item: RecommendedSubjectDto;
+  personalized: boolean;
+}) {
+  const details = [item.department, item.type].filter(Boolean).join(" · ");
   return (
-    <article className="rounded border border-[var(--rule)] bg-[var(--paper-raised)] p-3.5">
-      <div className="flex items-start justify-between gap-2">
-        <a
-          href={`#/programs/${item.programId}`}
-          className="serif text-sm font-semibold leading-snug hover:text-[var(--gold)]"
-        >
-          {item.name}
-        </a>
-        <MatchScoreBadge score={item.matchScore} />
-      </div>
-      <div className="mt-1 text-xs text-[var(--ink-soft)]">
-        {item.department} · {item.type}
-        {item.duration ? ` · ${item.duration}` : ""}
-      </div>
-      <p className="mt-2 !text-xs leading-relaxed text-[var(--ink-soft)]">{item.reason}</p>
-      <KeywordChips keywords={item.matchedKeywords} />
-      <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--rule)] pt-2.5 text-[11px]">
-        <span className="font-mono text-[var(--ink-faint)]">
-          {item.deadline ? `DL ${fmtDate(item.deadline)}` : item.tuition ?? "Rolling admissions"}
-        </span>
-        <a
-          href={`#/programs/${item.programId}`}
-          className="inline-flex items-center gap-1 font-medium text-[var(--oxford)] hover:underline"
-        >
-          Programme <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-        </a>
-      </div>
-    </article>
-  );
-}
+    <article className="h-full">
+      <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col p-5">
+        <div className="flex items-start justify-between gap-3">
+          <a
+            href={`#/programs/${item.programId}`}
+            className="text-base font-semibold leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+          >
+            {item.name}
+          </a>
+          <MatchPill score={item.matchScore} />
+        </div>
 
-function ResearchCard({ item }: { item: RecommendedResearchDto }) {
-  return (
-    <article className="rounded border border-[var(--rule)] bg-[var(--paper-raised)] p-3.5">
-      <div className="flex items-start justify-between gap-2">
-        <a
-          href={`#/research/${item.projectId}`}
-          className="serif text-sm font-semibold leading-snug hover:text-[var(--gold)]"
-        >
-          {item.title}
-        </a>
-        <MatchScoreBadge score={item.matchScore} />
-      </div>
-      <div className="mt-1 text-xs text-[var(--ink-soft)]">
-        {[item.lab, item.field].filter(Boolean).join(" · ") || "Active Research"}
-      </div>
-      <p className="mt-2 !text-xs leading-relaxed text-[var(--ink-soft)]">{item.reason}</p>
-      <KeywordChips keywords={item.matchedKeywords} />
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--rule)] pt-2.5 text-[11px]">
-        <span className="text-[var(--ink-soft)]">
-          {item.piName && item.piUserId ? (
-            <a href={`#/faculty/${item.piUserId}`} className="underline underline-offset-2 hover:text-[var(--gold)]">
-              {item.piName}
+        {details && <div className="mt-1 text-xs font-medium text-[var(--ink-faint)]">{details}</div>}
+
+        <p className="mt-2.5 line-clamp-2 text-xs leading-relaxed text-[var(--ink-soft)]">
+          {humanizeReason(item.reason, personalized)}
+        </p>
+
+        <KeywordPills keywords={item.matchedKeywords} />
+
+        <div className="mt-auto pt-4">
+          <div className="flex items-center justify-between gap-2 border-t border-[var(--rule)] pt-3 text-xs">
+            <span className="tabular text-[var(--ink-faint)]">
+              {item.deadline ? `Due ${fmtDate(item.deadline)}` : item.duration ?? item.tuition ?? "Rolling admissions"}
+            </span>
+            <a
+              href={`#/programs/${item.programId}`}
+              className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--oxford)] hover:underline"
+            >
+              <span>View program</span>
+              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
             </a>
-          ) : (
-            item.piName ?? (item.openings != null ? `${item.openings} openings` : "Open collaboration")
-          )}
-        </span>
-        <a
-          href={`#/research/${item.projectId}`}
-          className="inline-flex items-center gap-1 font-medium text-[var(--oxford)] hover:underline"
-        >
-          Inspect project <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-        </a>
-      </div>
+          </div>
+        </div>
+      </BezelCard>
     </article>
   );
 }
 
-function ProfessorCard({ item }: { item: RecommendedProfessorDto }) {
+function ResearchCard({
+  item,
+  personalized,
+}: {
+  item: RecommendedResearchDto;
+  personalized: boolean;
+}) {
+  const details = [item.lab, item.field].filter(Boolean).join(" · ") || "Active research";
   return (
-    <article className="rounded border border-[var(--rule)] bg-[var(--paper-raised)] p-3.5">
-      <div className="flex items-start justify-between gap-2">
-        <a
-          href={`#/faculty/${item.userId}`}
-          className="serif text-sm font-semibold leading-snug hover:text-[var(--gold)]"
-        >
-          {item.fullName}
-        </a>
-        <MatchScoreBadge score={item.matchScore} />
-      </div>
-      <div className="mt-1 text-xs text-[var(--ink-soft)]">
-        {[item.department, item.labName].filter(Boolean).join(" · ") || item.expertise || "Faculty Researcher"}
-      </div>
-      <p className="mt-2 !text-xs leading-relaxed text-[var(--ink-soft)]">{item.reason}</p>
-      <KeywordChips keywords={item.matchedKeywords} />
-      <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--rule)] pt-2.5 text-[11px]">
-        <span className="font-mono text-[var(--ink-faint)] tabular">
-          {item.activeProjectCount} active {item.activeProjectCount === 1 ? "project" : "projects"}
-        </span>
-        <a
-          href={`#/faculty/${item.userId}`}
-          className="inline-flex items-center gap-1 font-medium text-[var(--oxford)] hover:underline"
-        >
-          Faculty hub <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-        </a>
-      </div>
+    <article className="h-full">
+      <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col p-5">
+        <div className="flex items-start justify-between gap-3">
+          <a
+            href={`#/research/${item.projectId}`}
+            className="text-base font-semibold leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+          >
+            {item.title}
+          </a>
+          <MatchPill score={item.matchScore} />
+        </div>
+
+        <div className="mt-1 text-xs font-medium text-[var(--ink-faint)]">{details}</div>
+
+        <p className="mt-2.5 line-clamp-2 text-xs leading-relaxed text-[var(--ink-soft)]">
+          {humanizeReason(item.reason, personalized)}
+        </p>
+
+        <KeywordPills keywords={item.matchedKeywords} />
+
+        <div className="mt-auto pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--rule)] pt-3 text-xs">
+            <span className="text-[var(--ink-soft)]">
+              {item.piName && item.piUserId ? (
+                <a
+                  href={`#/faculty/${item.piUserId}`}
+                  className="font-medium underline-offset-2 hover:text-[var(--oxford)] hover:underline"
+                >
+                  {item.piName}
+                </a>
+              ) : (
+                item.piName ?? (item.openings != null ? `${item.openings} openings` : "Open lab")
+              )}
+            </span>
+            <a
+              href={`#/research/${item.projectId}`}
+              className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--oxford)] hover:underline"
+            >
+              <span>View project</span>
+              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
+            </a>
+          </div>
+        </div>
+      </BezelCard>
+    </article>
+  );
+}
+
+function ProfessorCard({
+  item,
+  personalized,
+}: {
+  item: RecommendedProfessorDto;
+  personalized: boolean;
+}) {
+  const details =
+    [item.department, item.labName].filter(Boolean).join(" · ") || item.expertise || "Faculty mentor";
+  return (
+    <article className="h-full">
+      <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col p-5">
+        <div className="flex items-start justify-between gap-3">
+          <a
+            href={`#/faculty/${item.userId}`}
+            className="text-base font-semibold leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+          >
+            {item.fullName}
+          </a>
+          <MatchPill score={item.matchScore} />
+        </div>
+
+        <div className="mt-1 text-xs font-medium text-[var(--ink-faint)]">{details}</div>
+
+        <p className="mt-2.5 line-clamp-2 text-xs leading-relaxed text-[var(--ink-soft)]">
+          {humanizeReason(item.reason, personalized)}
+        </p>
+
+        <KeywordPills keywords={item.matchedKeywords} />
+
+        <div className="mt-auto pt-4">
+          <div className="flex items-center justify-between gap-2 border-t border-[var(--rule)] pt-3 text-xs">
+            <span className="tabular text-[var(--ink-faint)]">
+              {item.activeProjectCount} active {item.activeProjectCount === 1 ? "project" : "projects"}
+            </span>
+            <a
+              href={`#/faculty/${item.userId}`}
+              className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--oxford)] hover:underline"
+            >
+              <span>View profile</span>
+              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
+            </a>
+          </div>
+        </div>
+      </BezelCard>
     </article>
   );
 }
