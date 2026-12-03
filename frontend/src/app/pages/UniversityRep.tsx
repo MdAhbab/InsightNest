@@ -1,35 +1,50 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ArrowUpRight,
   Award,
   Building2,
   Calendar,
   ClipboardCheck,
+  ExternalLink,
+  FileText,
   GraduationCap,
   Mail,
+  MessageSquare,
+  Pencil,
   Plus,
   Search,
+  UserCheck,
 } from "lucide-react";
-import { PageIntro } from "../components/PageIntro";
-import { SplitFlap } from "../components/SplitFlap";
 import { ActionDrawer, Confirm, DField, DGrid, DSection } from "../components/ActionDrawer";
+import {
+  getAcademicInitials,
+  InstitutionTag,
+  ScrollableTabRow,
+} from "../components/AcademicPrimitives";
+import { BezelCard, CleanEmptyState, PillButton } from "../components/DesignPrimitives";
 import { useToast } from "../components/Toast";
 import { useSession } from "../providers/SessionProvider";
 import { ApiError } from "../api/client";
-import { fmtDate, fmtMoney, statusLabel } from "../api/format";
-import { BezelCard, CleanEmptyState, PillButton } from "../components/DesignPrimitives";
+import { fmtDate, fmtDateTimeRange, fmtMoney, statusLabel } from "../api/format";
 import {
   programsList,
   programsCreate,
   programsUpdate,
+  programsArchive,
   scholarshipsList,
   scholarshipsCreate,
   scholarshipsUpdate,
+  scholarshipsArchive,
   webinarsList,
   webinarsCreate,
+  webinarsUpdate,
   messagesList,
   messagesGet,
   messagesReply,
   universitiesList,
+  universitiesGet,
+  universitiesUpdate,
+  usersPatchMyInstitution,
   programApplicationsAll,
   programApplicationReview,
   scholarshipApplicationsAll,
@@ -55,30 +70,59 @@ const TABS = [
 
 type TabKey = (typeof TABS)[number]["k"];
 
-const INST_KEY = "insightnest.rep.institution";
-type InstProfile = {
-  name: string;
-  founded: string;
-  contact: string;
-  description: string;
-  accepting: boolean;
-};
-const DEFAULT_INST: InstProfile = {
-  name: "",
-  founded: "",
-  contact: "",
-  description: "",
-  accepting: true,
-};
-function loadInst(): InstProfile {
-  try {
-    return JSON.parse(localStorage.getItem(INST_KEY) ?? "null") ?? DEFAULT_INST;
-  } catch {
-    return DEFAULT_INST;
-  }
-}
-function saveInst(v: InstProfile) {
-  localStorage.setItem(INST_KEY, JSON.stringify(v));
+const DEGREE_TYPE_OPTIONS = [
+  "Undergraduate",
+  "Graduate",
+  "BSc",
+  "BA",
+  "BBA",
+  "BEng",
+  "MSc",
+  "MA",
+  "MEng",
+  "MBA",
+  "MPH",
+  "MPhil",
+  "LLM",
+  "PhD",
+  "Postdoctoral",
+];
+
+const CURRENCY_OPTIONS = ["USD", "BDT", "GBP", "EUR", "CHF", "CAD", "AUD", "JPY", "SGD"];
+
+const SCHOLARSHIP_LEVEL_OPTIONS = [
+  "Undergraduate",
+  "Graduate",
+  "Master's",
+  "Masters",
+  "MBA",
+  "MPH",
+  "PhD",
+  "Postdoctoral",
+  "All",
+];
+
+const COUNTRY_OPTIONS = [
+  "Bangladesh",
+  "United Kingdom",
+  "United States",
+  "Switzerland",
+  "Germany",
+  "Netherlands",
+  "Sweden",
+  "Japan",
+  "Canada",
+  "Australia",
+  "France",
+  "Belgium",
+  "Ireland",
+  "Singapore",
+];
+
+function withOption(base: string[], current?: string | null): string[] {
+  const trimmed = current?.trim();
+  if (!trimmed || base.includes(trimmed)) return base;
+  return [trimmed, ...base];
 }
 
 function safeDate(iso?: string | null): string {
@@ -87,6 +131,55 @@ function safeDate(iso?: string | null): string {
 
 function safeMoney(amount?: number | null, currency?: string | null): string {
   return amount != null ? fmtMoney(amount, currency) : "Not listed";
+}
+
+function toDateInput(iso?: string | null): string {
+  if (!iso) return "";
+  return iso.slice(0, 10);
+}
+
+function toDateTimeLocalInput(iso?: string | null): string {
+  if (!iso) return "";
+  const trimmed = iso.trim();
+  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/);
+  if (match) return `${match[1]}T${match[2]}`;
+  return "";
+}
+
+function toBackendLocalDateTime(localVal?: string | null): string | undefined {
+  if (!localVal || !localVal.trim()) return undefined;
+  const cleaned = localVal.trim().replace(/Z$/i, "");
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(cleaned)) {
+    return `${cleaned}:00`;
+  }
+  return cleaned;
+}
+
+function formatDeskHeading(uniName?: string | null): string {
+  if (!uniName || !uniName.trim()) return "Institutional Admissions Desk";
+  const lower = uniName.toLowerCase();
+  if (lower.includes("bangladesh university of engineering and technology") || lower === "buet") {
+    return "BUET Admissions Desk";
+  }
+  if (lower.includes("rajshahi university of engineering") || lower === "ruet") {
+    return "RUET Admissions Desk";
+  }
+  if (lower.includes("khulna university of engineering") || lower === "kuet") {
+    return "KUET Admissions Desk";
+  }
+  if (lower.includes("chittagong university of engineering") || lower === "cuet") {
+    return "CUET Admissions Desk";
+  }
+  return `${uniName} Admissions Desk`;
+}
+
+function resolveOtherParty(c: ConversationDto, myUserId?: number): { id: number; fullName: string } | null {
+  if (c.otherParty) return c.otherParty;
+  if (myUserId != null) {
+    if (c.initiator && c.initiator.id !== myUserId) return c.initiator;
+    if (c.recipient && c.recipient.id !== myUserId) return c.recipient;
+  }
+  return c.initiator ?? c.recipient ?? null;
 }
 
 function Skeleton({ lines = 3 }: { lines?: number }) {
@@ -124,7 +217,7 @@ function statusPillStyle(status: string): { color: string; background: string } 
       background: "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
     };
   }
-  if (status === "REJECTED") {
+  if (status === "REJECTED" || status === "WITHDRAWN") {
     return {
       color: "var(--oxblood)",
       background: "color-mix(in srgb, var(--oxblood) 12%, var(--paper-raised))",
@@ -144,21 +237,57 @@ function statusPillStyle(status: string): { color: string; background: string } 
 
 export default function UniversityRep() {
   const toast = useToast();
-  const { session } = useSession();
+  const { session, refreshSession } = useSession();
   const [tab, setTab] = useState<TabKey>("programs");
+
+  const assignedUniId = session.user?.representedUniversityId ?? null;
+  const assignedUniName = session.user?.representedUniversityName ?? null;
+  const isAdmin = session.role === "Admin";
+
+  const [unis, setUnis] = useState<UniversityDto[]>([]);
+  const [scopeUniId, setScopeUniId] = useState<number | null>(assignedUniId);
+  const [assignPickId, setAssignPickId] = useState<string>("");
+  const [assigning, setAssigning] = useState(false);
 
   const [programTotal, setProgramTotal] = useState(0);
   const [scholarshipTotal, setScholarshipTotal] = useState(0);
   const [unreadCount, setUnreadCount] = useState(0);
   const [liveApps, setLiveApps] = useState<number | null>(null);
 
+  // Keep scope synced when session loads/changes representedUniversityId
+  useEffect(() => {
+    setScopeUniId(assignedUniId);
+  }, [assignedUniId]);
+
+  // Load university catalogue for scope bar, programme drawers, and institution assignment
+  useEffect(() => {
+    universitiesList({ size: 100, includeArchived: true })
+      .then((d) => setUnis(d.content))
+      .catch(() => {});
+  }, []);
+
+  const scopedUniversity = useMemo(
+    () => (scopeUniId != null ? unis.find((u) => u.id === scopeUniId) ?? null : null),
+    [scopeUniId, unis]
+  );
+
+  const activeUniName =
+    scopedUniversity?.name ??
+    (scopeUniId != null && scopeUniId === assignedUniId ? assignedUniName : null);
+
   const refreshCounts = useCallback(() => {
-    programsList({ size: 1 })
+    programsList({
+      size: 1,
+      includeArchived: true,
+      universityId: scopeUniId ?? undefined,
+    })
       .then((d) => setProgramTotal(d.page.totalElements))
       .catch(() => {});
-    scholarshipsList({ size: 1 })
+
+    scholarshipsList({ size: 1, includeArchived: true })
       .then((d) => setScholarshipTotal(d.page.totalElements))
       .catch(() => {});
+
     messagesList({ page: 0, size: 50 })
       .then((d) => {
         const total = d.content.reduce((s, c) => s + (c.unreadCount ?? 0), 0);
@@ -167,7 +296,7 @@ export default function UniversityRep() {
       .catch(() => {});
 
     Promise.allSettled([
-      programApplicationsAll({ size: 1 }),
+      programApplicationsAll({ size: 1, universityId: scopeUniId ?? undefined }),
       scholarshipApplicationsAll({ size: 1 }),
     ]).then(([progRes, scholRes]) => {
       const progCount = progRes.status === "fulfilled" ? progRes.value.page.totalElements : null;
@@ -178,70 +307,255 @@ export default function UniversityRep() {
         setLiveApps((progCount ?? 0) + (scholCount ?? 0));
       }
     });
-  }, []);
+  }, [scopeUniId]);
 
   useEffect(() => {
     refreshCounts();
   }, [refreshCounts]);
 
-  const repName = session.name ? session.name.split(" ").slice(-1)[0] : "Representative";
+  const handleAssignInstitution = async () => {
+    if (!assignPickId) {
+      toast("Select your institution from the list first.", "info");
+      return;
+    }
+    setAssigning(true);
+    try {
+      const uniId = Number(assignPickId);
+      await usersPatchMyInstitution({ universityId: uniId });
+      await refreshSession();
+      setScopeUniId(uniId);
+      toast("Assigned institution to your representative account.", "ok");
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Could not update institution assignment.", "err");
+    } finally {
+      setAssigning(false);
+    }
+  };
+
+  const deskHeading = formatDeskHeading(activeUniName);
+  const avatarInitials = getAcademicInitials(session.name);
 
   return (
-    <>
-      <PageIntro
-        index="Institutional Desk"
-        kicker="University Representative Portal"
-        title={<>The {repName} desk.</>}
-        lede={`Managing ${programTotal} programmes, ${scholarshipTotal} scholarships, and ${unreadCount} unread candidate enquiries.`}
-      />
+    <main id="main-content" className="min-w-0 pb-24">
+      {/* Editorial Institution-Aware Masthead + Scope Bar */}
+      <section className="mx-auto max-w-[1280px] px-5 pt-24 pb-6 sm:px-8 sm:pt-28">
+        <div className="surface-academic-aura rounded-[26px] border border-[var(--rule-strong)] p-6 sm:p-8">
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="inline-flex items-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-medium text-[var(--oxford)]">
+                  University Representative Portal
+                </span>
+                {scopeUniId != null ? (
+                  <span className="font-mono text-xs text-[var(--moss)]">
+                    Scoped to institution
+                  </span>
+                ) : (
+                  <span className="font-mono text-xs text-[var(--ink-faint)]">
+                    All catalogue view
+                  </span>
+                )}
+              </div>
 
-      <section className="mx-auto grid max-w-[1280px] grid-cols-12 gap-6 px-5 pb-24 sm:px-8 md:gap-8">
+              <h1 className="editorial-display mt-3 text-3xl text-[var(--ink)] sm:text-5xl">
+                {deskHeading}
+              </h1>
+
+              <p className="mt-3 max-w-[62ch] !text-sm leading-relaxed text-[var(--ink-soft)] sm:!text-base">
+                Managing{" "}
+                <span className="font-mono font-semibold tabular-nums text-[var(--ink)]">
+                  {programTotal}
+                </span>{" "}
+                {programTotal === 1 ? "programme" : "programmes"},{" "}
+                <span className="font-mono font-semibold tabular-nums text-[var(--ink)]">
+                  {scholarshipTotal}
+                </span>{" "}
+                {scholarshipTotal === 1 ? "scholarship" : "scholarships"}, and{" "}
+                <span className="font-mono font-semibold tabular-nums text-[var(--ink)]">
+                  {unreadCount}
+                </span>{" "}
+                unread candidate {unreadCount === 1 ? "enquiry" : "enquiries"}.
+              </p>
+            </div>
+
+            {activeUniName && (
+              <InstitutionTag
+                name={activeUniName}
+                subtitle={
+                  scopedUniversity
+                    ? [scopedUniversity.city, scopedUniversity.country].filter(Boolean).join(", ")
+                    : "Assigned institution"
+                }
+                universityId={scopeUniId}
+                className="shrink-0 self-start lg:self-end"
+              />
+            )}
+          </div>
+
+          {/* Institution Scope Bar */}
+          <div className="mt-6 flex flex-col gap-3 border-t border-[var(--rule)] pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            {assignedUniId == null && !isAdmin ? (
+              <div className="flex flex-1 flex-col gap-2.5 sm:flex-row sm:items-center">
+                <span className="text-xs font-semibold text-[var(--ink)]">
+                  No institution assigned yet:
+                </span>
+                <select
+                  aria-label="Choose your represented university"
+                  value={assignPickId}
+                  onChange={(e) => setAssignPickId(e.target.value)}
+                  className="min-h-10 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-4 text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
+                >
+                  <option value="">Select your university...</option>
+                  {unis.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} ({u.country})
+                    </option>
+                  ))}
+                </select>
+                <PillButton
+                  variant="accent"
+                  withIcon={false}
+                  disabled={assigning || !assignPickId}
+                  onClick={handleAssignInstitution}
+                  className="!py-2 !px-4 !text-xs"
+                >
+                  {assigning ? "Assigning..." : "Bind institution"}
+                </PillButton>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+                  Desk Scope
+                </span>
+                {assignedUniId != null && (
+                  <div className="inline-flex items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1">
+                    <button
+                      type="button"
+                      onClick={() => setScopeUniId(assignedUniId)}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                        scopeUniId === assignedUniId
+                          ? "bg-[var(--paper-elevated)] text-[var(--ink)] ring-1 ring-[var(--rule-strong)]"
+                          : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      My institution
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScopeUniId(null)}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                        scopeUniId === null
+                          ? "bg-[var(--paper-elevated)] text-[var(--ink)] ring-1 ring-[var(--rule-strong)]"
+                          : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      All catalogue
+                    </button>
+                  </div>
+                )}
+
+                {(isAdmin || assignedUniId == null) && unis.length > 0 && (
+                  <select
+                    aria-label="Filter admissions desk by university"
+                    value={scopeUniId ?? ""}
+                    onChange={(e) =>
+                      setScopeUniId(e.target.value ? Number(e.target.value) : null)
+                    }
+                    className="min-h-9 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
+                  >
+                    <option value="">All catalogue universities</option>
+                    {unis.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <a
+                href="#/settings"
+                className="font-semibold text-[var(--ink-soft)] hover:text-[var(--oxford)]"
+              >
+                Account settings
+              </a>
+              {scopeUniId != null && (
+                <a
+                  href={`#/universities/${scopeUniId}`}
+                  className="inline-flex items-center gap-1 font-semibold text-[var(--oxford)] hover:underline"
+                >
+                  Public institution page
+                  <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="mx-auto grid max-w-[1280px] grid-cols-12 gap-6 px-5 sm:px-8 md:gap-8">
         <aside className="sticky-rail col-span-12 space-y-5 lg:col-span-3">
           <BezelCard innerClassName="p-5">
             <div className="flex items-center gap-3.5">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--paper-deep)] text-lg font-bold text-[var(--oxford)]">
-                {session.initial}
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[color-mix(in_srgb,var(--oxford)_22%,var(--rule))] bg-[var(--paper-deep)] font-mono text-base font-bold text-[var(--oxford)]">
+                {avatarInitials}
               </div>
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold text-[var(--ink)]">{session.name}</div>
-                <div className="truncate text-xs text-[var(--ink-faint)]">University Representative</div>
+                <div className="truncate text-xs text-[var(--ink-faint)]">
+                  {activeUniName || "University Representative"}
+                </div>
               </div>
             </div>
             <div className="mt-4 flex items-center justify-between border-t border-[var(--rule)] pt-3">
-              <span className="inline-flex items-center rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-semibold text-[var(--oxford)]">
+              <span className="inline-flex items-center rounded-full bg-[var(--paper-deep)] px-3 py-1 font-mono text-[11px] font-semibold text-[var(--oxford)]">
                 Admissions Desk
               </span>
               <a
-                href="#/settings"
+                href="#/messages"
                 className="text-xs font-semibold text-[var(--ink-soft)] hover:text-[var(--oxford)]"
               >
-                Settings
+                Inbox ({unreadCount})
               </a>
             </div>
           </BezelCard>
 
-          <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto pb-1 lg:hidden">
-            {TABS.map(({ k, label, Icon }) => {
-              const active = k === tab;
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setTab(k)}
-                  className="inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-all"
-                  style={{
-                    background: active ? "var(--ink)" : "var(--paper-raised)",
-                    color: active ? "var(--paper)" : "var(--ink-soft)",
-                    boxShadow: active ? "none" : "inset 0 0 0 1px var(--rule-strong)",
-                  }}
-                >
-                  <Icon className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
+          {/* Mobile <ScrollableTabRow> */}
+          <div className="lg:hidden">
+            <div className="max-w-full rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1.5">
+              <ScrollableTabRow ariaLabel="Representative portal sections">
+                {TABS.map(({ k, label, Icon }) => {
+                  const active = k === tab;
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      data-active={active ? "true" : undefined}
+                      onClick={() => setTab(k)}
+                      className={`inline-flex min-h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-4 py-1.5 text-xs font-semibold transition-all ${
+                        active
+                          ? "bg-[var(--paper-elevated)] text-[var(--ink)] ring-1 ring-[var(--rule-strong)]"
+                          : "text-[var(--ink-soft)] hover:bg-[var(--paper-raised)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      <Icon
+                        className={`h-3.5 w-3.5 shrink-0 ${active ? "text-[var(--oxford)]" : ""}`}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </ScrollableTabRow>
+            </div>
           </div>
 
+          {/* Desktop Sidebar Navigation */}
           <BezelCard className="hidden lg:block" innerClassName="p-2.5">
             <nav aria-label="Representative portal sections" className="space-y-1">
               {TABS.map(({ k, label, Icon }) => {
@@ -254,7 +568,7 @@ export default function UniversityRep() {
                     className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition-all"
                     style={{
                       background: active
-                        ? "color-mix(in srgb, var(--oxford) 10%, var(--paper-raised))"
+                        ? "color-mix(in srgb, var(--oxford) 11%, var(--paper-raised))"
                         : "transparent",
                       color: active ? "var(--oxford)" : "var(--ink-soft)",
                     }}
@@ -262,8 +576,13 @@ export default function UniversityRep() {
                     <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                     <span className="flex-1 truncate">{label}</span>
                     {k === "applications" && liveApps != null && liveApps > 0 && (
-                      <span className="rounded-full bg-[var(--oxford)] px-2 py-0.5 text-[11px] font-semibold text-[var(--primary-foreground)]">
+                      <span className="rounded-full bg-[var(--oxford)] px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white">
                         {liveApps}
+                      </span>
+                    )}
+                    {k === "enquiries" && unreadCount > 0 && (
+                      <span className="rounded-full bg-[var(--moss)] px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white">
+                        {unreadCount}
                       </span>
                     )}
                   </button>
@@ -273,59 +592,86 @@ export default function UniversityRep() {
           </BezelCard>
         </aside>
 
-        <div className="col-span-12 space-y-8 lg:col-span-9">
+        <div className="col-span-12 min-w-0 space-y-6 lg:col-span-9">
+          {/* Crisp font-mono tabular-nums KPI Row (No SplitFlap) */}
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             {[
-              { l: "Programmes", n: programTotal, p: 2 },
-              { l: "Scholarships", n: scholarshipTotal, p: 2 },
-              { l: "Unread enquiries", n: unreadCount, p: 2 },
-            ].map((s) => (
-              <BezelCard key={s.l} innerClassName="p-5">
-                <div className="text-xs font-medium text-[var(--ink-soft)]">{s.l}</div>
-                <div
-                  className="tabular mt-3 text-3xl font-bold tracking-tight text-[var(--ink)] sm:text-4xl"
-                  style={{ lineHeight: 1 }}
-                >
-                  <SplitFlap value={s.n} pad={s.p} />
+              { label: "Programmes", value: programTotal, hint: scopeUniId ? "Scoped" : "All" },
+              { label: "Scholarships", value: scholarshipTotal, hint: "Catalogue" },
+              { label: "Unread enquiries", value: unreadCount, hint: "Direct messages" },
+              {
+                label: "Live applications",
+                value: liveApps,
+                hint: scopeUniId ? "Scoped + awards" : "Platform queue",
+              },
+            ].map((kpi) => (
+              <BezelCard key={kpi.label} innerClassName="p-4 sm:p-5">
+                <div className="text-xs font-medium text-[var(--ink-soft)]">{kpi.label}</div>
+                <div className="mt-2.5 font-mono text-3xl font-semibold leading-none tracking-tight tabular-nums text-[var(--ink)] sm:text-4xl">
+                  {kpi.value !== null ? kpi.value.toLocaleString() : "N/A"}
                 </div>
+                <div className="mt-1.5 font-mono text-[11px] text-[var(--ink-faint)]">{kpi.hint}</div>
               </BezelCard>
             ))}
-            <BezelCard innerClassName="p-5">
-              <div className="text-xs font-medium text-[var(--ink-soft)]">Live applications</div>
-              <div
-                className="tabular mt-3 text-3xl font-bold tracking-tight text-[var(--ink)] sm:text-4xl"
-                style={{ lineHeight: 1 }}
-              >
-                {liveApps !== null ? (
-                  <SplitFlap value={liveApps} pad={2} />
-                ) : (
-                  <span className="text-2xl text-[var(--ink-faint)]">N/A</span>
-                )}
-              </div>
-            </BezelCard>
           </div>
 
-          {tab === "programs" && <ProgramsTab toast={toast} onChanged={refreshCounts} />}
-          {tab === "scholarships" && <ScholarshipsTab toast={toast} onChanged={refreshCounts} />}
-          {tab === "applications" && <ApplicationsReviewTab toast={toast} onChanged={refreshCounts} />}
+          {tab === "programs" && (
+            <ProgramsTab
+              toast={toast}
+              unis={unis}
+              scopeUniId={scopeUniId}
+              onChanged={refreshCounts}
+            />
+          )}
+          {tab === "scholarships" && (
+            <ScholarshipsTab toast={toast} onChanged={refreshCounts} />
+          )}
+          {tab === "applications" && (
+            <ApplicationsReviewTab
+              toast={toast}
+              scopeUniId={scopeUniId}
+              onChanged={refreshCounts}
+            />
+          )}
           {tab === "events" && <EventsTab toast={toast} />}
-          {tab === "enquiries" && <EnquiriesTab toast={toast} />}
-          {tab === "profile" && <InstitutionSection toast={toast} />}
+          {tab === "enquiries" && (
+            <EnquiriesTab toast={toast} myUserId={session.user?.id} onRead={refreshCounts} />
+          )}
+          {tab === "profile" && (
+            <InstitutionSection
+              toast={toast}
+              unis={unis}
+              scopeUniId={scopeUniId}
+              assignedUniId={assignedUniId}
+              isAdmin={isAdmin}
+              onAssigned={async (uniId) => {
+                await refreshSession();
+                setScopeUniId(uniId);
+              }}
+              onUpdated={(updated) => {
+                setUnis((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+              }}
+            />
+          )}
         </div>
       </section>
-    </>
+    </main>
   );
 }
 
-// Live Applications Review Tab (Program + Scholarship applications)
+// ─── Applications Review Tab ──────────────────────────────────────────────────
+
 function ApplicationsReviewTab({
   toast,
+  scopeUniId,
   onChanged,
 }: {
   toast: ReturnType<typeof useToast>;
+  scopeUniId: number | null;
   onChanged: () => void;
 }) {
   const [kind, setKind] = useState<"programs" | "scholarships">("programs");
+  const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [progApps, setProgApps] = useState<ProgramApplicationDto[]>([]);
   const [scholApps, setScholApps] = useState<ScholarshipApplicationDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -342,13 +688,21 @@ function ApplicationsReviewTab({
     setError("");
     setRestricted(false);
     try {
+      const st = statusFilter === "ALL" ? undefined : statusFilter;
       const [pRes, sRes] = await Promise.allSettled([
-        programApplicationsAll({ page: 0, size: 50 }),
-        scholarshipApplicationsAll({ page: 0, size: 50 }),
+        programApplicationsAll({
+          page: 0,
+          size: 50,
+          universityId: scopeUniId ?? undefined,
+          status: st,
+        }),
+        scholarshipApplicationsAll({ page: 0, size: 50, status: st }),
       ]);
 
-      const p403 = pRes.status === "rejected" && pRes.reason instanceof ApiError && pRes.reason.status === 403;
-      const s403 = sRes.status === "rejected" && sRes.reason instanceof ApiError && sRes.reason.status === 403;
+      const p403 =
+        pRes.status === "rejected" && pRes.reason instanceof ApiError && pRes.reason.status === 403;
+      const s403 =
+        sRes.status === "rejected" && sRes.reason instanceof ApiError && sRes.reason.status === 403;
 
       if (p403 && s403) {
         setRestricted(true);
@@ -373,7 +727,7 @@ function ApplicationsReviewTab({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [scopeUniId, statusFilter]);
 
   useEffect(() => {
     load();
@@ -387,7 +741,7 @@ function ApplicationsReviewTab({
         status,
         notes: notes.trim() || undefined,
       });
-      toast(`Programme application marked ${statusLabel(status).toLowerCase()}`, "ok");
+      toast(`Programme application marked ${statusLabel(status).toLowerCase()}.`, "ok");
       setSelectedProg(null);
       setNotes("");
       await load();
@@ -407,7 +761,7 @@ function ApplicationsReviewTab({
         status,
         notes: notes.trim() || undefined,
       });
-      toast(`Scholarship application marked ${statusLabel(status).toLowerCase()}`, "ok");
+      toast(`Scholarship application marked ${statusLabel(status).toLowerCase()}.`, "ok");
       setSelectedSchol(null);
       setNotes("");
       await load();
@@ -419,50 +773,103 @@ function ApplicationsReviewTab({
     }
   };
 
+  const renderDocLink = (docPath?: string) => {
+    if (!docPath?.trim()) return null;
+    const isUrl = /^https?:\/\//i.test(docPath.trim());
+    return isUrl ? (
+      <a
+        href={docPath.trim()}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3 py-1.5 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
+      >
+        <FileText className="h-3.5 w-3.5" strokeWidth={1.75} />
+        <span>Open supporting document</span>
+        <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
+      </a>
+    ) : (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] px-3 py-1 font-mono text-xs text-[var(--ink)]">
+        <FileText className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+        <span>{docPath}</span>
+      </span>
+    );
+  };
+
   return (
     <BezelCard>
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--rule)] pb-4">
         <div>
-          <h2 className="!text-xl !font-bold text-[var(--ink)]">Application review queue</h2>
+          <h2 className="serif !text-xl font-medium text-[var(--ink)]">Application review queue</h2>
           <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">
-            Approve, request additional details, or decline incoming programme and scholarship applications.
+            Review academic summaries, supporting documents, and applicant dossiers before issuing decisions.
           </p>
         </div>
 
-        <div className="inline-flex gap-1 rounded-full bg-[var(--paper-deep)] p-1">
+        <div className="inline-flex gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1">
           <button
             type="button"
             onClick={() => setKind("programs")}
-            className="rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all"
-            style={{
-              background: kind === "programs" ? "var(--paper-raised)" : "transparent",
-              color: kind === "programs" ? "var(--ink)" : "var(--ink-soft)",
-              boxShadow: kind === "programs" ? "var(--bezel-shadow)" : "none",
-            }}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+              kind === "programs"
+                ? "bg-[var(--paper-elevated)] text-[var(--ink)] ring-1 ring-[var(--rule-strong)]"
+                : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+            }`}
           >
             Programmes ({progApps.length})
           </button>
           <button
             type="button"
             onClick={() => setKind("scholarships")}
-            className="rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all"
-            style={{
-              background: kind === "scholarships" ? "var(--paper-raised)" : "transparent",
-              color: kind === "scholarships" ? "var(--ink)" : "var(--ink-soft)",
-              boxShadow: kind === "scholarships" ? "var(--bezel-shadow)" : "none",
-            }}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+              kind === "scholarships"
+                ? "bg-[var(--paper-elevated)] text-[var(--ink)] ring-1 ring-[var(--rule-strong)]"
+                : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+            }`}
           >
             Scholarships ({scholApps.length})
           </button>
         </div>
       </header>
 
+      {/* Status Filter Pills */}
+      <div className="mt-4">
+        <ScrollableTabRow ariaLabel="Filter applications by status">
+          {(
+            [
+              ["ALL", "All statuses"],
+              ["PENDING", "Pending"],
+              ["NEEDS_INFO", "Needs info"],
+              ["APPROVED", "Approved"],
+              ["REJECTED", "Rejected"],
+              ["WITHDRAWN", "Withdrawn"],
+            ] as const
+          ).map(([val, label]) => {
+            const active = statusFilter === val;
+            return (
+              <button
+                key={val}
+                type="button"
+                data-active={active ? "true" : undefined}
+                onClick={() => setStatusFilter(val)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                  active
+                    ? "bg-[var(--oxford)] text-white"
+                    : "border border-[var(--rule)] bg-[var(--paper-deep)] text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </ScrollableTabRow>
+      </div>
+
       {loading && <Skeleton lines={4} />}
       {!loading && restricted && (
         <div className="py-10 text-center">
-          <h3 className="!text-base !font-semibold text-[var(--ink)]">Review access restricted</h3>
+          <h3 className="serif !text-lg font-medium text-[var(--ink)]">Review access restricted</h3>
           <p className="mx-auto mt-2 max-w-[48ch] !text-sm text-[var(--ink-soft)]">
-            Your current account role does not have permission to view institution-wide applications. Sign in with a University Representative or Administrator account to review submissions.
+            Sign in with a University Representative or Administrator account to review institutional submissions.
           </p>
         </div>
       )}
@@ -472,24 +879,44 @@ function ApplicationsReviewTab({
         <>
           {progApps.length === 0 ? (
             <p className="py-10 text-center !text-sm text-[var(--ink-soft)]">
-              No programme applications in the queue yet.
+              No programme applications match this filter.
             </p>
           ) : (
-            <ul className="divide-y divide-[var(--rule)]">
+            <ul className="mt-3 divide-y divide-[var(--rule)]">
               {progApps.map((app) => (
                 <li
                   key={app.id}
                   className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-semibold text-[var(--ink)]">
-                      {app.learner?.fullName ?? `Applicant #${app.id}`} · {app.program.name}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                      {app.learner?.id ? (
+                        <a
+                          href={`#/profile/${app.learner.id}`}
+                          className="text-[var(--oxford)] hover:underline"
+                        >
+                          {app.learner.fullName}
+                        </a>
+                      ) : (
+                        <span>{app.learner?.fullName ?? `Applicant #${app.id}`}</span>
+                      )}
+                      <span className="text-[var(--ink-faint)]">·</span>
+                      <span className="truncate">{app.program.name}</span>
                     </div>
-                    <div className="mt-0.5 text-xs text-[var(--ink-soft)]">
-                      Ref AP-{String(app.id).padStart(3, "0")} · Submitted {safeDate(app.createdAt)}
-                      {app.program.university?.name ? ` · ${app.program.university.name}` : ""}
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-[var(--ink-soft)]">
+                      <span>AP-{String(app.id).padStart(3, "0")}</span>
+                      <span>· Submitted {safeDate(app.createdAt)}</span>
+                      {app.program.university?.name && (
+                        <span className="font-sans">· {app.program.university.name}</span>
+                      )}
                     </div>
+                    {app.educationSummary && (
+                      <p className="line-clamp-1 !text-xs text-[var(--ink-soft)]">
+                        {app.educationSummary}
+                      </p>
+                    )}
                   </div>
+
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       className="rounded-full px-3 py-1 text-xs font-semibold"
@@ -497,13 +924,22 @@ function ApplicationsReviewTab({
                     >
                       {statusLabel(app.status)}
                     </span>
+                    {app.learner?.id && (
+                      <a
+                        href={`#/messages?recipientId=${app.learner.id}`}
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--rule-strong)] px-3 py-1 text-xs font-semibold text-[var(--ink-soft)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+                      >
+                        <MessageSquare className="h-3 w-3" strokeWidth={1.75} />
+                        <span>Message</span>
+                      </a>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
                         setSelectedProg(app);
                         setNotes(app.notes ?? "");
                       }}
-                      className="rounded-full border border-[var(--rule-strong)] px-3.5 py-1.5 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
+                      className="rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-1 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
                     >
                       Review
                     </button>
@@ -519,24 +955,44 @@ function ApplicationsReviewTab({
         <>
           {scholApps.length === 0 ? (
             <p className="py-10 text-center !text-sm text-[var(--ink-soft)]">
-              No scholarship applications in the queue yet.
+              No scholarship applications match this filter.
             </p>
           ) : (
-            <ul className="divide-y divide-[var(--rule)]">
+            <ul className="mt-3 divide-y divide-[var(--rule)]">
               {scholApps.map((app) => (
                 <li
                   key={app.id}
                   className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-semibold text-[var(--ink)]">
-                      {app.learner?.fullName ?? `Applicant #${app.id}`} · {app.scholarship.title}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                      {app.learner?.id ? (
+                        <a
+                          href={`#/profile/${app.learner.id}`}
+                          className="text-[var(--oxford)] hover:underline"
+                        >
+                          {app.learner.fullName}
+                        </a>
+                      ) : (
+                        <span>{app.learner?.fullName ?? `Applicant #${app.id}`}</span>
+                      )}
+                      <span className="text-[var(--ink-faint)]">·</span>
+                      <span className="truncate">{app.scholarship.title}</span>
                     </div>
-                    <div className="mt-0.5 text-xs text-[var(--ink-soft)]">
-                      Ref SC-{String(app.id).padStart(3, "0")} · Submitted {safeDate(app.createdAt)}
-                      {app.scholarship.funder ? ` · ${app.scholarship.funder}` : ""}
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-[var(--ink-soft)]">
+                      <span>SC-{String(app.id).padStart(3, "0")}</span>
+                      <span>· Submitted {safeDate(app.createdAt)}</span>
+                      {app.scholarship.funder && (
+                        <span className="font-sans">· {app.scholarship.funder}</span>
+                      )}
                     </div>
+                    {app.educationSummary && (
+                      <p className="line-clamp-1 !text-xs text-[var(--ink-soft)]">
+                        {app.educationSummary}
+                      </p>
+                    )}
                   </div>
+
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       className="rounded-full px-3 py-1 text-xs font-semibold"
@@ -544,13 +1000,22 @@ function ApplicationsReviewTab({
                     >
                       {statusLabel(app.status)}
                     </span>
+                    {app.learner?.id && (
+                      <a
+                        href={`#/messages?recipientId=${app.learner.id}`}
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--rule-strong)] px-3 py-1 text-xs font-semibold text-[var(--ink-soft)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+                      >
+                        <MessageSquare className="h-3 w-3" strokeWidth={1.75} />
+                        <span>Message</span>
+                      </a>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
                         setSelectedSchol(app);
                         setNotes(app.notes ?? "");
                       }}
-                      className="rounded-full border border-[var(--rule-strong)] px-3.5 py-1.5 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
+                      className="rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-1 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
                     >
                       Review
                     </button>
@@ -566,45 +1031,48 @@ function ApplicationsReviewTab({
       <ActionDrawer
         open={!!selectedProg}
         onClose={() => setSelectedProg(null)}
-        kicker={selectedProg ? `Programme Application AP-${String(selectedProg.id).padStart(3, "0")}` : ""}
+        kicker={
+          selectedProg ? `Programme Application AP-${String(selectedProg.id).padStart(3, "0")}` : ""
+        }
         title={selectedProg?.program.name ?? "Application"}
         footer={
           <>
-            <button
-              type="button"
+            <PillButton
+              variant="ghost"
+              withIcon={false}
               disabled={submitting}
               onClick={() => handleReviewProgram("REJECTED")}
-              className="btn-ink btn-ghost"
-              style={{ borderColor: "var(--oxblood)", color: "var(--oxblood)" }}
+              className="!border-[var(--oxblood)] !text-[var(--oxblood)]"
             >
-              <span>Reject</span>
-            </button>
-            <button
-              type="button"
+              Reject
+            </PillButton>
+            <PillButton
+              variant="ghost"
+              withIcon={false}
               disabled={submitting}
               onClick={() => handleReviewProgram("NEEDS_INFO")}
-              className="btn-ink btn-ghost"
             >
-              <span>Request info</span>
-            </button>
-            <button
-              type="button"
+              Request info
+            </PillButton>
+            <PillButton
+              variant="accent"
+              withIcon={false}
               disabled={submitting}
               onClick={() => handleReviewProgram("APPROVED")}
-              className="btn-ink btn-gold"
             >
-              <span>{submitting ? "Saving..." : "Approve"}</span>
-            </button>
+              {submitting ? "Saving..." : "Approve"}
+            </PillButton>
           </>
         }
       >
         {selectedProg && (
           <>
-            <DSection title="Applicant summary" index="01">
+            <DSection title="Applicant dossier" index="01">
               <dl className="divide-y divide-[var(--rule)] text-sm">
                 {[
                   ["Applicant", selectedProg.learner?.fullName ?? `Applicant #${selectedProg.id}`],
                   ["Programme", selectedProg.program.name],
+                  ["Institution", selectedProg.program.university?.name ?? "Not listed"],
                   ["Status", statusLabel(selectedProg.status)],
                   ["Submitted", safeDate(selectedProg.createdAt)],
                 ].map(([k, vv]) => (
@@ -614,15 +1082,48 @@ function ApplicationsReviewTab({
                   </div>
                 ))}
               </dl>
+
+              {selectedProg.learner?.id && (
+                <div className="flex flex-wrap gap-2 pt-2">
+                  <a
+                    href={`#/profile/${selectedProg.learner.id}`}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-1.5 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
+                  >
+                    <UserCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>View scholar dossier</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </a>
+                  <a
+                    href={`#/messages?recipientId=${selectedProg.learner.id}`}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>Message applicant</span>
+                  </a>
+                </div>
+              )}
             </DSection>
+
+            {(selectedProg.educationSummary || selectedProg.supportingDocumentPath) && (
+              <DSection title="Education & supporting document" index="02">
+                {selectedProg.educationSummary && (
+                  <p className="whitespace-pre-wrap !text-sm !leading-relaxed text-[var(--ink-soft)]">
+                    {selectedProg.educationSummary}
+                  </p>
+                )}
+                {renderDocLink(selectedProg.supportingDocumentPath)}
+              </DSection>
+            )}
+
             {selectedProg.statementOfPurpose && (
-              <DSection title="Statement of purpose" index="02">
+              <DSection title="Statement of purpose" index="03">
                 <p className="whitespace-pre-wrap !text-sm !leading-relaxed text-[var(--ink-soft)]">
                   {selectedProg.statementOfPurpose}
                 </p>
               </DSection>
             )}
-            <DSection title="Reviewer decision note" index="03">
+
+            <DSection title="Reviewer decision note" index="04">
               <DField
                 label="Notes for the applicant (optional)"
                 value={notes}
@@ -640,46 +1141,49 @@ function ApplicationsReviewTab({
         open={!!selectedSchol}
         onClose={() => setSelectedSchol(null)}
         kicker={
-          selectedSchol ? `Scholarship Application SC-${String(selectedSchol.id).padStart(3, "0")}` : ""
+          selectedSchol
+            ? `Scholarship Application SC-${String(selectedSchol.id).padStart(3, "0")}`
+            : ""
         }
         title={selectedSchol?.scholarship.title ?? "Scholarship Application"}
         footer={
           <>
-            <button
-              type="button"
+            <PillButton
+              variant="ghost"
+              withIcon={false}
               disabled={submitting}
               onClick={() => handleReviewScholarship("REJECTED")}
-              className="btn-ink btn-ghost"
-              style={{ borderColor: "var(--oxblood)", color: "var(--oxblood)" }}
+              className="!border-[var(--oxblood)] !text-[var(--oxblood)]"
             >
-              <span>Reject</span>
-            </button>
-            <button
-              type="button"
+              Reject
+            </PillButton>
+            <PillButton
+              variant="ghost"
+              withIcon={false}
               disabled={submitting}
               onClick={() => handleReviewScholarship("NEEDS_INFO")}
-              className="btn-ink btn-ghost"
             >
-              <span>Request info</span>
-            </button>
-            <button
-              type="button"
+              Request info
+            </PillButton>
+            <PillButton
+              variant="accent"
+              withIcon={false}
               disabled={submitting}
               onClick={() => handleReviewScholarship("APPROVED")}
-              className="btn-ink btn-gold"
             >
-              <span>{submitting ? "Saving..." : "Approve"}</span>
-            </button>
+              {submitting ? "Saving..." : "Approve"}
+            </PillButton>
           </>
         }
       >
         {selectedSchol && (
           <>
-            <DSection title="Applicant summary" index="01">
+            <DSection title="Applicant dossier" index="01">
               <dl className="divide-y divide-[var(--rule)] text-sm">
                 {[
                   ["Applicant", selectedSchol.learner?.fullName ?? `Applicant #${selectedSchol.id}`],
                   ["Scholarship", selectedSchol.scholarship.title],
+                  ["Funder", selectedSchol.scholarship.funder ?? "Not listed"],
                   ["Status", statusLabel(selectedSchol.status)],
                   ["Submitted", safeDate(selectedSchol.createdAt)],
                 ].map(([k, vv]) => (
@@ -689,15 +1193,48 @@ function ApplicationsReviewTab({
                   </div>
                 ))}
               </dl>
+
+              {selectedSchol.learner?.id && (
+                <div className="flex flex-wrap gap-2 pt-2">
+                  <a
+                    href={`#/profile/${selectedSchol.learner.id}`}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-1.5 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
+                  >
+                    <UserCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>View scholar dossier</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </a>
+                  <a
+                    href={`#/messages?recipientId=${selectedSchol.learner.id}`}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>Message applicant</span>
+                  </a>
+                </div>
+              )}
             </DSection>
+
+            {(selectedSchol.educationSummary || selectedSchol.supportingDocumentPath) && (
+              <DSection title="Education & supporting document" index="02">
+                {selectedSchol.educationSummary && (
+                  <p className="whitespace-pre-wrap !text-sm !leading-relaxed text-[var(--ink-soft)]">
+                    {selectedSchol.educationSummary}
+                  </p>
+                )}
+                {renderDocLink(selectedSchol.supportingDocumentPath)}
+              </DSection>
+            )}
+
             {selectedSchol.personalStatement && (
-              <DSection title="Personal statement" index="02">
+              <DSection title="Personal statement" index="03">
                 <p className="whitespace-pre-wrap !text-sm !leading-relaxed text-[var(--ink-soft)]">
                   {selectedSchol.personalStatement}
                 </p>
               </DSection>
             )}
-            <DSection title="Reviewer decision note" index="03">
+
+            <DSection title="Reviewer decision note" index="04">
               <DField
                 label="Notes for the applicant (optional)"
                 value={notes}
@@ -713,12 +1250,17 @@ function ApplicationsReviewTab({
   );
 }
 
-// Programmes Tab
+// ─── Programmes Tab ───────────────────────────────────────────────────────────
+
 function ProgramsTab({
   toast,
+  unis,
+  scopeUniId,
   onChanged,
 }: {
   toast: ReturnType<typeof useToast>;
+  unis: UniversityDto[];
+  scopeUniId: number | null;
   onChanged: () => void;
 }) {
   const [items, setItems] = useState<ProgramDto[]>([]);
@@ -731,14 +1273,19 @@ function ProgramsTab({
   const [confirmArchive, setConfirmArchive] = useState<{ item: ProgramDto; archive: boolean } | null>(
     null
   );
-  const [unis, setUnis] = useState<UniversityDto[]>([]);
 
   const load = useCallback(
     async (p = 0, query = q) => {
       setLoading(true);
       setError("");
       try {
-        const data = await programsList({ page: p, size: 20, q: query || undefined });
+        const data = await programsList({
+          page: p,
+          size: 20,
+          q: query || undefined,
+          universityId: scopeUniId ?? undefined,
+          includeArchived: true,
+        });
         setItems(data.content);
         setTotal(data.page.totalElements);
         setPage(p);
@@ -748,27 +1295,39 @@ function ProgramsTab({
         setLoading(false);
       }
     },
-    [q]
+    [q, scopeUniId]
   );
 
   useEffect(() => {
-    load(0, "");
-    universitiesList({ size: 100 })
-      .then((d) => setUnis(d.content))
-      .catch(() => {});
-  }, []);
+    load(0, q);
+  }, [scopeUniId]);
 
-  const handleSave = async (v: Partial<ProgramDto>) => {
+  const handleSave = async (v: Partial<ProgramDto> & { universityId?: number }) => {
+    if (!v.name?.trim()) {
+      toast("Programme title is required.", "err");
+      return;
+    }
+    if (!v.universityId) {
+      toast("Please select a university.", "err");
+      return;
+    }
+    const payload: Partial<ProgramDto> & { universityId?: number } = {
+      ...v,
+      name: v.name.trim(),
+      applicationDeadline: v.applicationDeadline ? v.applicationDeadline : null,
+      imageUrl: drawer.editing?.imageUrl ?? undefined,
+      archived: drawer.editing?.archived ?? false,
+    };
     try {
       if (drawer.editing) {
-        await programsUpdate(drawer.editing.id, v);
-        toast("Programme updated", "ok");
+        await programsUpdate(drawer.editing.id, payload);
+        toast("Programme updated.", "ok");
       } else {
-        await programsCreate(v);
-        toast("Programme created", "ok");
+        await programsCreate(payload);
+        toast("Programme created.", "ok");
       }
       setDrawer({ open: false });
-      load(page);
+      load(page, q);
       onChanged();
     } catch (e) {
       toast(e instanceof ApiError ? e.message : "Save failed.", "err");
@@ -778,13 +1337,13 @@ function ProgramsTab({
   const handleArchive = async () => {
     if (!confirmArchive) return;
     try {
-      await programsUpdate(confirmArchive.item.id, { archived: confirmArchive.archive });
+      await programsArchive(confirmArchive.item.id, confirmArchive.archive);
       toast(
-        confirmArchive.archive ? "Programme unpublished" : "Programme published",
+        confirmArchive.archive ? "Programme unpublished." : "Programme published.",
         confirmArchive.archive ? "info" : "ok"
       );
       setConfirmArchive(null);
-      load(page);
+      load(page, q);
       onChanged();
     } catch (e) {
       toast(e instanceof ApiError ? e.message : "Action failed.", "err");
@@ -795,8 +1354,10 @@ function ProgramsTab({
     <BezelCard>
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--rule)] pb-4">
         <div>
-          <h2 className="!text-xl !font-bold text-[var(--ink)]">Programmes managed</h2>
-          <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">{total} total listings</p>
+          <h2 className="serif !text-xl font-medium text-[var(--ink)]">Programmes managed</h2>
+          <p className="mt-0.5 font-mono !text-xs tabular-nums text-[var(--ink-soft)]">
+            {total} {total === 1 ? "listing" : "listings"} (including unpublished)
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-2">
@@ -822,7 +1383,7 @@ function ProgramsTab({
       </header>
 
       {loading && <Skeleton lines={4} />}
-      {!loading && error && <ErrorRetry message={error} onRetry={() => load(page)} />}
+      {!loading && error && <ErrorRetry message={error} onRetry={() => load(page, q)} />}
       {!loading && !error && items.length === 0 && (
         <p className="py-10 text-center !text-sm text-[var(--ink-soft)]">No programmes found.</p>
       )}
@@ -841,7 +1402,11 @@ function ProgramsTab({
                 {p.name}
               </a>
               <div className="mt-0.5 text-xs text-[var(--ink-soft)]">
-                {[p.type, p.university?.name, p.applicationDeadline ? `Deadline ${safeDate(p.applicationDeadline)}` : null]
+                {[
+                  p.type,
+                  p.university?.name,
+                  p.applicationDeadline ? `Deadline ${safeDate(p.applicationDeadline)}` : null,
+                ]
                   .filter(Boolean)
                   .join(" · ")}
               </div>
@@ -893,18 +1458,18 @@ function ProgramsTab({
             variant="ghost"
             withIcon={false}
             disabled={page === 0}
-            onClick={() => load(page - 1)}
+            onClick={() => load(page - 1, q)}
           >
             Previous
           </PillButton>
-          <span className="text-[var(--ink-soft)]">
+          <span className="font-mono text-[var(--ink-soft)] tabular-nums">
             Page {page + 1} of {Math.ceil(total / 20)}
           </span>
           <PillButton
             variant="ghost"
             withIcon={false}
             disabled={(page + 1) * 20 >= total}
-            onClick={() => load(page + 1)}
+            onClick={() => load(page + 1, q)}
           >
             Next
           </PillButton>
@@ -915,6 +1480,7 @@ function ProgramsTab({
         open={drawer.open}
         editing={drawer.editing}
         unis={unis}
+        defaultUniversityId={scopeUniId}
         onClose={() => setDrawer({ open: false })}
         onSave={handleSave}
       />
@@ -940,14 +1506,16 @@ function RepProgramDrawer({
   open,
   editing,
   unis,
+  defaultUniversityId,
   onClose,
   onSave,
 }: {
   open: boolean;
   editing?: ProgramDto;
   unis: UniversityDto[];
+  defaultUniversityId: number | null;
   onClose: () => void;
-  onSave: (v: Partial<ProgramDto>) => void;
+  onSave: (v: Partial<ProgramDto> & { universityId?: number }) => void;
 }) {
   const [v, setV] = useState<Partial<ProgramDto> & { universityId?: number }>({});
 
@@ -959,7 +1527,7 @@ function RepProgramDrawer({
         department: editing.department ?? "",
         duration: editing.duration ?? "",
         description: editing.description ?? "",
-        applicationDeadline: editing.applicationDeadline ?? "",
+        applicationDeadline: toDateInput(editing.applicationDeadline),
         tuition: editing.tuition ?? "",
         universityId: editing.university?.id,
       });
@@ -972,36 +1540,41 @@ function RepProgramDrawer({
         description: "",
         applicationDeadline: "",
         tuition: "",
-        universityId: undefined,
+        universityId: defaultUniversityId ?? undefined,
       });
     }
-  }, [open, editing?.id]);
+  }, [open, editing?.id, defaultUniversityId]);
 
   return (
     <ActionDrawer
       open={open}
       onClose={onClose}
       kicker={editing ? "Edit Programme" : "New Programme"}
-      title={editing ? "Editing programme" : "New programme listing"}
+      title={editing ? "Edit programme listing" : "New programme listing"}
       footer={
         <>
-          <button type="button" onClick={onClose} className="btn-ink btn-ghost">
-            <span>Cancel</span>
-          </button>
-          <button type="button" onClick={() => onSave(v)} className="btn-ink btn-gold">
-            <span>{editing ? "Save changes" : "Publish"}</span>
-          </button>
+          <PillButton variant="ghost" withIcon={false} onClick={onClose}>
+            Cancel
+          </PillButton>
+          <PillButton variant="accent" withIcon={false} onClick={() => onSave(v)}>
+            {editing ? "Save changes" : "Publish programme"}
+          </PillButton>
         </>
       }
     >
       <DSection title="Identity" index="01">
-        <DField label="Title" value={v.name ?? ""} onChange={(t) => setV({ ...v, name: t })} />
+        <DField
+          label="Title"
+          required
+          value={v.name ?? ""}
+          onChange={(t) => setV({ ...v, name: t })}
+        />
         <DGrid>
           <DField
             label="Type / Level"
             value={v.type ?? ""}
             onChange={(t) => setV({ ...v, type: t })}
-            options={["MSc", "PhD", "MA", "MEng", "BSc", "MPhil", "LLM"]}
+            options={withOption(DEGREE_TYPE_OPTIONS, v.type)}
           />
           <DField
             label="Department"
@@ -1009,13 +1582,20 @@ function RepProgramDrawer({
             onChange={(t) => setV({ ...v, department: t })}
           />
         </DGrid>
-        <div className={"field-underline " + (v.universityId ? "has-value" : "")}>
-          <label>University</label>
+        <div className="space-y-1.5">
+          <label
+            htmlFor="rep-prog-uni"
+            className="block text-[13px] font-medium text-[var(--ink-soft)]"
+          >
+            University <span className="text-[var(--oxblood)]">*</span>
+          </label>
           <select
+            id="rep-prog-uni"
             value={v.universityId ?? ""}
             onChange={(e) =>
               setV({ ...v, universityId: e.target.value ? parseInt(e.target.value, 10) : undefined })
             }
+            className="w-full rounded-xl bg-[var(--paper)] px-3.5 py-2.5 text-[16px] sm:text-sm text-[var(--ink)] ring-1 ring-[var(--rule-strong)] focus:outline-none focus:ring-2 focus:ring-[var(--oxford)]"
           >
             <option value="">Select university</option>
             {unis.map((u) => (
@@ -1026,7 +1606,8 @@ function RepProgramDrawer({
           </select>
         </div>
       </DSection>
-      <DSection title="Terms" index="02">
+
+      <DSection title="Terms & deadline" index="02">
         <DGrid>
           <DField
             label="Duration"
@@ -1038,30 +1619,32 @@ function RepProgramDrawer({
             label="Tuition"
             value={v.tuition ?? ""}
             onChange={(t) => setV({ ...v, tuition: t })}
-            placeholder="CHF 1,460/yr"
+            placeholder="BDT 45,000/yr or USD 12,000/yr"
           />
         </DGrid>
         <DField
-          label="Application deadline (YYYY-MM-DD)"
+          label="Application deadline"
+          type="date"
           value={v.applicationDeadline ?? ""}
           onChange={(t) => setV({ ...v, applicationDeadline: t })}
-          placeholder="2026-10-01"
         />
       </DSection>
+
       <DSection title="Overview" index="03">
         <DField
           label="Description"
           value={v.description ?? ""}
           onChange={(t) => setV({ ...v, description: t })}
           textarea
-          placeholder="A clear two to three sentence summary."
+          placeholder="A concise summary of degree structure, research focus, and outcomes."
         />
       </DSection>
     </ActionDrawer>
   );
 }
 
-// Scholarships Tab
+// ─── Scholarships Tab ─────────────────────────────────────────────────────────
+
 function ScholarshipsTab({
   toast,
   onChanged,
@@ -1086,7 +1669,12 @@ function ScholarshipsTab({
       setLoading(true);
       setError("");
       try {
-        const data = await scholarshipsList({ page: p, size: 20, q: query || undefined });
+        const data = await scholarshipsList({
+          page: p,
+          size: 20,
+          q: query || undefined,
+          includeArchived: true,
+        });
         setItems(data.content);
         setTotal(data.page.totalElements);
         setPage(p);
@@ -1104,16 +1692,27 @@ function ScholarshipsTab({
   }, []);
 
   const handleSave = async (v: Partial<ScholarshipDto>) => {
+    if (!v.title?.trim()) {
+      toast("Scholarship title is required.", "err");
+      return;
+    }
+    const payload: Partial<ScholarshipDto> = {
+      ...v,
+      title: v.title.trim(),
+      deadline: v.deadline ? v.deadline : null,
+      imageUrl: drawer.editing?.imageUrl ?? undefined,
+      archived: drawer.editing?.archived ?? false,
+    };
     try {
       if (drawer.editing) {
-        await scholarshipsUpdate(drawer.editing.id, v);
-        toast("Scholarship updated", "ok");
+        await scholarshipsUpdate(drawer.editing.id, payload);
+        toast("Scholarship updated.", "ok");
       } else {
-        await scholarshipsCreate(v);
-        toast("Scholarship created", "ok");
+        await scholarshipsCreate(payload);
+        toast("Scholarship created.", "ok");
       }
       setDrawer({ open: false });
-      load(page);
+      load(page, q);
       onChanged();
     } catch (e) {
       toast(e instanceof ApiError ? e.message : "Save failed.", "err");
@@ -1123,13 +1722,13 @@ function ScholarshipsTab({
   const handleArchive = async () => {
     if (!confirmArchive) return;
     try {
-      await scholarshipsUpdate(confirmArchive.item.id, { archived: confirmArchive.archive });
+      await scholarshipsArchive(confirmArchive.item.id, confirmArchive.archive);
       toast(
-        confirmArchive.archive ? "Scholarship unpublished" : "Scholarship published",
+        confirmArchive.archive ? "Scholarship unpublished." : "Scholarship published.",
         confirmArchive.archive ? "info" : "ok"
       );
       setConfirmArchive(null);
-      load(page);
+      load(page, q);
       onChanged();
     } catch (e) {
       toast(e instanceof ApiError ? e.message : "Action failed.", "err");
@@ -1140,8 +1739,10 @@ function ScholarshipsTab({
     <BezelCard>
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--rule)] pb-4">
         <div>
-          <h2 className="!text-xl !font-bold text-[var(--ink)]">Scholarships managed</h2>
-          <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">{total} total listings</p>
+          <h2 className="serif !text-xl font-medium text-[var(--ink)]">Scholarships managed</h2>
+          <p className="mt-0.5 font-mono !text-xs tabular-nums text-[var(--ink-soft)]">
+            {total} {total === 1 ? "listing" : "listings"} (including unpublished)
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-2">
@@ -1167,7 +1768,7 @@ function ScholarshipsTab({
       </header>
 
       {loading && <Skeleton lines={4} />}
-      {!loading && error && <ErrorRetry message={error} onRetry={() => load(page)} />}
+      {!loading && error && <ErrorRetry message={error} onRetry={() => load(page, q)} />}
       {!loading && !error && items.length === 0 && (
         <p className="py-10 text-center !text-sm text-[var(--ink-soft)]">No scholarships found.</p>
       )}
@@ -1186,7 +1787,12 @@ function ScholarshipsTab({
                 {s.title}
               </a>
               <div className="mt-0.5 text-xs text-[var(--ink-soft)]">
-                {[s.funder, safeMoney(s.amount, s.currency), s.deadline ? `Deadline ${safeDate(s.deadline)}` : null]
+                {[
+                  s.funder,
+                  safeMoney(s.amount, s.currency),
+                  s.region,
+                  s.deadline ? `Deadline ${safeDate(s.deadline)}` : null,
+                ]
                   .filter(Boolean)
                   .join(" · ")}
               </div>
@@ -1238,18 +1844,18 @@ function ScholarshipsTab({
             variant="ghost"
             withIcon={false}
             disabled={page === 0}
-            onClick={() => load(page - 1)}
+            onClick={() => load(page - 1, q)}
           >
             Previous
           </PillButton>
-          <span className="text-[var(--ink-soft)]">
+          <span className="font-mono text-[var(--ink-soft)] tabular-nums">
             Page {page + 1} of {Math.ceil(total / 20)}
           </span>
           <PillButton
             variant="ghost"
             withIcon={false}
             disabled={(page + 1) * 20 >= total}
-            onClick={() => load(page + 1)}
+            onClick={() => load(page + 1, q)}
           >
             Next
           </PillButton>
@@ -1300,7 +1906,7 @@ function RepScholarshipDrawer({
         title: editing.title,
         description: editing.description ?? "",
         eligibility: editing.eligibility ?? "",
-        deadline: editing.deadline ?? "",
+        deadline: toDateInput(editing.deadline),
         funder: editing.funder ?? "",
         currency: editing.currency ?? "USD",
         region: editing.region ?? "",
@@ -1327,26 +1933,32 @@ function RepScholarshipDrawer({
       open={open}
       onClose={onClose}
       kicker={editing ? "Edit Scholarship" : "New Scholarship"}
-      title={editing ? "Editing scholarship" : "New scholarship listing"}
+      title={editing ? "Edit scholarship listing" : "New scholarship listing"}
       footer={
         <>
-          <button type="button" onClick={onClose} className="btn-ink btn-ghost">
-            <span>Cancel</span>
-          </button>
-          <button
-            type="button"
+          <PillButton variant="ghost" withIcon={false} onClick={onClose}>
+            Cancel
+          </PillButton>
+          <PillButton
+            variant="accent"
+            withIcon={false}
             onClick={() => onSave({ ...v, amount: amtStr ? parseFloat(amtStr) : undefined })}
-            className="btn-ink btn-gold"
           >
-            <span>{editing ? "Save changes" : "Publish"}</span>
-          </button>
+            {editing ? "Save changes" : "Publish scholarship"}
+          </PillButton>
         </>
       }
     >
       <DSection title="Identity" index="01">
-        <DField label="Title" value={v.title ?? ""} onChange={(t) => setV({ ...v, title: t })} />
+        <DField
+          label="Title"
+          required
+          value={v.title ?? ""}
+          onChange={(t) => setV({ ...v, title: t })}
+        />
         <DField label="Funder" value={v.funder ?? ""} onChange={(t) => setV({ ...v, funder: t })} />
       </DSection>
+
       <DSection title="Award" index="02">
         <DGrid>
           <DField label="Amount" value={amtStr} onChange={setAmtStr} type="number" />
@@ -1354,25 +1966,31 @@ function RepScholarshipDrawer({
             label="Currency"
             value={v.currency ?? "USD"}
             onChange={(t) => setV({ ...v, currency: t })}
-            options={["USD", "GBP", "EUR", "CHF", "CAD", "JPY"]}
+            options={withOption(CURRENCY_OPTIONS, v.currency)}
           />
         </DGrid>
         <DGrid>
-          <DField label="Region" value={v.region ?? ""} onChange={(t) => setV({ ...v, region: t })} />
+          <DField
+            label="Region / Country"
+            value={v.region ?? ""}
+            onChange={(t) => setV({ ...v, region: t })}
+            placeholder="e.g. Bangladesh, South Asia, Global"
+          />
           <DField
             label="Level"
             value={v.level ?? ""}
             onChange={(t) => setV({ ...v, level: t })}
-            options={["Undergraduate", "Masters", "PhD", "Postdoctoral", "All"]}
+            options={withOption(SCHOLARSHIP_LEVEL_OPTIONS, v.level)}
           />
         </DGrid>
         <DField
-          label="Deadline (YYYY-MM-DD)"
+          label="Application deadline"
+          type="date"
           value={v.deadline ?? ""}
           onChange={(t) => setV({ ...v, deadline: t })}
-          placeholder="2026-10-01"
         />
       </DSection>
+
       <DSection title="Overview" index="03">
         <DField
           label="Description"
@@ -1391,14 +2009,15 @@ function RepScholarshipDrawer({
   );
 }
 
-// Events Tab
+// ─── Events / Webinars Tab (Create + Edit + fmtDateTimeRange) ─────────────────
+
 function EventsTab({ toast }: { toast: ReturnType<typeof useToast> }) {
   const [items, setItems] = useState<WebinarDto[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [drawer, setDrawer] = useState(false);
+  const [drawer, setDrawer] = useState<{ open: boolean; editing?: WebinarDto }>({ open: false });
 
   const load = useCallback(async (p = 0) => {
     setLoading(true);
@@ -1419,11 +2038,34 @@ function EventsTab({ toast }: { toast: ReturnType<typeof useToast> }) {
     load(0);
   }, [load]);
 
-  const handleCreate = async (v: Partial<WebinarDto>) => {
+  const handleSave = async (v: Partial<WebinarDto>) => {
+    if (!v.title?.trim()) {
+      toast("Webinar title is required.", "err");
+      return;
+    }
+    const isoLocal = toBackendLocalDateTime(v.scheduledAt);
+    if (!isoLocal) {
+      toast("Please pick a valid date and time.", "err");
+      return;
+    }
+    const payload: Partial<WebinarDto> = {
+      title: v.title.trim(),
+      description: v.description ?? "",
+      scheduledAt: isoLocal,
+      meetingLink: v.meetingLink ?? "",
+      speakerAffiliation: v.speakerAffiliation ?? "",
+      durationMinutes: v.durationMinutes ?? 60,
+      imageUrl: drawer.editing?.imageUrl ?? undefined,
+    };
     try {
-      await webinarsCreate(v);
-      toast("Webinar scheduled", "ok");
-      setDrawer(false);
+      if (drawer.editing) {
+        await webinarsUpdate(drawer.editing.id, payload);
+        toast("Webinar updated.", "ok");
+      } else {
+        await webinarsCreate(payload);
+        toast("Webinar scheduled.", "ok");
+      }
+      setDrawer({ open: false });
       load(page);
     } catch (e) {
       toast(e instanceof ApiError ? e.message : "Save failed.", "err");
@@ -1434,10 +2076,14 @@ function EventsTab({ toast }: { toast: ReturnType<typeof useToast> }) {
     <BezelCard>
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-4">
         <div>
-          <h2 className="!text-xl !font-bold text-[var(--ink)]">Webinars &amp; office hours</h2>
-          <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">{total} scheduled sessions</p>
+          <h2 className="serif !text-xl font-medium text-[var(--ink)]">
+            Webinars &amp; office hours
+          </h2>
+          <p className="mt-0.5 font-mono !text-xs tabular-nums text-[var(--ink-soft)]">
+            {total} scheduled {total === 1 ? "session" : "sessions"}
+          </p>
         </div>
-        <PillButton variant="accent" withIcon={false} onClick={() => setDrawer(true)}>
+        <PillButton variant="accent" withIcon={false} onClick={() => setDrawer({ open: true })}>
           <span className="inline-flex items-center gap-1.5">
             <Plus className="h-4 w-4" strokeWidth={1.75} />
             Schedule event
@@ -1464,20 +2110,25 @@ function EventsTab({ toast }: { toast: ReturnType<typeof useToast> }) {
               >
                 {w.title}
               </a>
-              <div className="mt-0.5 text-xs text-[var(--ink-soft)]">
-                {[
-                  safeDate(w.scheduledAt),
-                  w.durationMinutes ? `${w.durationMinutes} min` : null,
-                  w.speakerAffiliation,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--ink-soft)]">
+                <span className="font-mono text-[11px] tabular-nums text-[var(--ink)]">
+                  {w.scheduledAt ? fmtDateTimeRange(w.scheduledAt, w.durationMinutes) : "Unscheduled"}
+                </span>
+                {w.speakerAffiliation && <span>· {w.speakerAffiliation}</span>}
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-medium text-[var(--ink-soft)]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 font-mono text-[11px] font-medium text-[var(--ink-soft)]">
                 {w.status ?? "SCHEDULED"}
               </span>
+              <button
+                type="button"
+                onClick={() => setDrawer({ open: true, editing: w })}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--rule-strong)] px-3 py-1 text-xs font-semibold text-[var(--ink)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+              >
+                <Pencil className="h-3 w-3" strokeWidth={1.75} />
+                <span>Edit</span>
+              </button>
               <a
                 href={`#/webinars/${w.id}`}
                 className="rounded-full border border-[var(--rule-strong)] px-3 py-1 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
@@ -1499,7 +2150,7 @@ function EventsTab({ toast }: { toast: ReturnType<typeof useToast> }) {
           >
             Previous
           </PillButton>
-          <span className="text-[var(--ink-soft)]">
+          <span className="font-mono text-[var(--ink-soft)] tabular-nums">
             Page {page + 1} of {Math.ceil(total / 20)}
           </span>
           <PillButton
@@ -1513,17 +2164,24 @@ function EventsTab({ toast }: { toast: ReturnType<typeof useToast> }) {
         </div>
       )}
 
-      <RepWebinarDrawer open={drawer} onClose={() => setDrawer(false)} onSave={handleCreate} />
+      <RepWebinarDrawer
+        open={drawer.open}
+        editing={drawer.editing}
+        onClose={() => setDrawer({ open: false })}
+        onSave={handleSave}
+      />
     </BezelCard>
   );
 }
 
 function RepWebinarDrawer({
   open,
+  editing,
   onClose,
   onSave,
 }: {
   open: boolean;
+  editing?: WebinarDto;
   onClose: () => void;
   onSave: (v: Partial<WebinarDto>) => void;
 }) {
@@ -1537,7 +2195,16 @@ function RepWebinarDrawer({
   });
 
   useEffect(() => {
-    if (open) {
+    if (editing) {
+      setV({
+        title: editing.title,
+        description: editing.description ?? "",
+        scheduledAt: toDateTimeLocalInput(editing.scheduledAt),
+        meetingLink: editing.meetingLink ?? "",
+        speakerAffiliation: editing.speakerAffiliation ?? "",
+        durationMinutes: editing.durationMinutes ?? 60,
+      });
+    } else if (open) {
       setV({
         title: "",
         description: "",
@@ -1547,31 +2214,32 @@ function RepWebinarDrawer({
         durationMinutes: 60,
       });
     }
-  }, [open]);
+  }, [open, editing?.id]);
 
   return (
     <ActionDrawer
       open={open}
       onClose={onClose}
-      kicker="New Event"
-      title="Schedule a webinar or office hour"
+      kicker={editing ? "Edit Event" : "New Event"}
+      title={editing ? "Edit webinar or office hour" : "Schedule a webinar or office hour"}
       footer={
         <>
-          <button type="button" onClick={onClose} className="btn-ink btn-ghost">
-            <span>Cancel</span>
-          </button>
-          <button type="button" onClick={() => onSave(v)} className="btn-ink btn-gold">
-            <span>Schedule</span>
-          </button>
+          <PillButton variant="ghost" withIcon={false} onClick={onClose}>
+            Cancel
+          </PillButton>
+          <PillButton variant="accent" withIcon={false} onClick={() => onSave(v)}>
+            {editing ? "Save changes" : "Schedule session"}
+          </PillButton>
         </>
       }
     >
       <DSection title="Identity" index="01">
         <DField
           label="Title"
+          required
           value={v.title ?? ""}
           onChange={(t) => setV({ ...v, title: t })}
-          placeholder="Open office hours: January admissions round"
+          placeholder="Open office hours: Graduate admissions Q&A"
         />
         <DField
           label="Speaker / affiliation"
@@ -1579,13 +2247,15 @@ function RepWebinarDrawer({
           onChange={(t) => setV({ ...v, speakerAffiliation: t })}
         />
       </DSection>
+
       <DSection title="Schedule" index="02">
         <DGrid>
           <DField
-            label="Scheduled at (ISO)"
+            label="Date & start time"
+            type="datetime-local"
+            required
             value={v.scheduledAt ?? ""}
             onChange={(t) => setV({ ...v, scheduledAt: t })}
-            placeholder="2026-08-01T14:00:00Z"
           />
           <DField
             label="Duration (minutes)"
@@ -1596,26 +2266,37 @@ function RepWebinarDrawer({
         </DGrid>
         <DField
           label="Meeting link"
+          type="url"
           value={v.meetingLink ?? ""}
           onChange={(t) => setV({ ...v, meetingLink: t })}
           placeholder="https://zoom.us/..."
         />
       </DSection>
+
       <DSection title="Overview" index="03">
         <DField
           label="Description"
           value={v.description ?? ""}
           onChange={(t) => setV({ ...v, description: t })}
           textarea
-          placeholder="Short overview of topics and Q&A."
+          placeholder="Short overview of topics and candidate Q&A."
         />
       </DSection>
     </ActionDrawer>
   );
 }
 
-// Enquiries Tab
-function EnquiriesTab({ toast }: { toast: ReturnType<typeof useToast> }) {
+// ─── Enquiries Tab ────────────────────────────────────────────────────────────
+
+function EnquiriesTab({
+  toast,
+  myUserId,
+  onRead,
+}: {
+  toast: ReturnType<typeof useToast>;
+  myUserId?: number;
+  onRead: () => void;
+}) {
   const [convs, setConvs] = useState<ConversationDto[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -1652,6 +2333,7 @@ function EnquiriesTab({ toast }: { toast: ReturnType<typeof useToast> }) {
       const detail = await messagesGet(c.id);
       setOpenConv(detail);
       setConvs((p) => p.map((x) => (x.id === c.id ? { ...x, unreadCount: 0 } : x)));
+      onRead();
     } catch {
       toast("Failed to open enquiry.", "err");
     } finally {
@@ -1664,7 +2346,7 @@ function EnquiriesTab({ toast }: { toast: ReturnType<typeof useToast> }) {
     setSending(true);
     try {
       await messagesReply(openConv.id, { body: reply });
-      toast("Reply sent", "ok");
+      toast("Reply sent.", "ok");
       setReply("");
       const detail = await messagesGet(openConv.id);
       setOpenConv(detail);
@@ -1675,13 +2357,23 @@ function EnquiriesTab({ toast }: { toast: ReturnType<typeof useToast> }) {
     }
   };
 
+  const openOther = openConv ? resolveOtherParty(openConv, myUserId) : null;
+
   return (
     <BezelCard>
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-4">
         <div>
-          <h2 className="!text-xl !font-bold text-[var(--ink)]">Candidate enquiries</h2>
-          <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">{total} active conversations</p>
+          <h2 className="serif !text-xl font-medium text-[var(--ink)]">Candidate enquiries</h2>
+          <p className="mt-0.5 font-mono !text-xs tabular-nums text-[var(--ink-soft)]">
+            {total} active {total === 1 ? "conversation" : "conversations"}
+          </p>
         </div>
+        <a
+          href="#/messages"
+          className="text-xs font-semibold text-[var(--oxford)] hover:underline"
+        >
+          Open full inbox
+        </a>
       </header>
 
       {loading && <Skeleton lines={4} />}
@@ -1691,41 +2383,46 @@ function EnquiriesTab({ toast }: { toast: ReturnType<typeof useToast> }) {
       )}
 
       <ul className="divide-y divide-[var(--rule)]">
-        {convs.map((c) => (
-          <li
-            key={c.id}
-            className="flex flex-wrap items-center justify-between gap-3 py-4"
-          >
-            <button
-              type="button"
-              onClick={() => openEnquiry(c)}
-              className="min-w-0 flex-1 text-left"
+        {convs.map((c) => {
+          const other = resolveOtherParty(c, myUserId);
+          return (
+            <li
+              key={c.id}
+              className="flex flex-wrap items-center justify-between gap-3 py-4"
             >
-              <div className="flex items-center gap-2">
-                {(c.unreadCount ?? 0) > 0 && (
-                  <span className="h-2 w-2 rounded-full bg-[var(--oxford)]" />
-                )}
-                <span className="truncate text-sm font-semibold text-[var(--ink)]">
-                  {c.otherParty?.fullName ?? "Candidate"}
-                </span>
-              </div>
-              <div className="mt-0.5 truncate text-xs text-[var(--ink-soft)]">
-                {c.subject ?? "(no subject)"}
-                {c.lastPreview ? `: "${c.lastPreview.slice(0, 50)}..."` : ""}
-              </div>
-            </button>
-            <div className="flex items-center gap-3">
-              <span className="text-xs text-[var(--ink-faint)]">{safeDate(c.lastMessageAt)}</span>
               <button
                 type="button"
                 onClick={() => openEnquiry(c)}
-                className="rounded-full border border-[var(--rule-strong)] px-3 py-1 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
+                className="min-w-0 flex-1 text-left"
               >
-                Open
+                <div className="flex items-center gap-2">
+                  {(c.unreadCount ?? 0) > 0 && (
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--oxford)]" />
+                  )}
+                  <span className="truncate text-sm font-semibold text-[var(--ink)]">
+                    {other?.fullName ?? "Candidate"}
+                  </span>
+                </div>
+                <div className="mt-0.5 truncate text-xs text-[var(--ink-soft)]">
+                  {c.subject ?? "(no subject)"}
+                  {c.lastPreview ? `: "${c.lastPreview.slice(0, 56)}"` : ""}
+                </div>
               </button>
-            </div>
-          </li>
-        ))}
+              <div className="flex items-center gap-3">
+                <span className="font-mono text-xs text-[var(--ink-faint)]">
+                  {safeDate(c.lastMessageAt)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openEnquiry(c)}
+                  className="rounded-full border border-[var(--rule-strong)] px-3 py-1 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
+                >
+                  Open
+                </button>
+              </div>
+            </li>
+          );
+        })}
       </ul>
 
       {total > 20 && (
@@ -1738,7 +2435,7 @@ function EnquiriesTab({ toast }: { toast: ReturnType<typeof useToast> }) {
           >
             Previous
           </PillButton>
-          <span className="text-[var(--ink-soft)]">
+          <span className="font-mono text-[var(--ink-soft)] tabular-nums">
             Page {page + 1} of {Math.ceil(total / 20)}
           </span>
           <PillButton
@@ -1755,22 +2452,21 @@ function EnquiriesTab({ toast }: { toast: ReturnType<typeof useToast> }) {
       <ActionDrawer
         open={!!openConv}
         onClose={() => setOpenConv(null)}
-        kicker={openConv?.otherParty?.fullName ?? "Candidate Enquiry"}
+        kicker={openOther?.fullName ?? "Candidate Enquiry"}
         title={openConv?.subject ?? "(no subject)"}
         footer={
           <>
-            <button type="button" onClick={() => setOpenConv(null)} className="btn-ink btn-ghost">
-              <span>Close</span>
-            </button>
-            <button
-              type="button"
+            <PillButton variant="ghost" withIcon={false} onClick={() => setOpenConv(null)}>
+              Close
+            </PillButton>
+            <PillButton
+              variant="accent"
+              withIcon={false}
               onClick={handleSendReply}
               disabled={sending || !reply.trim()}
-              className="btn-ink btn-gold"
-              style={{ opacity: sending ? 0.65 : 1 }}
             >
-              <span>{sending ? "Sending..." : "Send reply"}</span>
-            </button>
+              {sending ? "Sending..." : "Send reply"}
+            </PillButton>
           </>
         }
       >
@@ -1778,13 +2474,24 @@ function EnquiriesTab({ toast }: { toast: ReturnType<typeof useToast> }) {
         {!detailLoading && openConv && (
           <>
             <DSection title="Conversation thread" index="01">
+              {openOther?.id && (
+                <div className="pb-1">
+                  <a
+                    href={`#/profile/${openOther.id}`}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--oxford)] hover:underline"
+                  >
+                    View {openOther.fullName} profile
+                    <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </a>
+                </div>
+              )}
               <div className="space-y-3">
                 {(openConv.messages ?? []).map((m) => (
                   <div
                     key={m.id}
-                    className="rounded-2xl border border-[var(--rule)] bg-[var(--paper-raised)] p-4"
+                    className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4"
                   >
-                    <div className="mb-1.5 text-xs font-medium text-[var(--ink-faint)]">
+                    <div className="mb-1.5 font-mono text-[11px] font-medium text-[var(--ink-faint)]">
                       {m.sender?.fullName ?? "Member"} · {safeDate(m.sentAt)}
                     </div>
                     <p className="!text-sm !leading-relaxed text-[var(--ink)]">{m.body}</p>
@@ -1801,7 +2508,7 @@ function EnquiriesTab({ toast }: { toast: ReturnType<typeof useToast> }) {
                 value={reply}
                 onChange={setReply}
                 textarea
-                placeholder="Write a clear, helpful response..."
+                placeholder="Write a clear, helpful admissions response..."
               />
             </DSection>
           </>
@@ -1811,60 +2518,258 @@ function EnquiriesTab({ toast }: { toast: ReturnType<typeof useToast> }) {
   );
 }
 
-// Institution Profile (localStorage)
-function InstitutionSection({ toast }: { toast: ReturnType<typeof useToast> }) {
-  const [v, setV] = useState<InstProfile>(loadInst);
+// ─── Live Institution Tab (universitiesGet + universitiesUpdate) ──────────────
 
-  const handleSave = () => {
-    saveInst(v);
-    toast("Institution profile saved on this device.", "ok");
+function InstitutionSection({
+  toast,
+  unis,
+  scopeUniId,
+  assignedUniId,
+  isAdmin,
+  onAssigned,
+  onUpdated,
+}: {
+  toast: ReturnType<typeof useToast>;
+  unis: UniversityDto[];
+  scopeUniId: number | null;
+  assignedUniId: number | null;
+  isAdmin: boolean;
+  onAssigned: (uniId: number) => Promise<void>;
+  onUpdated: (uni: UniversityDto) => void;
+}) {
+  const targetUniId = isAdmin ? scopeUniId ?? assignedUniId : assignedUniId;
+  const [record, setRecord] = useState<UniversityDto | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [pickId, setPickId] = useState("");
+  const [binding, setBinding] = useState(false);
+
+  const [form, setForm] = useState({
+    name: "",
+    city: "",
+    country: "",
+    foundedYear: "",
+    ranking: "",
+    studentCount: "",
+    website: "",
+    tagsStr: "",
+    description: "",
+  });
+
+  const loadUni = useCallback(async (id: number) => {
+    setLoading(true);
+    setError("");
+    try {
+      const data = await universitiesGet(id);
+      setRecord(data);
+      setForm({
+        name: data.name ?? "",
+        city: data.city ?? "",
+        country: data.country ?? "",
+        foundedYear: data.foundedYear != null ? String(data.foundedYear) : "",
+        ranking: data.ranking != null ? String(data.ranking) : "",
+        studentCount: data.studentCount != null ? String(data.studentCount) : "",
+        website: data.website ?? "",
+        tagsStr: (data.tags ?? []).join(", "),
+        description: data.description ?? "",
+      });
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not load institution profile.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (targetUniId != null) {
+      loadUni(targetUniId);
+    } else {
+      setRecord(null);
+    }
+  }, [targetUniId, loadUni]);
+
+  const handleBind = async () => {
+    if (!pickId) return;
+    setBinding(true);
+    try {
+      const uniId = Number(pickId);
+      await usersPatchMyInstitution({ universityId: uniId });
+      await onAssigned(uniId);
+      toast("Institution linked to your account.", "ok");
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Failed to link institution.", "err");
+    } finally {
+      setBinding(false);
+    }
   };
+
+  const handleSave = async () => {
+    if (targetUniId == null || !record) return;
+    if (!form.name.trim()) {
+      toast("Institution name is required.", "err");
+      return;
+    }
+    setSaving(true);
+    try {
+      const updated = await universitiesUpdate(targetUniId, {
+        name: form.name.trim(),
+        city: form.city.trim(),
+        country: form.country.trim(),
+        foundedYear: form.foundedYear.trim() ? parseInt(form.foundedYear, 10) : undefined,
+        ranking: form.ranking.trim() ? parseInt(form.ranking, 10) : undefined,
+        studentCount: form.studentCount.trim() ? parseInt(form.studentCount, 10) : undefined,
+        website: form.website.trim(),
+        description: form.description.trim(),
+        tags: form.tagsStr.trim() as unknown as string[],
+        imageUrl: record.imageUrl ?? undefined,
+        archived: record.archived ?? false,
+      });
+      setRecord(updated);
+      onUpdated(updated);
+      toast("Institution profile saved to the live catalogue.", "ok");
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Failed to update institution profile.", "err");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (targetUniId == null) {
+    return (
+      <BezelCard innerClassName="p-6 sm:p-8 space-y-5">
+        <div>
+          <h2 className="serif !text-xl font-medium text-[var(--ink)]">
+            Bind your represented institution
+          </h2>
+          <p className="mt-1 max-w-[56ch] !text-sm text-[var(--ink-soft)]">
+            Select the university you represent to manage its live catalogue profile, scope programme listings, and review incoming applications.
+          </p>
+        </div>
+
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <select
+            aria-label="Select institution to represent"
+            value={pickId}
+            onChange={(e) => setPickId(e.target.value)}
+            className="min-h-11 flex-1 rounded-xl border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
+          >
+            <option value="">Choose an institution...</option>
+            {unis.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name} ({u.city}, {u.country})
+              </option>
+            ))}
+          </select>
+          <PillButton
+            variant="accent"
+            withIcon={false}
+            disabled={!pickId || binding}
+            onClick={handleBind}
+          >
+            {binding ? "Linking..." : "Link institution"}
+          </PillButton>
+        </div>
+      </BezelCard>
+    );
+  }
 
   return (
     <BezelCard>
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-4">
         <div>
-          <h2 className="!text-xl !font-bold text-[var(--ink)]">Institution profile</h2>
+          <h2 className="serif !text-xl font-medium text-[var(--ink)]">
+            Live institution profile
+          </h2>
           <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">
-            Stored locally on this device for your representative workspace.
+            Updates publish directly to your public university page across InsightNest.
           </p>
         </div>
-        <PillButton variant="accent" withIcon={false} onClick={handleSave}>
-          Save profile
-        </PillButton>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href={`#/universities/${targetUniId}`}
+            className="rounded-full border border-[var(--rule-strong)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-soft)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+          >
+            View public page
+          </a>
+          <PillButton
+            variant="accent"
+            withIcon={false}
+            disabled={saving || loading || !record}
+            onClick={handleSave}
+          >
+            {saving ? "Saving..." : "Save live profile"}
+          </PillButton>
+        </div>
       </header>
 
-      <div className="mt-6 space-y-6">
-        <DGrid>
+      {loading && <Skeleton lines={5} />}
+      {!loading && error && <ErrorRetry message={error} onRetry={() => loadUni(targetUniId)} />}
+
+      {!loading && !error && record && (
+        <div className="mt-6 space-y-5">
           <DField
             label="Institution name"
-            value={v.name}
-            onChange={(t) => setV({ ...v, name: t })}
+            required
+            value={form.name}
+            onChange={(t) => setForm((f) => ({ ...f, name: t }))}
           />
-          <DField label="Founded" value={v.founded} onChange={(t) => setV({ ...v, founded: t })} />
-        </DGrid>
-        <DField
-          label="Public contact"
-          value={v.contact}
-          onChange={(t) => setV({ ...v, contact: t })}
-          placeholder="admissions@university.edu"
-        />
-        <DField
-          label="Description"
-          value={v.description}
-          onChange={(t) => setV({ ...v, description: t })}
-          textarea
-        />
-        <label className="flex items-center justify-between rounded-2xl border border-[var(--rule)] bg-[var(--paper)] px-4 py-3 text-sm font-medium text-[var(--ink)]">
-          <span>Accepting applications this cycle</span>
-          <input
-            type="checkbox"
-            checked={v.accepting}
-            onChange={(e) => setV({ ...v, accepting: e.target.checked })}
-            className="h-4 w-4 accent-[var(--oxford)]"
+          <DGrid>
+            <DField
+              label="City"
+              value={form.city}
+              onChange={(t) => setForm((f) => ({ ...f, city: t }))}
+            />
+            <DField
+              label="Country"
+              value={form.country}
+              onChange={(t) => setForm((f) => ({ ...f, country: t }))}
+              options={withOption(COUNTRY_OPTIONS, form.country)}
+            />
+          </DGrid>
+          <DGrid>
+            <DField
+              label="Founded year"
+              type="number"
+              value={form.foundedYear}
+              onChange={(t) => setForm((f) => ({ ...f, foundedYear: t }))}
+            />
+            <DField
+              label="World ranking (#)"
+              type="number"
+              value={form.ranking}
+              onChange={(t) => setForm((f) => ({ ...f, ranking: t }))}
+            />
+          </DGrid>
+          <DGrid>
+            <DField
+              label="Student enrolment"
+              type="number"
+              value={form.studentCount}
+              onChange={(t) => setForm((f) => ({ ...f, studentCount: t }))}
+            />
+            <DField
+              label="Official website"
+              type="url"
+              value={form.website}
+              onChange={(t) => setForm((f) => ({ ...f, website: t }))}
+              placeholder="https://www.buet.ac.bd"
+            />
+          </DGrid>
+          <DField
+            label="Institutional tags (comma-separated)"
+            value={form.tagsStr}
+            onChange={(t) => setForm((f) => ({ ...f, tagsStr: t }))}
+            placeholder="Public Engineering University, Research Intensive"
           />
-        </label>
-      </div>
+          <DField
+            label="Institutional overview"
+            textarea
+            value={form.description}
+            onChange={(t) => setForm((f) => ({ ...f, description: t }))}
+          />
+        </div>
+      )}
     </BezelCard>
   );
 }

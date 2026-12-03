@@ -1,24 +1,40 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import {
+  ArrowRight,
   ArrowUpRight,
+  Bookmark,
+  Calendar,
   CalendarClock,
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   ClipboardCopy,
+  Columns3,
+  Download,
+  Edit3,
+  FileCode2,
   FileSearch,
   FileText,
   Filter,
+  GitBranch,
+  Info,
   ListChecks,
   Lock,
   Mail,
   MessageSquareWarning,
   Plus,
+  RefreshCw,
+  Scale,
   Search,
-  SlidersHorizontal,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
   Tags,
+  Target,
   Trash2,
+  X,
 } from "lucide-react";
 import { ApiError } from "../api/client";
 import { fmtDate } from "../api/format";
@@ -41,15 +57,56 @@ import {
   VenueMatchResultDto,
   VenueType,
 } from "../api/publishingApi";
-import { ActionDrawer, Confirm } from "../components/ActionDrawer";
+import { ActionDrawer, Confirm, DField, DGrid, DSection } from "../components/ActionDrawer";
+import {
+  downloadIcsFile,
+  QuartileBadge,
+  ScholarlyMarkdown,
+  ScrollableTabRow,
+} from "../components/AcademicPrimitives";
 import { BezelCard, CleanEmptyState, PillButton, PillLink } from "../components/DesignPrimitives";
-import { PageIntro } from "../components/PageIntro";
 import { useToast } from "../components/Toast";
+import { useSavedItems } from "../hooks/useSavedItems";
 import { useSession } from "../providers/SessionProvider";
+import { useRouter } from "../router";
 
-type HubTab = "matcher" | "planner" | "toolkit";
+type StudioStage = "discover" | "compare" | "toolkit" | "roadmap";
+type CascadeRole = "REACH" | "PRIMARY" | "FALLBACK";
 
+interface ManuscriptDraftState {
+  title: string;
+  abstractText: string;
+  keywords: string;
+  venueTypeFilter: "" | VenueType;
+  openAccessOnly: boolean;
+  maxApcInput: string;
+  targetVenueId: number | null;
+  targetVenueName: string;
+  shortlistIds: number[];
+  cascadeRoles: Record<number, CascadeRole>;
+  assistMode: AssistMode;
+  assistNotes: string;
+  intakeCollapsed: boolean;
+}
+
+const DRAFT_STORAGE_KEY = "insightnest.publishing.draft.v1";
 const FLUID_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+
+const DEFAULT_DRAFT: ManuscriptDraftState = {
+  title: "",
+  abstractText: "",
+  keywords: "",
+  venueTypeFilter: "",
+  openAccessOnly: false,
+  maxApcInput: "",
+  targetVenueId: null,
+  targetVenueName: "",
+  shortlistIds: [],
+  cascadeRoles: {},
+  assistMode: "ABSTRACT_AUDIT",
+  assistNotes: "",
+  intakeCollapsed: false,
+};
 
 const SAMPLE_MANUSCRIPTS = [
   {
@@ -86,126 +143,755 @@ const TOOLKIT_MODES: {
   {
     id: "ABSTRACT_AUDIT",
     label: "Abstract audit",
-    heading: "Abstract audit",
-    helper: "Check word budget, structure, quantitative clarity, and journal readiness.",
+    heading: "Abstract & structure audit",
+    helper: "Check word budget, 5-part structure, quantitative rigor, and scope alignment.",
     cta: "Run abstract audit",
     Icon: FileSearch,
   },
   {
     id: "COVER_LETTER",
     label: "Cover letter",
-    heading: "Cover letter",
-    helper: "Draft an editor-ready submission letter aligned to your target venue.",
+    heading: "Editor cover letter",
+    helper: "Generate a formal, submission-ready cover letter tailored to your target venue.",
     cta: "Draft cover letter",
     Icon: Mail,
   },
   {
     id: "REVIEWER_CRITIQUE",
     label: "Reviewer critique",
-    heading: "Reviewer critique",
-    helper: "Preview likely methodological questions and prepare clear rebuttal points.",
+    heading: "Simulated Reviewer #2",
+    helper: "Surface methodological blind spots and assemble a preemptive rebuttal plan.",
     cta: "Run reviewer critique",
     Icon: MessageSquareWarning,
   },
   {
     id: "KEYWORDS_AND_TITLES",
     label: "Title & keywords",
-    heading: "Title & keywords",
-    helper: "Generate focused title options and indexing keywords for discovery.",
+    heading: "Titles & indexing keywords",
+    helper: "Generate 5 focused title alternatives and high-signal indexing terms.",
     cta: "Suggest titles & keywords",
     Icon: Tags,
   },
 ];
 
-const PLAN_STATUS_LABELS: Record<SubmissionPlanStatus, string> = {
-  PLANNING: "Planning",
-  DRAFTING: "Drafting",
-  INTERNAL_REVIEW: "Internal review",
-  SUBMITTED: "Submitted",
-  UNDER_REVIEW: "Under review",
-  REVISION: "Revision",
-  ACCEPTED: "Accepted",
+const PIPELINE_STAGES: { id: SubmissionPlanStatus; label: string; shortLabel: string }[] = [
+  { id: "PLANNING", label: "Planning", shortLabel: "Plan" },
+  { id: "DRAFTING", label: "Drafting", shortLabel: "Draft" },
+  { id: "INTERNAL_REVIEW", label: "Internal review", shortLabel: "Review" },
+  { id: "SUBMITTED", label: "Submitted", shortLabel: "Submit" },
+  { id: "UNDER_REVIEW", label: "Under review", shortLabel: "Peer rev" },
+  { id: "REVISION", label: "Revision", shortLabel: "Revise" },
+  { id: "ACCEPTED", label: "Accepted", shortLabel: "Accept" },
+];
+
+const CASCADE_ROLE_META: Record<
+  CascadeRole,
+  { label: string; tone: string; bg: string }
+> = {
+  REACH: {
+    label: "Reach",
+    tone: "var(--oxford)",
+    bg: "color-mix(in srgb, var(--oxford) 11%, var(--paper-raised))",
+  },
+  PRIMARY: {
+    label: "Primary Target",
+    tone: "var(--moss)",
+    bg: "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
+  },
+  FALLBACK: {
+    label: "Fast Fallback",
+    tone: "var(--ink-soft)",
+    bg: "var(--paper-deep)",
+  },
 };
 
-function formatApc(v: AcademicVenueDto): string {
+const INPUT_CLASS =
+  "mt-1.5 w-full rounded-xl border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-2.5 text-[16px] sm:text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none transition-[border-color,box-shadow] duration-200 focus:border-[var(--oxford)] focus:ring-2 focus:ring-[color-mix(in_srgb,var(--oxford)_20%,transparent)]";
+
+function loadDraftFromStorage(): ManuscriptDraftState {
+  if (typeof window === "undefined") return DEFAULT_DRAFT;
+  try {
+    const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return DEFAULT_DRAFT;
+    const parsed = JSON.parse(raw) as Partial<ManuscriptDraftState>;
+    return {
+      ...DEFAULT_DRAFT,
+      ...parsed,
+      shortlistIds: Array.isArray(parsed.shortlistIds)
+        ? parsed.shortlistIds.filter((n): n is number => typeof n === "number").slice(0, 4)
+        : [],
+      cascadeRoles:
+        parsed.cascadeRoles && typeof parsed.cascadeRoles === "object"
+          ? parsed.cascadeRoles
+          : {},
+    };
+  } catch {
+    return DEFAULT_DRAFT;
+  }
+}
+
+function saveDraftToStorage(draft: ManuscriptDraftState): void {
+  try {
+    localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+  } catch {
+    // Ignore storage quota or private-mode restrictions
+  }
+}
+
+function countWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+}
+
+function parseKeywords(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((k) => k.trim())
+    .filter(Boolean);
+}
+
+function formatAuthorCost(v: AcademicVenueDto): {
+  label: string;
+  tone: "diamond" | "gold" | "subscription";
+} {
   if (v.openAccess) {
-    if (v.apcUsd == null || v.apcUsd === 0) return "Free Open Access";
-    return `Open Access ($${v.apcUsd.toLocaleString()})`;
+    if (v.apcUsd == null || v.apcUsd <= 0) {
+      return { label: "Diamond OA ($0)", tone: "diamond" };
+    }
+    const waiverHint = v.waiverSummary ? " · Waivers" : "";
+    return {
+      label: `Gold OA ($${v.apcUsd.toLocaleString()}${waiverHint})`,
+      tone: "gold",
+    };
   }
   if (v.apcUsd != null && v.apcUsd > 0) {
-    return `Hybrid ($${v.apcUsd.toLocaleString()} OA)`;
+    return {
+      label: `$0 Subscription (+$${v.apcUsd.toLocaleString()} optional OA)`,
+      tone: "subscription",
+    };
   }
-  return "No author fee";
+  return { label: "$0 Subscription", tone: "subscription" };
 }
 
 function defaultTargetDate(venue?: AcademicVenueDto | null): string {
-  if (venue?.nextDeadline) return venue.nextDeadline;
+  if (venue?.nextDeadline) {
+    const parsed = new Date(`${venue.nextDeadline}T00:00:00`);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    if (!Number.isNaN(parsed.getTime()) && parsed >= today) {
+      return venue.nextDeadline;
+    }
+  }
   const d = new Date();
   d.setDate(d.getDate() + 90);
   return d.toISOString().slice(0, 10);
 }
 
-const INPUT_CLASS =
-  "mt-2 min-h-11 w-full rounded-xl border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none transition-[border-color,box-shadow] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] focus:border-[var(--oxford)] focus:ring-2 focus:ring-[color-mix(in_srgb,var(--oxford)_20%,transparent)]";
+function addDaysIso(baseDate: Date, offsetDays: number): string {
+  const d = new Date(baseDate.getTime());
+  d.setDate(d.getDate() + offsetDays);
+  return d.toISOString().slice(0, 10);
+}
+
+function daysUntilIso(dateIso?: string | null): number {
+  if (!dateIso) return 0;
+  const target = new Date(`${dateIso.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(target.getTime())) return 0;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((target.getTime() - today.getTime()) / 86_400_000);
+}
+
+function rebalanceMilestones(
+  milestones: PlanMilestoneDto[],
+  targetDeadline: string
+): PlanMilestoneDto[] {
+  if (!milestones.length || !targetDeadline) return milestones;
+  const target = new Date(`${targetDeadline.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(target.getTime())) return milestones;
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const totalDays = Math.max(7, Math.round((target.getTime() - today.getTime()) / 86_400_000));
+
+  const pendingIndices = milestones
+    .map((m, idx) => (!m.completed ? idx : -1))
+    .filter((idx) => idx >= 0);
+
+  if (pendingIndices.length === 0) return milestones;
+
+  const ratios7 = [0.12, 0.28, 0.45, 0.62, 0.78, 0.9, 1.0];
+
+  return milestones.map((m, idx) => {
+    if (m.completed) return m;
+    const pos = pendingIndices.indexOf(idx);
+    const ratio =
+      pendingIndices.length === 7
+        ? ratios7[pos]
+        : pendingIndices.length === 1
+        ? 1.0
+        : 0.1 + (0.9 * pos) / (pendingIndices.length - 1);
+    const offset = Math.max(1, Math.round(totalDays * ratio));
+    const due = pos === pendingIndices.length - 1 ? targetDeadline.slice(0, 10) : addDaysIso(today, offset);
+    return { ...m, dueDate: due };
+  });
+}
+
+function buildGuestPreviewPlan(
+  draft: ManuscriptDraftState,
+  venue: AcademicVenueDto | null
+): SubmissionPlanDto {
+  const targetDeadline = defaultTargetDate(venue);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const totalSpan = Math.max(14, daysUntilIso(targetDeadline));
+  const atPct = (pct: number) => addDaysIso(today, Math.max(1, Math.round(totalSpan * pct)));
+  const venueLabel = venue?.name || draft.targetVenueName || "Target Academic Venue";
+  const venueType: VenueType = venue?.venueType ?? "JOURNAL";
+  const templateHint = venue?.templateFormat
+    ? `Format manuscript in ${venue.templateFormat} (${venue.pageOrWordLimit ?? "venue limit"}).`
+    : "Apply the official LaTeX or Word style template and verify figure DPI.";
+
+  const milestones: PlanMilestoneDto[] = [
+    {
+      id: "preview-1",
+      phase: "Scope",
+      title: "Lock target scope, abstract & contribution claims",
+      dueDate: atPct(0.12),
+      completed: Boolean(draft.title.trim() && draft.abstractText.trim()),
+      tips: `Confirm alignment with ${venueLabel} aims, review model (${venue?.reviewModel ?? "peer review"}), and contribution delta.`,
+    },
+    {
+      id: "preview-2",
+      phase: "Experiments",
+      title: "Freeze primary experiments, baselines & ablation tables",
+      dueDate: atPct(0.32),
+      completed: false,
+      tips: "Include error bars, statistical significance tests, and compute/data transparency.",
+    },
+    {
+      id: "preview-3",
+      phase: "Draft",
+      title: "Complete full IMRaD draft & high-resolution figures",
+      dueDate: atPct(0.52),
+      completed: false,
+      tips: templateHint,
+    },
+    {
+      id: "preview-4",
+      phase: "Co-authors",
+      title: "Circulate internal review draft to co-authors & advisor",
+      dueDate: atPct(0.68),
+      completed: false,
+      tips: "Collect CRediT author contributions, ORCID iDs, and funding acknowledgments.",
+    },
+    {
+      id: "preview-5",
+      phase: "Compliance",
+      title: "Run double-blind anonymization, ethics & artifact check",
+      dueDate: atPct(0.82),
+      completed: false,
+      tips: "Strip identifying URLs/self-citations if double-blind and archive replication scripts.",
+    },
+    {
+      id: "preview-6",
+      phase: "Package",
+      title: "Finalize cover letter, highlights & bibliography check",
+      dueDate: atPct(0.92),
+      completed: false,
+      tips: "Verify every citation has DOI/year and abstract stays inside the word cap.",
+    },
+    {
+      id: "preview-7",
+      phase: "Submit",
+      title: `Submit final manuscript package to ${venueLabel}`,
+      dueDate: targetDeadline,
+      completed: false,
+      tips: "Upload at least 24 hours before portal cutoff to verify compiled PDF proofs.",
+    },
+  ];
+
+  const checklist: PlanChecklistItemDto[] = [
+    { id: "chk-1", label: `Confirm abstract fits ${venue?.pageOrWordLimit ?? "venue word & page cap"}`, checked: false },
+    { id: "chk-2", label: "Verify all co-author ORCID iDs and institutional affiliations", checked: false },
+    { id: "chk-3", label: `Check ${venue?.reviewModel ?? "peer-review"} anonymization and self-citation rules`, checked: false },
+    { id: "chk-4", label: "Attach data/code availability statement and IRB/ethics declaration", checked: false },
+    { id: "chk-5", label: "Compile final PDF and inspect every figure, equation, and table reference", checked: false },
+  ];
+
+  const completedCount = milestones.filter((m) => m.completed).length;
+
+  return {
+    id: -1,
+    venueId: venue?.id ?? null,
+    venueName: venueLabel,
+    venueType,
+    manuscriptTitle: draft.title.trim() || "Untitled Research Manuscript",
+    abstractText: draft.abstractText.trim(),
+    targetDeadline,
+    daysRemaining: daysUntilIso(targetDeadline),
+    status: "PLANNING",
+    completedMilestones: completedCount,
+    totalMilestones: milestones.length,
+    progressPct: Math.round((completedCount / milestones.length) * 100),
+    milestones,
+    checklist,
+    fallbackVenueName: null,
+    coAuthors: null,
+    manuscriptUrl: null,
+    repositoryUrl: null,
+    notes: null,
+  };
+}
+
+interface ReadinessTelemetry {
+  words: number;
+  sentences: number;
+  avgWordsPerSentence: number;
+  targetMinWords: number;
+  targetMaxWords: number;
+  budgetStatus: "empty" | "brief" | "optimal" | "over";
+  structure: {
+    key: string;
+    label: string;
+    present: boolean;
+    hint: string;
+  }[];
+  doubleBlindRequired: boolean;
+  blindFlags: string[];
+}
+
+function analyzeManuscriptReadiness(
+  title: string,
+  abstractText: string,
+  venue?: AcademicVenueDto | null
+): ReadinessTelemetry {
+  const words = countWords(abstractText);
+  const sentences = abstractText.trim()
+    ? abstractText
+        .trim()
+        .split(/[.!?]+\s*/)
+        .filter((s) => s.trim().length > 0).length
+    : 0;
+  const avgWordsPerSentence = sentences > 0 ? Number((words / sentences).toFixed(1)) : 0;
+
+  let targetMinWords = 140;
+  let targetMaxWords = 260;
+  const capSource = `${venue?.pageOrWordLimit ?? ""} ${venue?.formattingNotes ?? ""}`;
+  const abstractCapMatch = capSource.match(/abstract[^0-9]{0,20}(\d{2,4})\s*words/i);
+  if (abstractCapMatch) {
+    const cap = Number(abstractCapMatch[1]);
+    if (cap >= 80 && cap <= 600) {
+      targetMaxWords = cap;
+      targetMinWords = Math.max(80, Math.round(cap * 0.55));
+    }
+  }
+
+  const budgetStatus: ReadinessTelemetry["budgetStatus"] =
+    words === 0
+      ? "empty"
+      : words < targetMinWords
+      ? "brief"
+      : words > targetMaxWords
+      ? "over"
+      : "optimal";
+
+  const combined = `${title} ${abstractText}`;
+  const lower = abstractText.toLowerCase();
+
+  const structure = [
+    {
+      key: "context",
+      label: "Context",
+      present: words >= 18,
+      hint: "Open with a 1-sentence domain framing.",
+    },
+    {
+      key: "gap",
+      label: "Gap",
+      present: /\b(however|yet|challenge|limitation|gap|remains|lack|bottleneck|despite|difficult|sparse|loose|unresolved)\b/i.test(
+        lower
+      ),
+      hint: "Signal the bottleneck existing methods fail to solve.",
+    },
+    {
+      key: "method",
+      label: "Method",
+      present: /\b(propose|introduce|develop|design|framework|algorithm|model|pipeline|derive|combine|train|evaluate|method|approach)\b/i.test(
+        lower
+      ),
+      hint: "Name the algorithm, pipeline, or study design explicitly.",
+    },
+    {
+      key: "quant",
+      label: "Metrics",
+      present: /\b\d+(?:\.\d+)?%?\b/.test(abstractText),
+      hint: "Anchor findings with sample size N, deltas, or AUROC/F1.",
+    },
+    {
+      key: "impact",
+      label: "Impact",
+      present: /\b(improve|reduce|achieve|outperform|confirm|enable|support|demonstrate|significant|advance|impact|equitable)\b/i.test(
+        lower
+      ),
+      hint: "Close with a concrete takeaway for the field.",
+    },
+  ];
+
+  const doubleBlindRequired = Boolean(
+    venue?.reviewModel && /double[- ]?blind/i.test(venue.reviewModel)
+  );
+
+  const flags = new Set<string>();
+  const urlMatches = combined.match(/(?:https?:\/\/\S+|github\.com\/\S+|gitlab\.com\/\S+)/gi);
+  if (urlMatches) {
+    urlMatches.slice(0, 2).forEach((u) => flags.add(`Non-anonymized URL (${u.slice(0, 32)})`));
+  }
+  const selfCiteMatches = combined.match(
+    /\b(our previous|we previously|in our earlier|our prior work|our lab|our hospital|our institute)\b/gi
+  );
+  if (selfCiteMatches) {
+    selfCiteMatches.slice(0, 2).forEach((m) => flags.add(`Self-identifying phrase ("${m}")`));
+  }
+  const instMatches = combined.match(
+    /\b(grant\s*#?\s*[a-z0-9-]+|funded by|university of\s+[a-z]+|buet|ruet|kuet|eth zurich|mit\b|stanford|oxford|cambridge)\b/gi
+  );
+  if (instMatches) {
+    instMatches.slice(0, 2).forEach((m) => flags.add(`Affiliation or grant clue ("${m}")`));
+  }
+
+  return {
+    words,
+    sentences,
+    avgWordsPerSentence,
+    targetMinWords,
+    targetMaxWords,
+    budgetStatus,
+    structure,
+    doubleBlindRequired,
+    blindFlags: Array.from(flags),
+  };
+}
+
+function extractSuggestedTitles(markdown: string): string[] {
+  if (!markdown) return [];
+  const results: string[] = [];
+  const seen = new Set<string>();
+  const lines = markdown.split(/\r?\n/);
+
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!/^\d+\.\s+/.test(line)) continue;
+
+    // Prefer italic or quoted title after a label (e.g., 1. **Method-First:** *Title Here*)
+    const italicMatch = line.match(/\*([^*\n]{14,180})\*(?!\*)/g);
+    let candidate = "";
+    if (italicMatch && italicMatch.length > 0) {
+      const lastItalic = italicMatch[italicMatch.length - 1];
+      candidate = lastItalic.replace(/^\*|\*$/g, "").trim();
+    } else {
+      const quoteMatch = line.match(/"([^"\n]{14,180})"/);
+      if (quoteMatch) {
+        candidate = quoteMatch[1].trim();
+      } else {
+        const afterColon = line.replace(/^\d+\.\s+/, "").split(/:\s+/);
+        if (afterColon.length >= 2) {
+          candidate = afterColon.slice(1).join(": ").replace(/\*\*/g, "").trim();
+        }
+      }
+    }
+
+    candidate = candidate.replace(/^["'*`]+|["'*`]+$/g, "").trim();
+    const key = candidate.toLowerCase();
+    if (
+      candidate.length >= 16 &&
+      candidate.length <= 180 &&
+      !seen.has(key) &&
+      !/^(front-load|anchor with|mirror venue|avoid vague|pre-run|draft a crisp)/i.test(candidate)
+    ) {
+      seen.add(key);
+      results.push(candidate);
+    }
+  }
+
+  return results.slice(0, 5);
+}
+
+function triggerTextDownload(filename: string, content: string, mime = "text/plain;charset=utf-8"): void {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function slugifyFilename(raw: string, fallback: string): string {
+  const clean = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return clean || fallback;
+}
+
+function escapeLatex(raw: string): string {
+  return raw
+    .replace(/\\/g, "\\textbackslash{}")
+    .replace(/([%&#_{}$])/g, "\\$1")
+    .replace(/~/g, "\\textasciitilde{}")
+    .replace(/\^/g, "\\textasciicircum{}");
+}
+
+function buildLatexSkeleton(
+  plan: SubmissionPlanDto,
+  venue: AcademicVenueDto | null,
+  authorFallback: string,
+  keywordsRaw: string
+): string {
+  const tpl = (venue?.templateFormat ?? "").toLowerCase();
+  let docClass = "\\documentclass[11pt,a4paper]{article}";
+  let extraComment = "% Standard academic manuscript template";
+  if (tpl.includes("ieee")) {
+    docClass = "\\documentclass[conference]{IEEEtran}";
+    extraComment = `% Prepared for ${venue?.name ?? plan.venueName} (${venue?.templateFormat})`;
+  } else if (tpl.includes("acm")) {
+    docClass = "\\documentclass[sigconf,anonymous,review]{acmart}";
+    extraComment = `% Prepared for ${venue?.name ?? plan.venueName} (${venue?.templateFormat})`;
+  } else if (tpl.includes("elsarticle")) {
+    docClass = "\\documentclass[preprint,12pt]{elsarticle}";
+    extraComment = `% Prepared for ${venue?.name ?? plan.venueName} (${venue?.templateFormat})`;
+  } else if (tpl.includes("llncs") || tpl.includes("springer")) {
+    docClass = "\\documentclass[runningheads]{llncs}";
+    extraComment = `% Prepared for ${venue?.name ?? plan.venueName} (${venue?.templateFormat})`;
+  }
+
+  const authors = plan.coAuthors?.trim() || authorFallback || "Corresponding Author";
+  const abstractBody =
+    plan.abstractText?.trim() ||
+    "Insert your structured abstract summarizing context, gap, methodology, quantitative results, and impact.";
+  const kwList = parseKeywords(keywordsRaw);
+
+  return [
+    extraComment,
+    `% Target Venue: ${plan.venueName}`,
+    plan.targetDeadline ? `% Target Deadline: ${plan.targetDeadline}` : "% Target Deadline: Rolling",
+    venue?.pageOrWordLimit ? `% Venue Cap: ${venue.pageOrWordLimit}` : "% Check official page/word cap",
+    docClass,
+    "\\usepackage[utf8]{inputenc}",
+    "\\usepackage{amsmath,amssymb}",
+    "\\usepackage{graphicx}",
+    "\\usepackage{booktabs}",
+    "\\usepackage{hyperref}",
+    "",
+    `\\title{${escapeLatex(plan.manuscriptTitle)}}`,
+    `\\author{${escapeLatex(authors)}}`,
+    `\\date{${plan.targetDeadline || "\\today"}}`,
+    "",
+    "\\begin{document}",
+    "\\maketitle",
+    "",
+    "\\begin{abstract}",
+    escapeLatex(abstractBody),
+    "\\end{abstract}",
+    "",
+    kwList.length > 0
+      ? `\\noindent\\textbf{Keywords:} ${escapeLatex(kwList.join(", "))}\n`
+      : "",
+    "\\section{Introduction}",
+    "% Motivate the problem, articulate the gap, and summarize 3 concrete contributions.",
+    "",
+    "\\section{Related Work}",
+    "% Position this work clearly against prior baselines \\cite{baseline2025}.",
+    "",
+    "\\section{Methodology}",
+    "% Formalize the framework, experimental protocol, and evaluation metrics.",
+    "",
+    "\\section{Results and Discussion}",
+    "% Present primary comparisons, ablations, and statistical significance tests.",
+    "",
+    "\\section{Limitations and Ethical Considerations}",
+    "% Document boundary conditions, failure modes, and IRB/ethics disclosures.",
+    "",
+    "\\section{Conclusion}",
+    "% Summarize takeaways and open research directions.",
+    "",
+    "\\section*{Data and Code Availability}",
+    plan.repositoryUrl
+      ? `Replication artifacts are maintained at \\url{${plan.repositoryUrl}}.`
+      : "% Add anonymized replication archive or Zenodo DOI prior to submission.",
+    "",
+    "\\bibliographystyle{plain}",
+    "\\bibliography{references}",
+    "\\end{document}",
+    "",
+  ].join("\n");
+}
+
+function buildBibtexStarter(
+  plan: SubmissionPlanDto,
+  venue: AcademicVenueDto | null,
+  authorFallback: string
+): string {
+  const year = (plan.targetDeadline ?? new Date().toISOString()).slice(0, 4);
+  const key = slugifyFilename(plan.manuscriptTitle, "manuscript").replace(/-/g, "_");
+  const authors = (plan.coAuthors?.trim() || authorFallback || "Corresponding Author")
+    .split(/,\s*/)
+    .join(" and ");
+  const entryType = (plan.venueType ?? venue?.venueType) === "CONFERENCE" ? "inproceedings" : "article";
+  const venueField = entryType === "inproceedings" ? "booktitle" : "journal";
+
+  return [
+    `@${entryType}{${key}_${year},`,
+    `  title = {${plan.manuscriptTitle}},`,
+    `  author = {${authors}},`,
+    `  ${venueField} = {${plan.venueName}},`,
+    `  year = {${year}},`,
+    venue?.issn ? `  issn = {${venue.issn}},` : null,
+    plan.repositoryUrl ? `  url = {${plan.repositoryUrl}},` : null,
+    `  note = {Manuscript in preparation via InsightNest Publishing Studio}`,
+    `}`,
+    "",
+    `@article{baseline2025,`,
+    `  title = {Primary Comparative Baseline Study},`,
+    `  author = {Author, First and Author, Second},`,
+    `  journal = {${plan.venueName}},`,
+    `  year = {2025},`,
+    `  note = {Replace with verified baseline DOI}`,
+    `}`,
+    "",
+  ]
+    .filter((line): line is string => line !== null)
+    .join("\n");
+}
+
+function buildMarkdownChecklistExport(plan: SubmissionPlanDto): string {
+  const lines: string[] = [
+    `# Submission Roadmap: ${plan.manuscriptTitle}`,
+    "",
+    `- **Target Venue:** ${plan.venueName} (${plan.venueType ?? "JOURNAL"})`,
+    `- **Pipeline Stage:** ${PIPELINE_STAGES.find((s) => s.id === plan.status)?.label ?? plan.status}`,
+    `- **Target Deadline:** ${plan.targetDeadline ? fmtDate(plan.targetDeadline) : "Rolling"}`,
+    plan.fallbackVenueName ? `- **Fallback Venue:** ${plan.fallbackVenueName}` : "",
+    plan.coAuthors ? `- **Co-Authors:** ${plan.coAuthors}` : "",
+    plan.manuscriptUrl ? `- **Manuscript Draft:** ${plan.manuscriptUrl}` : "",
+    plan.repositoryUrl ? `- **Code / Data Repository:** ${plan.repositoryUrl}` : "",
+    "",
+    "## Milestone Schedule",
+    ...plan.milestones.map(
+      (m) => `- [${m.completed ? "x" : " "}] **${m.phase}** (${fmtDate(m.dueDate)}): ${m.title}${m.tips ? ` (${m.tips})` : ""}`
+    ),
+    "",
+    "## Pre-Submission Checklist",
+    ...plan.checklist.map((c) => `- [${c.checked ? "x" : " "}] ${c.label}`),
+  ];
+
+  if (plan.notes?.trim()) {
+    lines.push("", "## Notes", plan.notes.trim());
+  }
+
+  return lines.filter((l, idx) => l !== "" || (idx > 0 && lines[idx - 1] !== "")).join("\n");
+}
 
 export default function PublishingHub() {
+  const { query } = useRouter();
   const { session } = useSession();
   const toast = useToast();
   const reduceMotion = useReducedMotion();
+  const { isSaved, toggle: toggleSaved } = useSavedItems();
 
-  const [tab, setTab] = useState<HubTab>("matcher");
+  const [draft, setDraft] = useState<ManuscriptDraftState>(loadDraftFromStorage);
+  const [stage, setStage] = useState<StudioStage>(() => {
+    const qStage = query.get("stage");
+    if (qStage === "discover" || qStage === "compare" || qStage === "toolkit" || qStage === "roadmap") {
+      return qStage;
+    }
+    return "discover";
+  });
 
-  // Tab 1: Matcher & Directory state
-  const [title, setTitle] = useState("");
-  const [abstractText, setAbstractText] = useState("");
-  const [keywords, setKeywords] = useState("");
-  const [venueTypeFilter, setVenueTypeFilter] = useState<"" | VenueType>("");
-  const [openAccessOnly, setOpenAccessOnly] = useState(false);
-  const [maxApcInput, setMaxApcInput] = useState("");
+  // Persist draft automatically to localStorage
+  useEffect(() => {
+    saveDraftToStorage(draft);
+  }, [draft]);
+
+  const updateDraft = useCallback(
+    (patch: Partial<ManuscriptDraftState> | ((prev: ManuscriptDraftState) => ManuscriptDraftState)) => {
+      setDraft((prev) => (typeof patch === "function" ? patch(prev) : { ...prev, ...patch }));
+    },
+    []
+  );
+
+  const navigateStage = useCallback((nextStage: StudioStage, venueId?: number | null) => {
+    setStage(nextStage);
+    const sp = new URLSearchParams();
+    sp.set("stage", nextStage);
+    if (venueId != null) sp.set("venue", String(venueId));
+    const nextHash = `#/publishing?${sp.toString()}`;
+    if (window.location.hash !== nextHash) {
+      window.history.replaceState(null, "", nextHash);
+    }
+  }, []);
+
+  // Venue catalogue & matcher state
+  const [directoryVenues, setDirectoryVenues] = useState<AcademicVenueDto[]>([]);
+  const [directoryLoading, setDirectoryLoading] = useState(true);
+  const [directoryField, setDirectoryField] = useState("");
+  const [directoryQuery, setDirectoryQuery] = useState("");
+  const [directoryType, setDirectoryType] = useState<"" | VenueType>("");
+  const [savedOnly, setSavedOnly] = useState(false);
+
   const [matching, setMatching] = useState(false);
   const [matchError, setMatchError] = useState("");
   const [matchResult, setMatchResult] = useState<VenueMatchResponseDto | null>(null);
   const [showDirectory, setShowDirectory] = useState(false);
 
-  const [directoryVenues, setDirectoryVenues] = useState<AcademicVenueDto[]>([]);
-  const [directoryLoading, setDirectoryLoading] = useState(true);
-  const [directoryField, setDirectoryField] = useState("");
-  const [directoryQuery, setDirectoryQuery] = useState("");
+  // Venue Scope & Template Inspection Drawer
+  const [inspectedVenue, setInspectedVenue] = useState<AcademicVenueDto | null>(null);
 
-  // Tab 2: Submission Planner state
+  // Plans state
   const [plans, setPlans] = useState<SubmissionPlanDto[]>([]);
   const [plansLoading, setPlansLoading] = useState(false);
   const [plansError, setPlansError] = useState("");
   const [savingPlanId, setSavingPlanId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SubmissionPlanDto | null>(null);
+  const [guestPreviewPlan, setGuestPreviewPlan] = useState<SubmissionPlanDto | null>(null);
 
-  // Plan builder drawer
+  // Plan Creation Drawer
   const [planDrawerOpen, setPlanDrawerOpen] = useState(false);
-  const [draftVenueId, setDraftVenueId] = useState<number | null>(null);
-  const [draftVenueName, setDraftVenueName] = useState("");
-  const [draftVenueType, setDraftVenueType] = useState<VenueType>("JOURNAL");
-  const [draftManuscriptTitle, setDraftManuscriptTitle] = useState("");
-  const [draftAbstract, setDraftAbstract] = useState("");
-  const [draftDeadline, setDraftDeadline] = useState(defaultTargetDate(null));
+  const [planForm, setPlanForm] = useState({
+    venueId: null as number | null,
+    venueName: "",
+    venueType: "JOURNAL" as VenueType,
+    manuscriptTitle: "",
+    abstractText: "",
+    targetDeadline: defaultTargetDate(null),
+    fallbackVenueName: "",
+    coAuthors: "",
+    manuscriptUrl: "",
+    repositoryUrl: "",
+    notes: "",
+  });
   const [creatingPlan, setCreatingPlan] = useState(false);
 
-  // Tab 3: Writing Toolkit state
-  const [assistMode, setAssistMode] = useState<AssistMode>("ABSTRACT_AUDIT");
-  const [assistVenueName, setAssistVenueName] = useState("");
-  const [assistNotes, setAssistNotes] = useState("");
+  // Toolkit state
   const [assisting, setAssisting] = useState(false);
   const [assistError, setAssistError] = useState("");
   const [assistResult, setAssistResult] = useState<ResearcherAssistResponseDto | null>(null);
   const [copiedOutput, setCopiedOutput] = useState(false);
+  const [pushPlanId, setPushPlanId] = useState<number | "">("");
+  const [pushingChecks, setPushingChecks] = useState(false);
 
-  // Load curated public venue directory
   const loadDirectory = useCallback(async () => {
     setDirectoryLoading(true);
     try {
       const list = await publishingListVenues();
       setDirectoryVenues(list);
     } catch {
-      // Matcher still works independently
+      // Matcher can still operate independently
     } finally {
       setDirectoryLoading(false);
     }
@@ -215,7 +901,25 @@ export default function PublishingHub() {
     loadDirectory();
   }, [loadDirectory]);
 
-  // Load user's submission plans ONLY when signed in (zero 401 calls on public mount)
+  // Sync URL query params (?stage=...&venue=ID) when route changes
+  useEffect(() => {
+    const qStage = query.get("stage");
+    if (qStage === "discover" || qStage === "compare" || qStage === "toolkit" || qStage === "roadmap") {
+      setStage(qStage);
+    }
+    const qVenue = query.get("venue");
+    if (qVenue && directoryVenues.length > 0) {
+      const idNum = Number(qVenue);
+      const found = directoryVenues.find((v) => v.id === idNum);
+      if (found) {
+        updateDraft({ targetVenueId: found.id, targetVenueName: found.name });
+        if (!qStage || qStage === "discover") {
+          setInspectedVenue(found);
+        }
+      }
+    }
+  }, [query, directoryVenues, updateDraft]);
+
   const loadPlans = useCallback(async () => {
     if (!session.signedIn) {
       setPlans([]);
@@ -226,8 +930,11 @@ export default function PublishingHub() {
     try {
       const list = await publishingListMyPlans();
       setPlans(list);
+      if (list.length > 0) {
+        setPushPlanId((prev) => (prev === "" ? list[0].id : prev));
+      }
     } catch (e) {
-      setPlansError(e instanceof ApiError ? e.message : "Could not load your submission plans.");
+      setPlansError(e instanceof ApiError ? e.message : "Could not load your submission roadmaps.");
     } finally {
       setPlansLoading(false);
     }
@@ -241,62 +948,191 @@ export default function PublishingHub() {
     }
   }, [session.signedIn, loadPlans]);
 
-  const activeFilterCount = useMemo(() => {
-    let count = 0;
-    if (keywords.trim()) count += 1;
-    if (venueTypeFilter) count += 1;
-    if (openAccessOnly) count += 1;
-    if (maxApcInput.trim()) count += 1;
-    return count;
-  }, [keywords, venueTypeFilter, openAccessOnly, maxApcInput]);
+  const venueById = useMemo(() => {
+    const map = new Map<number, AcademicVenueDto>();
+    directoryVenues.forEach((v) => map.set(v.id, v));
+    matchResult?.matches.forEach((m) => map.set(m.venue.id, m.venue));
+    return map;
+  }, [directoryVenues, matchResult]);
 
-  const directoryFields = useMemo(() => {
-    return Array.from(
-      new Set(directoryVenues.map((v) => v.field).filter((f): f is string => Boolean(f)))
-    ).sort();
-  }, [directoryVenues]);
+  const matchByVenueId = useMemo(() => {
+    const map = new Map<number, VenueMatchResultDto>();
+    matchResult?.matches.forEach((m) => map.set(m.venue.id, m));
+    return map;
+  }, [matchResult]);
+
+  const activeTargetVenue = useMemo(
+    () => (draft.targetVenueId != null ? venueById.get(draft.targetVenueId) ?? null : null),
+    [draft.targetVenueId, venueById]
+  );
+
+  // Sync guest preview plan when guest draft or target venue changes
+  useEffect(() => {
+    if (session.signedIn) return;
+    setGuestPreviewPlan((prev) => {
+      const fresh = buildGuestPreviewPlan(draft, activeTargetVenue);
+      if (!prev) return fresh;
+      return {
+        ...prev,
+        manuscriptTitle: draft.title.trim() || prev.manuscriptTitle,
+        abstractText: draft.abstractText.trim(),
+        venueId: activeTargetVenue?.id ?? prev.venueId,
+        venueName: activeTargetVenue?.name || draft.targetVenueName || prev.venueName,
+        venueType: activeTargetVenue?.venueType ?? prev.venueType,
+      };
+    });
+  }, [session.signedIn, draft.title, draft.abstractText, draft.targetVenueName, activeTargetVenue]);
+
+  const shortlistedVenues = useMemo(
+    () =>
+      draft.shortlistIds
+        .map((id) => venueById.get(id))
+        .filter((v): v is AcademicVenueDto => Boolean(v)),
+    [draft.shortlistIds, venueById]
+  );
+
+  const directoryFields = useMemo(
+    () =>
+      Array.from(
+        new Set(directoryVenues.map((v) => v.field).filter((f): f is string => Boolean(f)))
+      ).sort(),
+    [directoryVenues]
+  );
 
   const filteredDirectory = useMemo(() => {
     const q = directoryQuery.trim().toLowerCase();
     return directoryVenues.filter((v) => {
+      if (directoryType && v.venueType !== directoryType) return false;
       if (directoryField && v.field !== directoryField) return false;
-      if (venueTypeFilter && v.venueType !== venueTypeFilter) return false;
-      if (openAccessOnly && !v.openAccess) return false;
+      if (draft.openAccessOnly && !v.openAccess) return false;
+      if (savedOnly && !isSaved("VENUE", v.id)) return false;
       if (!q) return true;
       return (
         v.name.toLowerCase().includes(q) ||
         v.shortName.toLowerCase().includes(q) ||
+        (v.publisher ?? "").toLowerCase().includes(q) ||
         (v.field ?? "").toLowerCase().includes(q) ||
         (v.subfields ?? "").toLowerCase().includes(q) ||
+        (v.indexing ?? "").toLowerCase().includes(q) ||
+        (v.issn ?? "").toLowerCase().includes(q) ||
         v.keywords.some((k) => k.toLowerCase().includes(q))
       );
     });
-  }, [directoryVenues, directoryField, directoryQuery, venueTypeFilter, openAccessOnly]);
+  }, [directoryVenues, directoryType, directoryField, draft.openAccessOnly, savedOnly, directoryQuery, isSaved]);
 
-  const runMatch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim() && !abstractText.trim() && !keywords.trim()) {
-      setMatchError("Add a manuscript title, abstract, or keywords to find matching venues.");
+  const abstractWordCount = useMemo(() => countWords(draft.abstractText), [draft.abstractText]);
+  const parsedKeywords = useMemo(() => parseKeywords(draft.keywords), [draft.keywords]);
+
+  const readiness = useMemo(
+    () => analyzeManuscriptReadiness(draft.title, draft.abstractText, activeTargetVenue),
+    [draft.title, draft.abstractText, activeTargetVenue]
+  );
+
+  const suggestedTitles = useMemo(
+    () => (assistResult ? extractSuggestedTitles(assistResult.outputMarkdown) : []),
+    [assistResult]
+  );
+
+  const loginNextHref = useMemo(() => {
+    const targetPath = `/publishing?stage=${stage}${draft.targetVenueId ? `&venue=${draft.targetVenueId}` : ""}`;
+    return `#/login?next=${encodeURIComponent(targetPath)}`;
+  }, [stage, draft.targetVenueId]);
+
+  const applySample = (sample: (typeof SAMPLE_MANUSCRIPTS)[number]) => {
+    updateDraft({
+      title: sample.title,
+      abstractText: sample.abstractText,
+      keywords: sample.keywords,
+      intakeCollapsed: false,
+    });
+    setMatchError("");
+    setAssistError("");
+    toast(`Loaded ${sample.shortLabel} sample manuscript.`, "info");
+  };
+
+  const toggleShortlist = useCallback(
+    (venue: AcademicVenueDto) => {
+      updateDraft((prev) => {
+        const exists = prev.shortlistIds.includes(venue.id);
+        if (exists) {
+          const nextRoles = { ...prev.cascadeRoles };
+          delete nextRoles[venue.id];
+          return {
+            ...prev,
+            shortlistIds: prev.shortlistIds.filter((id) => id !== venue.id),
+            cascadeRoles: nextRoles,
+          };
+        }
+        if (prev.shortlistIds.length >= 4) {
+          toast("Compare shortlist holds up to 4 venues. Remove one first.", "info");
+          return prev;
+        }
+        const defaultRole: CascadeRole =
+          prev.shortlistIds.length === 0
+            ? "PRIMARY"
+            : prev.shortlistIds.length === 1
+            ? "FALLBACK"
+            : "REACH";
+        return {
+          ...prev,
+          shortlistIds: [...prev.shortlistIds, venue.id],
+          cascadeRoles: { ...prev.cascadeRoles, [venue.id]: prev.cascadeRoles[venue.id] ?? defaultRole },
+        };
+      });
+    },
+    [updateDraft, toast]
+  );
+
+  const setCascadeRole = (venueId: number, role: CascadeRole) => {
+    updateDraft((prev) => ({
+      ...prev,
+      cascadeRoles: { ...prev.cascadeRoles, [venueId]: role },
+    }));
+  };
+
+  const handleBookmarkVenue = async (venue: AcademicVenueDto) => {
+    if (!session.signedIn) {
+      toast("Your draft is saved locally. Sign in to bookmark venues to your dossier.", "info");
+      window.location.hash = loginNextHref;
+      return;
+    }
+    const already = isSaved("VENUE", venue.id);
+    await toggleSaved("VENUE", venue.id, {
+      title: venue.name,
+      subtitle: [venue.publisher, venue.quartileOrTier].filter(Boolean).join(" · "),
+      deadline: venue.nextDeadline ?? undefined,
+      route: `#/publishing?stage=discover&venue=${venue.id}`,
+    });
+    toast(already ? `Removed ${venue.shortName} from saved venues.` : `Bookmarked ${venue.shortName}.`, "ok");
+  };
+
+  const runMatch = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!draft.title.trim() && !draft.abstractText.trim() && !draft.keywords.trim()) {
+      setMatchError("Add a manuscript title, abstract, or keywords to rank matching venues.");
       return;
     }
     setMatching(true);
     setMatchError("");
     try {
-      const parsedApc = maxApcInput.trim() ? Number(maxApcInput.trim()) : null;
+      const parsedApc = draft.maxApcInput.trim() ? Number(draft.maxApcInput.trim()) : null;
       const res = await publishingMatchVenues({
-        title: title.trim() || undefined,
-        abstractText: abstractText.trim() || undefined,
-        keywords: keywords.trim() || undefined,
-        venueType: venueTypeFilter || null,
-        openAccessOnly,
+        title: draft.title.trim() || undefined,
+        abstractText: draft.abstractText.trim() || undefined,
+        keywords: draft.keywords.trim() || undefined,
+        venueType: draft.venueTypeFilter || null,
+        openAccessOnly: draft.openAccessOnly,
         maxApcUsd: parsedApc != null && !Number.isNaN(parsedApc) ? parsedApc : null,
         limit: 12,
       });
       setMatchResult(res);
       setShowDirectory(false);
-      if (res.matches.length > 0 && !assistVenueName) {
-        setAssistVenueName(res.matches[0].venue.name);
-      }
+      updateDraft((prev) => ({
+        ...prev,
+        intakeCollapsed: true,
+        targetVenueId: prev.targetVenueId ?? res.matches[0]?.venue.id ?? null,
+        targetVenueName: prev.targetVenueName || res.matches[0]?.venue.name || "",
+      }));
     } catch (err) {
       setMatchError(err instanceof ApiError ? err.message : "Could not match venues right now. Please try again.");
     } finally {
@@ -304,85 +1140,121 @@ export default function PublishingHub() {
     }
   };
 
-  const resetOptionalFilters = () => {
-    setVenueTypeFilter("");
-    setOpenAccessOnly(false);
-    setMaxApcInput("");
-    setMatchError("");
+  const openAuditForVenue = (venue: AcademicVenueDto) => {
+    updateDraft({
+      targetVenueId: venue.id,
+      targetVenueName: venue.name,
+      assistMode: "ABSTRACT_AUDIT",
+    });
+    setInspectedVenue(null);
+    navigateStage("toolkit", venue.id);
   };
 
-  const openPlanBuilder = (venue?: AcademicVenueDto | null) => {
+  const openPlanBuilder = (venue?: AcademicVenueDto | null, fallbackVenue?: AcademicVenueDto | null) => {
     if (!session.signedIn) {
-      toast("Sign in to build and save a submission plan.", "info");
-      window.location.hash = `#/login?next=${encodeURIComponent("/publishing")}`;
+      if (venue) {
+        updateDraft({ targetVenueId: venue.id, targetVenueName: venue.name });
+      }
+      setInspectedVenue(null);
+      navigateStage("roadmap", venue?.id ?? null);
+      toast("Previewing interactive roadmap. Sign in any time to save it to your account.", "info");
       return;
     }
-    setDraftVenueId(venue?.id ?? null);
-    setDraftVenueName(venue?.name ?? "");
-    setDraftVenueType(venue?.venueType ?? "JOURNAL");
-    setDraftManuscriptTitle(title.trim() || "Untitled Research Manuscript");
-    setDraftAbstract(abstractText.trim());
-    setDraftDeadline(defaultTargetDate(venue));
+    const chosen = venue ?? activeTargetVenue;
+    setPlanForm({
+      venueId: chosen?.id ?? null,
+      venueName: chosen?.name ?? draft.targetVenueName ?? "",
+      venueType: chosen?.venueType ?? "JOURNAL",
+      manuscriptTitle: draft.title.trim() || "Untitled Research Manuscript",
+      abstractText: draft.abstractText.trim(),
+      targetDeadline: defaultTargetDate(chosen),
+      fallbackVenueName: fallbackVenue?.name ?? "",
+      coAuthors: session.name || "",
+      manuscriptUrl: "",
+      repositoryUrl: "",
+      notes: "",
+    });
+    setInspectedVenue(null);
     setPlanDrawerOpen(true);
   };
 
   const submitNewPlan = async () => {
-    if (!draftManuscriptTitle.trim()) {
+    if (!planForm.manuscriptTitle.trim()) {
       toast("Please enter a manuscript title.", "err");
       return;
     }
     setCreatingPlan(true);
     try {
       const created = await publishingCreatePlan({
-        venueId: draftVenueId,
-        venueName: draftVenueName.trim() || "Target Academic Venue",
-        venueType: draftVenueType,
-        manuscriptTitle: draftManuscriptTitle.trim(),
-        abstractText: draftAbstract.trim(),
-        targetDeadline: draftDeadline || null,
+        venueId: planForm.venueId,
+        venueName: planForm.venueName.trim() || "Target Academic Venue",
+        venueType: planForm.venueType,
+        manuscriptTitle: planForm.manuscriptTitle.trim(),
+        abstractText: planForm.abstractText.trim(),
+        targetDeadline: planForm.targetDeadline || null,
+        fallbackVenueName: planForm.fallbackVenueName.trim() || null,
+        coAuthors: planForm.coAuthors.trim() || null,
+        manuscriptUrl: planForm.manuscriptUrl.trim() || null,
+        repositoryUrl: planForm.repositoryUrl.trim() || null,
+        notes: planForm.notes.trim() || null,
       });
       setPlans((prev) => [created, ...prev]);
+      setPushPlanId(created.id);
       setPlanDrawerOpen(false);
-      setTab("planner");
-      toast(`Submission plan created for ${created.venueName}.`, "ok");
+      navigateStage("roadmap", created.venueId ?? null);
+      toast(`Submission roadmap created for ${created.venueName}.`, "ok");
     } catch (err) {
-      toast(err instanceof ApiError ? err.message : "Could not create submission plan.", "err");
+      toast(err instanceof ApiError ? err.message : "Could not create submission roadmap.", "err");
     } finally {
       setCreatingPlan(false);
     }
   };
 
-  const updatePlanField = async (
-    plan: SubmissionPlanDto,
-    patch: {
-      status?: SubmissionPlanStatus;
-      milestones?: PlanMilestoneDto[];
-      checklist?: PlanChecklistItemDto[];
-    }
+  const updatePlan = async (
+    planId: number,
+    patch: Parameters<typeof publishingUpdatePlan>[1],
+    successToast?: string
   ) => {
-    setSavingPlanId(plan.id);
+    if (!session.signedIn) {
+      setGuestPreviewPlan((prev) => {
+        if (!prev) return prev;
+        const nextMilestones = patch.milestones ?? prev.milestones;
+        const nextChecklist = patch.checklist ?? prev.checklist;
+        const nextDeadline = patch.targetDeadline !== undefined ? patch.targetDeadline : prev.targetDeadline;
+        const completed = nextMilestones.filter((m) => m.completed).length;
+        return {
+          ...prev,
+          status: patch.status ?? prev.status,
+          manuscriptTitle: patch.manuscriptTitle ?? prev.manuscriptTitle,
+          targetDeadline: nextDeadline,
+          daysRemaining: daysUntilIso(nextDeadline),
+          fallbackVenueName:
+            patch.fallbackVenueName !== undefined ? patch.fallbackVenueName : prev.fallbackVenueName,
+          coAuthors: patch.coAuthors !== undefined ? patch.coAuthors : prev.coAuthors,
+          manuscriptUrl: patch.manuscriptUrl !== undefined ? patch.manuscriptUrl : prev.manuscriptUrl,
+          repositoryUrl: patch.repositoryUrl !== undefined ? patch.repositoryUrl : prev.repositoryUrl,
+          notes: patch.notes !== undefined ? patch.notes : prev.notes,
+          milestones: nextMilestones,
+          checklist: nextChecklist,
+          completedMilestones: completed,
+          totalMilestones: nextMilestones.length,
+          progressPct: nextMilestones.length > 0 ? Math.round((completed / nextMilestones.length) * 100) : 0,
+        };
+      });
+      if (successToast) toast(successToast, "ok");
+      return;
+    }
+
+    setSavingPlanId(planId);
     try {
-      const updated = await publishingUpdatePlan(plan.id, patch);
+      const updated = await publishingUpdatePlan(planId, patch);
       setPlans((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      if (successToast) toast(successToast, "ok");
     } catch (err) {
-      toast(err instanceof ApiError ? err.message : "Failed to save plan update.", "err");
+      toast(err instanceof ApiError ? err.message : "Failed to save roadmap update.", "err");
     } finally {
       setSavingPlanId(null);
     }
-  };
-
-  const toggleMilestone = (plan: SubmissionPlanDto, milestoneId: string) => {
-    const nextMilestones = plan.milestones.map((m) =>
-      m.id === milestoneId ? { ...m, completed: !m.completed } : m
-    );
-    updatePlanField(plan, { milestones: nextMilestones });
-  };
-
-  const toggleChecklist = (plan: SubmissionPlanDto, itemId: string) => {
-    const nextChecklist = plan.checklist.map((c) =>
-      c.id === itemId ? { ...c, checked: !c.checked } : c
-    );
-    updatePlanField(plan, { checklist: nextChecklist });
   };
 
   const confirmDeletePlan = async () => {
@@ -391,219 +1263,364 @@ export default function PublishingHub() {
     try {
       await publishingDeletePlan(targetId);
       setPlans((prev) => prev.filter((p) => p.id !== targetId));
-      toast("Submission plan removed.", "info");
+      toast("Submission roadmap removed.", "info");
     } catch (err) {
-      toast(err instanceof ApiError ? err.message : "Could not delete submission plan.", "err");
+      toast(err instanceof ApiError ? err.message : "Could not delete roadmap.", "err");
     } finally {
       setDeleteTarget(null);
     }
   };
 
-  const runToolkit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!session.signedIn) {
-      toast("Sign in to use the writing toolkit.", "info");
-      window.location.hash = `#/login?next=${encodeURIComponent("/publishing")}`;
-      return;
-    }
-    if (!title.trim() && !abstractText.trim()) {
-      setAssistError("Add a manuscript title or abstract before running this tool.");
+  const runToolkit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!draft.title.trim() && !draft.abstractText.trim()) {
+      setAssistError("Add a manuscript title or abstract before running this lab tool.");
       return;
     }
     setAssisting(true);
     setAssistError("");
     try {
       const res = await publishingAssist({
-        mode: assistMode,
-        title: title.trim(),
-        abstractText: abstractText.trim(),
-        venueName: assistVenueName.trim() || undefined,
-        notes: assistNotes.trim() || undefined,
+        mode: draft.assistMode,
+        title: draft.title.trim(),
+        abstractText: draft.abstractText.trim(),
+        venueName: draft.targetVenueName.trim() || undefined,
+        notes: draft.assistNotes.trim() || undefined,
       });
       setAssistResult(res);
       setCopiedOutput(false);
     } catch (err) {
-      setAssistError(err instanceof ApiError ? err.message : "Writing toolkit request failed. Please try again.");
+      setAssistError(
+        err instanceof ApiError ? err.message : "Editorial lab request failed. Please try again."
+      );
     } finally {
       setAssisting(false);
     }
   };
 
-  const copyMarkdown = async (md: string) => {
+  const pushChecksToPlan = async () => {
+    if (!assistResult || assistResult.checklistItems.length === 0) return;
+    if (!session.signedIn) {
+      if (guestPreviewPlan) {
+        const existingLower = new Set(guestPreviewPlan.checklist.map((c) => c.label.toLowerCase()));
+        const additions: PlanChecklistItemDto[] = assistResult.checklistItems
+          .filter((lbl) => !existingLower.has(lbl.toLowerCase()))
+          .map((label, idx) => ({
+            id: `lab-${Date.now()}-${idx}`,
+            label,
+            checked: false,
+          }));
+        if (additions.length === 0) {
+          toast("All checks are already in your preview roadmap.", "info");
+          return;
+        }
+        await updatePlan(-1, { checklist: [...guestPreviewPlan.checklist, ...additions] });
+        toast(`Added ${additions.length} checks to your preview roadmap.`, "ok");
+      }
+      return;
+    }
+
+    const targetPlan = plans.find((p) => p.id === pushPlanId) ?? plans[0];
+    if (!targetPlan) {
+      toast("Create a submission roadmap first to attach these checks.", "info");
+      openPlanBuilder(activeTargetVenue);
+      return;
+    }
+
+    const existingLower = new Set(targetPlan.checklist.map((c) => c.label.toLowerCase()));
+    const additions: PlanChecklistItemDto[] = assistResult.checklistItems
+      .filter((lbl) => !existingLower.has(lbl.toLowerCase()))
+      .map((label, idx) => ({
+        id: `lab-${Date.now()}-${idx}`,
+        label,
+        checked: false,
+      }));
+
+    if (additions.length === 0) {
+      toast("These checks are already on that roadmap.", "info");
+      return;
+    }
+
+    setPushingChecks(true);
     try {
-      await navigator.clipboard.writeText(md);
+      await updatePlan(
+        targetPlan.id,
+        { checklist: [...targetPlan.checklist, ...additions] },
+        `Pushed ${additions.length} check${additions.length === 1 ? "" : "s"} to ${targetPlan.venueName} roadmap.`
+      );
+    } finally {
+      setPushingChecks(false);
+    }
+  };
+
+  const copyText = async (content: string, successMessage: string) => {
+    try {
+      await navigator.clipboard.writeText(content);
       setCopiedOutput(true);
-      toast("Copied output to clipboard.", "ok");
-      window.setTimeout(() => setCopiedOutput(false), 2200);
+      toast(successMessage, "ok");
+      window.setTimeout(() => setCopiedOutput(false), 2000);
     } catch {
       toast("Clipboard access is unavailable in this browser.", "info");
     }
   };
 
-  const applySample = (sample: (typeof SAMPLE_MANUSCRIPTS)[number]) => {
-    setTitle(sample.title);
-    setAbstractText(sample.abstractText);
-    setKeywords(sample.keywords);
-    setMatchError("");
-    setAssistError("");
-  };
+  const activeToolkit = TOOLKIT_MODES.find((m) => m.id === draft.assistMode) ?? TOOLKIT_MODES[0];
+  const showingDirectory = !matchResult || showDirectory;
 
-  const activeToolkit = TOOLKIT_MODES.find((m) => m.id === assistMode) ?? TOOLKIT_MODES[0];
+  const primaryCascadeVenue = useMemo(
+    () =>
+      shortlistedVenues.find((v) => draft.cascadeRoles[v.id] === "PRIMARY") ??
+      shortlistedVenues[0] ??
+      null,
+    [shortlistedVenues, draft.cascadeRoles]
+  );
 
-  const tabs: { id: HubTab; label: string; count?: number }[] = [
+  const fallbackCascadeVenue = useMemo(
+    () =>
+      shortlistedVenues.find(
+        (v) => v.id !== primaryCascadeVenue?.id && draft.cascadeRoles[v.id] === "FALLBACK"
+      ) ??
+      shortlistedVenues.find((v) => v.id !== primaryCascadeVenue?.id) ??
+      null,
+    [shortlistedVenues, draft.cascadeRoles, primaryCascadeVenue]
+  );
+
+  const stageItems: { id: StudioStage; label: string; count?: number | string }[] = [
     {
-      id: "matcher",
-      label: "Find journals & conferences",
+      id: "discover",
+      label: "1. Venue Discovery",
       count: matchResult ? matchResult.matches.length : undefined,
     },
     {
-      id: "planner",
-      label: "Submission planner",
-      count: session.signedIn && plans.length > 0 ? plans.length : undefined,
+      id: "compare",
+      label: "2. Compare Shortlist",
+      count: shortlistedVenues.length,
     },
     {
       id: "toolkit",
-      label: "Writing toolkit",
+      label: "3. Readiness & Writing Lab",
+    },
+    {
+      id: "roadmap",
+      label: "4. Submission Roadmaps",
+      count: session.signedIn ? plans.length : "Preview",
     },
   ];
 
-  const showingDirectory = !matchResult || showDirectory;
-
   return (
-    <main className="pb-28">
-      <PageIntro
-        index="Publishing"
-        kicker="Journal & Conference Studio"
-        title="Match your manuscript and publish on schedule."
-        lede="Find strong journal and conference fits, track a 7-milestone roadmap, and refine your submission draft."
-        meta={`${directoryVenues.length || 32} curated venues`}
-      />
+    <main id="main-content" className="min-w-0 pb-28">
+      {/* Compact Scholarly Studio Masthead (keeps Stage 1 intake 100% above the 800px fold) */}
+      <section className="mx-auto max-w-[1280px] px-5 pt-24 pb-4 sm:px-8 sm:pt-26">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-medium text-[var(--ink-soft)]">
+                Journal &amp; Conference Studio
+              </span>
+              <span className="font-mono text-xs font-medium tabular-nums text-[var(--ink-faint)]">
+                {directoryVenues.length || 32} indexed venues
+              </span>
+            </div>
+            <h1 className="editorial-display mt-2.5 text-3xl text-[var(--ink)] sm:text-[2.65rem]">
+              Manuscript publishing studio
+            </h1>
+          </div>
 
-      <section className="mx-auto max-w-[1280px] px-5 sm:px-8">
-        {/* Clean segmented pill tab bar */}
-        <div className="mb-8">
-          <div
-            role="tablist"
-            aria-label="Publishing studio workspaces"
-            className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full bg-[var(--paper-deep)] p-1.5 ring-1 ring-[var(--rule)]"
-          >
-            {tabs.map((item) => {
-              const active = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setTab(item.id)}
-                  className={`inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-full px-5 py-2 text-sm font-semibold transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
-                    active
-                      ? "bg-[var(--ink)] text-[var(--paper)] shadow-sm"
-                      : "text-[var(--ink-soft)] hover:bg-[var(--paper-raised)] hover:text-[var(--ink)]"
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  {item.count !== undefined && (
-                    <span
-                      className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular ${
-                        active
-                          ? "bg-[color-mix(in_srgb,var(--paper)_18%,transparent)] text-[var(--paper)]"
-                          : "bg-[var(--paper-raised)] text-[var(--ink-soft)]"
-                      }`}
-                    >
-                      {item.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ink-soft)]">
+            <span>Load sample draft:</span>
+            {SAMPLE_MANUSCRIPTS.map((s) => (
+              <button
+                key={s.shortLabel}
+                type="button"
+                onClick={() => applySample(s)}
+                className="rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-semibold text-[var(--oxford)] transition-colors hover:border-[var(--oxford)] hover:bg-[color-mix(in_srgb,var(--oxford)_8%,var(--paper-raised))]"
+              >
+                {s.shortLabel}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* TAB 1: FIND JOURNALS & CONFERENCES */}
-        {tab === "matcher" && (
-          <motion.div
-            key="tab-matcher"
-            initial={reduceMotion ? false : { opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: FLUID_EASE }}
-            className="grid items-start gap-8 lg:grid-cols-[380px_minmax(0,1fr)]"
-          >
-            {/* Left calm manuscript form */}
-            <BezelCard className="sticky-rail" innerClassName="p-6 sm:p-7">
-              <form onSubmit={runMatch} className="space-y-5">
-                <div>
-                  <h2 className="!text-xl font-semibold text-[var(--ink)]">Describe your manuscript</h2>
-                  <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ink-soft)]">
-                    <span>Try a sample:</span>
-                    {SAMPLE_MANUSCRIPTS.map((s) => (
-                      <button
-                        key={s.shortLabel}
-                        type="button"
-                        onClick={() => applySample(s)}
-                        className="font-semibold text-[var(--oxford)] underline-offset-4 transition-opacity hover:underline"
+        {/* 1. Persistent Active Manuscript Dossier Bar */}
+        <div className="surface-academic-aura mt-4 rounded-[22px] border border-[var(--rule-strong)] px-4 py-3.5 sm:px-5">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                  Active Manuscript Dossier
+                </span>
+                <span className="font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
+                  {abstractWordCount} {abstractWordCount === 1 ? "word" : "words"}
+                </span>
+                {parsedKeywords.length > 0 && (
+                  <span className="font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
+                    · {parsedKeywords.length} {parsedKeywords.length === 1 ? "keyword" : "keywords"}
+                  </span>
+                )}
+                {shortlistedVenues.length > 0 && (
+                  <span className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_11%,var(--paper-raised))] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--oxford)] tabular-nums">
+                    Shortlist {shortlistedVenues.length}/4
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-1 whitespace-normal break-words text-sm font-semibold leading-snug text-[var(--ink)] sm:text-[15px]">
+                {draft.title.trim() || "Describe your working manuscript below to unlock tailored venue fits, audits, and schedules"}
+              </div>
+
+              {draft.targetVenueName && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--ink-soft)]">
+                  <Target className="h-3.5 w-3.5 shrink-0 text-[var(--moss)]" strokeWidth={1.75} aria-hidden="true" />
+                  <span>
+                    Target venue: <strong className="text-[var(--ink)]">{draft.targetVenueName}</strong>
+                  </span>
+                  {activeTargetVenue?.quartileOrTier && (
+                    <QuartileBadge tier={activeTargetVenue.quartileOrTier} />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => updateDraft({ targetVenueId: null, targetVenueName: "" })}
+                    className="text-[11px] font-medium text-[var(--ink-faint)] underline-offset-2 hover:text-[var(--ink)] hover:underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {stage === "discover" && (
+                <button
+                  type="button"
+                  onClick={() => updateDraft({ intakeCollapsed: !draft.intakeCollapsed })}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--oxford)]"
+                >
+                  {draft.intakeCollapsed ? (
+                    <>
+                      <ChevronDown className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+                      <span>Edit intake</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronUp className="h-3.5 w-3.5 text-[var(--ink-soft)]" strokeWidth={1.75} />
+                      <span>Collapse intake</span>
+                    </>
+                  )}
+                </button>
+              )}
+              {stage !== "discover" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateDraft({ intakeCollapsed: false });
+                    navigateStage("discover", draft.targetVenueId);
+                  }}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--oxford)]"
+                >
+                  <Edit3 className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+                  <span>Edit draft</span>
+                </button>
+              )}
+              {draft.title.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateDraft({ ...DEFAULT_DRAFT });
+                    setMatchResult(null);
+                    setAssistResult(null);
+                    toast("Cleared active manuscript draft.", "info");
+                  }}
+                  className="inline-flex min-h-9 items-center gap-1 rounded-full px-3 text-xs font-medium text-[var(--ink-faint)] transition-colors hover:bg-[var(--paper-deep)] hover:text-[var(--ink)]"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* 2. Single-Row <ScrollableTabRow> Stage Rail */}
+        <div className="mt-4">
+          <div className="max-w-full rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1.5">
+            <ScrollableTabRow ariaLabel="Publishing studio stages">
+              {stageItems.map((item) => {
+                const active = stage === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-active={active ? "true" : undefined}
+                    onClick={() => navigateStage(item.id, draft.targetVenueId)}
+                    className={`inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-4 py-2 text-xs font-semibold transition-all duration-200 sm:text-sm ${
+                      active
+                        ? "bg-[var(--paper-elevated)] text-[var(--ink)] ring-1 ring-[var(--rule-strong)]"
+                        : "text-[var(--ink-soft)] hover:bg-[var(--paper-raised)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {item.count !== undefined && (
+                      <span
+                        className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-semibold tabular-nums ${
+                          active
+                            ? "bg-[color-mix(in_srgb,var(--oxford)_14%,var(--paper-deep))] text-[var(--oxford)]"
+                            : "bg-[var(--paper-raised)] text-[var(--ink-soft)]"
+                        }`}
                       >
-                        {s.shortLabel}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                        {item.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </ScrollableTabRow>
+          </div>
+        </div>
+      </section>
 
-                <div>
-                  <label htmlFor="pub-title" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                    Manuscript title
-                  </label>
-                  <input
-                    id="pub-title"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="e.g. Satellite fusion for tropical forest monitoring"
-                    className={INPUT_CLASS}
-                  />
-                </div>
+      {/* Main Stage Content */}
+      <section className="mx-auto max-w-[1280px] px-5 pt-2 sm:px-8">
+        {/* ═══════════════════════════════════════════════════════════════════ */}
+        {/* STAGE 1: VENUE DISCOVERY                                           */}
+        {/* ═══════════════════════════════════════════════════════════════════ */}
+        {stage === "discover" && (
+          <motion.div
+            key="stage-discover"
+            initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, ease: FLUID_EASE }}
+            className="space-y-6"
+          >
+            {/* Compact 2-Column Above-the-Fold Intake Card (collapses neatly once matched) */}
+            {!draft.intakeCollapsed && (
+              <BezelCard innerClassName="p-5 sm:p-6">
+                <form onSubmit={runMatch} className="grid gap-5 lg:grid-cols-12">
+                  {/* Left Column: Auto-wrap Title + Keywords + Inline Filters */}
+                  <div className="space-y-3.5 lg:col-span-5">
+                    <div>
+                      <label htmlFor="pub-title" className="block text-xs font-semibold text-[var(--ink-soft)]">
+                        Working manuscript title
+                      </label>
+                      <textarea
+                        id="pub-title"
+                        rows={2}
+                        value={draft.title}
+                        onChange={(e) => updateDraft({ title: e.target.value })}
+                        placeholder="e.g. Multispectral Sentinel-2 & SAR Fusion for Tropical Forest Alerts"
+                        className={`${INPUT_CLASS} min-h-[68px] resize-y leading-snug`}
+                      />
+                    </div>
 
-                <div>
-                  <label htmlFor="pub-abstract" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                    Abstract or research idea
-                  </label>
-                  <textarea
-                    id="pub-abstract"
-                    rows={6}
-                    value={abstractText}
-                    onChange={(e) => setAbstractText(e.target.value)}
-                    placeholder="Paste your draft abstract, core methods, or key findings..."
-                    className={`${INPUT_CLASS} min-h-[148px] resize-y leading-relaxed`}
-                  />
-                </div>
-
-                {/* Collapsible optional filters */}
-                <details className="group rounded-2xl bg-[var(--paper-deep)]/65 px-4 py-3 ring-1 ring-[var(--rule)]">
-                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-[var(--ink)]">
-                    <span className="inline-flex items-center gap-2">
-                      <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
-                      <span>Optional filters</span>
-                      {activeFilterCount > 0 && (
-                        <span className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)] px-2 py-0.5 text-[11px] font-semibold text-[var(--oxford)]">
-                          {activeFilterCount} active
-                        </span>
-                      )}
-                    </span>
-                    <ChevronDown
-                      className="h-4 w-4 text-[var(--ink-faint)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] group-open:rotate-180"
-                      aria-hidden="true"
-                    />
-                  </summary>
-
-                  <div className="mt-4 space-y-4 border-t border-[var(--rule)] pt-4">
                     <div>
                       <label htmlFor="pub-keywords" className="block text-xs font-semibold text-[var(--ink-soft)]">
                         Keywords (comma-separated)
                       </label>
                       <input
                         id="pub-keywords"
-                        value={keywords}
-                        onChange={(e) => setKeywords(e.target.value)}
-                        placeholder="e.g. clinical ai, diagnostics, public health"
+                        value={draft.keywords}
+                        onChange={(e) => updateDraft({ keywords: e.target.value })}
+                        placeholder="e.g. remote sensing, clinical ai, optimization"
                         className={INPUT_CLASS}
                       />
                     </div>
@@ -615,8 +1632,8 @@ export default function PublishingHub() {
                         </label>
                         <select
                           id="pub-vtype"
-                          value={venueTypeFilter}
-                          onChange={(e) => setVenueTypeFilter(e.target.value as "" | VenueType)}
+                          value={draft.venueTypeFilter}
+                          onChange={(e) => updateDraft({ venueTypeFilter: e.target.value as "" | VenueType })}
                           className={INPUT_CLASS}
                         >
                           <option value="">All venues</option>
@@ -627,389 +1644,958 @@ export default function PublishingHub() {
 
                       <div>
                         <label htmlFor="pub-apc" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                          Max APC (USD)
+                          Max APC budget (USD)
                         </label>
                         <input
                           id="pub-apc"
                           type="number"
                           min={0}
-                          step={500}
-                          value={maxApcInput}
-                          onChange={(e) => setMaxApcInput(e.target.value)}
-                          placeholder="Any"
+                          step={250}
+                          value={draft.maxApcInput}
+                          onChange={(e) => updateDraft({ maxApcInput: e.target.value })}
+                          placeholder="Any (0 = free OA)"
                           className={INPUT_CLASS}
                         />
                       </div>
                     </div>
 
-                    <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-[var(--ink)]">
+                    <label className="flex cursor-pointer items-center gap-2.5 pt-0.5 text-xs font-medium text-[var(--ink)]">
                       <input
                         type="checkbox"
-                        checked={openAccessOnly}
-                        onChange={(e) => setOpenAccessOnly(e.target.checked)}
+                        checked={draft.openAccessOnly}
+                        onChange={(e) => updateDraft({ openAccessOnly: e.target.checked })}
                         className="h-4 w-4 rounded accent-[var(--oxford)]"
                       />
                       <span>Open Access venues only</span>
                     </label>
                   </div>
-                </details>
 
-                {matchError && (
-                  <div
-                    role="alert"
-                    className="rounded-xl bg-[color-mix(in_srgb,var(--oxblood)_8%,transparent)] px-3.5 py-2.5 text-xs font-medium text-[var(--oxblood)] ring-1 ring-[color-mix(in_srgb,var(--oxblood)_25%,transparent)]"
-                  >
-                    {matchError}
-                  </div>
-                )}
-
-                <PillButton type="submit" disabled={matching} variant="primary" className="w-full justify-between">
-                  {matching ? "Finding matching venues..." : "Find matching venues"}
-                </PillButton>
-              </form>
-            </BezelCard>
-
-            {/* Right results / directory column */}
-            <div className="min-w-0 space-y-6">
-              {matchResult && !showingDirectory ? (
-                <section aria-label="Matched venues" className="space-y-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className="!text-2xl font-semibold text-[var(--ink)]">
-                        Top {matchResult.matches.length} matching venues
-                      </h2>
-                      <p className="mt-1 !text-sm text-[var(--ink-soft)]">
-                        Ranked across {matchResult.totalCandidatesEvaluated} curated journals and conferences.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowDirectory(true)}
-                        className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-[var(--paper-raised)] px-4 text-xs font-semibold text-[var(--ink)] ring-1 ring-[var(--rule-strong)] transition-colors hover:bg-[var(--paper-deep)]"
+                  {/* Right Column: Abstract + Live Word Counter + Primary CTA */}
+                  <div className="flex flex-col lg:col-span-7">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="pub-abstract" className="text-xs font-semibold text-[var(--ink-soft)]">
+                        Abstract or research summary
+                      </label>
+                      <span
+                        className="font-mono text-[11px] font-medium tabular-nums"
+                        style={{
+                          color:
+                            abstractWordCount === 0
+                              ? "var(--ink-faint)"
+                              : abstractWordCount >= 140 && abstractWordCount <= 260
+                              ? "var(--moss)"
+                              : "var(--oxford)",
+                        }}
                       >
-                        Browse all {directoryVenues.length || 32} venues
-                      </button>
+                        {abstractWordCount} words · Target 150-250
+                      </span>
                     </div>
-                  </div>
-
-                  {matchResult.matches.length === 0 ? (
-                    <CleanEmptyState
-                      title="No venues matched all filters"
-                      description="Your Open Access or maximum APC setting excluded the top fits. Clear filters and run the match again."
-                      action={
-                        <PillButton variant="ghost" onClick={resetOptionalFilters}>
-                          Reset optional filters
-                        </PillButton>
-                      }
+                    <textarea
+                      id="pub-abstract"
+                      rows={5}
+                      value={draft.abstractText}
+                      onChange={(e) => updateDraft({ abstractText: e.target.value })}
+                      placeholder="Paste your draft abstract, core methods, dataset scale, and headline metrics..."
+                      className={`${INPUT_CLASS} min-h-[148px] flex-1 resize-y leading-relaxed`}
                     />
-                  ) : (
-                    <div className="space-y-4">
-                      {matchResult.matches.map((m) => (
-                        <VenueMatchCard
-                          key={m.venue.id}
-                          match={m}
-                          onBuildPlan={() => openPlanBuilder(m.venue)}
-                          onDraftCoverLetter={() => {
-                            setAssistVenueName(m.venue.name);
-                            setAssistMode("COVER_LETTER");
-                            setTab("toolkit");
-                          }}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </section>
-              ) : (
-                <section aria-label="Curated venue directory" className="space-y-5">
-                  <div className="flex flex-wrap items-end justify-between gap-4">
-                    <div>
-                      <h2 className="!text-2xl font-semibold text-[var(--ink)]">
-                        Curated venue directory
-                      </h2>
-                      <p className="mt-1 !text-sm text-[var(--ink-soft)]">
-                        Browse {filteredDirectory.length} indexed journals and conferences, or submit your draft on the left for tailored rankings.
-                      </p>
-                    </div>
-                    {matchResult && (
-                      <button
-                        type="button"
-                        onClick={() => setShowDirectory(false)}
-                        className="inline-flex min-h-10 items-center rounded-full bg-[var(--ink)] px-4 text-xs font-semibold text-[var(--paper)] transition-colors hover:bg-[var(--oxford)] hover:text-[var(--primary-foreground)]"
+
+                    {matchError && (
+                      <div
+                        role="alert"
+                        className="mt-3 rounded-xl bg-[color-mix(in_srgb,var(--oxblood)_9%,transparent)] px-3.5 py-2.5 text-xs font-medium text-[var(--oxblood)] ring-1 ring-[color-mix(in_srgb,var(--oxblood)_25%,transparent)]"
                       >
-                        Back to {matchResult.matches.length} matches
-                      </button>
+                        {matchError}
+                      </div>
                     )}
-                  </div>
 
-                  {/* Clean filter toolbar */}
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
-                      <Search
-                        className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-faint)]"
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                      />
-                      <input
-                        aria-label="Filter venues by keyword"
-                        value={directoryQuery}
-                        onChange={(e) => setDirectoryQuery(e.target.value)}
-                        placeholder="Search venues or topics..."
-                        className="min-h-10 w-full rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] pl-10 pr-4 text-xs text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none transition-[border-color] focus:border-[var(--oxford)]"
-                      />
-                    </div>
-                    <div className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5">
-                      <Filter className="h-3.5 w-3.5 text-[var(--ink-faint)]" strokeWidth={1.75} aria-hidden="true" />
-                      <select
-                        aria-label="Filter venue directory by discipline"
-                        value={directoryField}
-                        onChange={(e) => setDirectoryField(e.target.value)}
-                        className="bg-transparent text-xs font-medium text-[var(--ink)] outline-none"
-                      >
-                        <option value="">All disciplines</option>
-                        {directoryFields.map((f) => (
-                          <option key={f} value={f}>
-                            {f}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  {directoryLoading ? (
-                    <div className="grid gap-4 md:grid-cols-2">
-                      {[0, 1, 2, 3].map((i) => (
-                        <BezelCard key={i} innerClassName="p-5">
-                          <div className="space-y-3 motion-safe:animate-pulse">
-                            <div className="h-4 w-24 rounded-full bg-[var(--paper-deep)]" />
-                            <div className="h-5 w-3/4 rounded-lg bg-[var(--paper-deep)]" />
-                            <div className="h-3.5 w-1/2 rounded-lg bg-[var(--paper-deep)]" />
-                          </div>
-                        </BezelCard>
-                      ))}
-                    </div>
-                  ) : filteredDirectory.length === 0 ? (
-                    <CleanEmptyState
-                      title="No venues match your search"
-                      description="Try broadening your search phrase or selecting all disciplines."
-                      action={
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-xs text-[var(--ink-faint)]">
+                        Draft auto-saves in this browser across stages and sign-in.
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2.5">
                         <PillButton
+                          type="button"
                           variant="ghost"
-                          onClick={() => {
-                            setDirectoryQuery("");
-                            setDirectoryField("");
-                          }}
+                          withIcon={false}
+                          onClick={() => navigateStage("toolkit", draft.targetVenueId)}
                         >
-                          Clear search
+                          Open Readiness Lab
                         </PillButton>
-                      }
-                    />
-                  ) : (
-                    <div className="grid gap-4 md:grid-cols-2">
-                      {filteredDirectory.map((v) => (
-                        <BezelCard key={v.id} interactive innerClassName="flex flex-col p-5">
-                          <div className="flex items-start justify-between gap-2">
-                            <h3 className="!text-base font-semibold leading-snug text-[var(--ink)]">
-                              {v.name}
-                            </h3>
-                            {v.quartileOrTier && (
-                              <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--oxford)]">
-                                {v.quartileOrTier}
-                              </span>
-                            )}
-                          </div>
-
-                          <p className="mt-1.5 !text-xs text-[var(--ink-soft)]">
-                            {[v.field, formatApc(v), v.avgReviewWeeks ? `~${v.avgReviewWeeks} wks review` : null]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </p>
-
-                          <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-4 text-xs">
-                            <span className="text-[var(--ink-faint)]">
-                              {v.nextDeadline ? `Next deadline ${fmtDate(v.nextDeadline)}` : "Rolling submissions"}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => openPlanBuilder(v)}
-                              className="inline-flex items-center gap-1 font-semibold text-[var(--oxford)] transition-opacity hover:underline"
-                            >
-                              Build plan
-                              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                            </button>
-                          </div>
-                        </BezelCard>
-                      ))}
+                        <PillButton type="submit" disabled={matching} variant="accent">
+                          {matching ? "Ranking venues..." : "Rank Matching Venues"}
+                        </PillButton>
+                      </div>
                     </div>
-                  )}
-                </section>
-              )}
-            </div>
-          </motion.div>
-        )}
-
-        {/* TAB 2: SUBMISSION PLANNER */}
-        {tab === "planner" && (
-          <motion.div
-            key="tab-planner"
-            initial={reduceMotion ? false : { opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: FLUID_EASE }}
-          >
-            {!session.signedIn ? (
-              <BezelCard innerClassName="px-6 py-12 sm:px-10 text-center">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] text-[var(--oxford)]">
-                  <Lock className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
-                </div>
-                <h2 className="mt-4 !text-2xl font-semibold text-[var(--ink)]">
-                  Sign in to save your submission roadmap
-                </h2>
-                <p className="mx-auto mt-2.5 max-w-[52ch] !text-sm text-[var(--ink-soft)]">
-                  Generate a 7-milestone schedule anchored to your target journal or conference deadline and track every pre-submission check in one place.
-                </p>
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                  <PillLink href={`#/login?next=${encodeURIComponent("/publishing")}`} variant="primary">
-                    Sign in to planner
-                  </PillLink>
-                  <PillButton variant="ghost" onClick={() => setTab("matcher")}>
-                    Back to matcher
-                  </PillButton>
-                </div>
+                  </div>
+                </form>
               </BezelCard>
-            ) : (
-              <div className="space-y-6">
-                <div className="flex flex-wrap items-center justify-between gap-4">
+            )}
+
+            {/* Results OR Curated Directory */}
+            {matchResult && !showingDirectory ? (
+              <section aria-label="Ranked venue matches" className="space-y-4">
+                <div className="flex flex-wrap items-end justify-between gap-4">
                   <div>
-                    <h2 className="!text-2xl font-semibold text-[var(--ink)]">
-                      Saved submission plans
+                    <h2 className="serif !text-2xl font-medium text-[var(--ink)]">
+                      Top {matchResult.matches.length} matched venues
                     </h2>
                     <p className="mt-1 !text-sm text-[var(--ink-soft)]">
-                      {plans.length === 0
-                        ? "Keep target deadlines, milestones, and final checks organised."
-                        : `Tracking ${plans.length} active manuscript ${plans.length === 1 ? "roadmap" : "roadmaps"}.`}
+                      Ranked across {matchResult.totalCandidatesEvaluated} indexed journals and conferences.
                     </p>
                   </div>
-                  <PillButton variant="primary" onClick={() => openPlanBuilder(null)} withIcon={false}>
-                    <span className="inline-flex items-center gap-2">
-                      <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                      New submission plan
-                    </span>
-                  </PillButton>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => updateDraft({ intakeCollapsed: false })}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--oxford)]"
+                    >
+                      Refine query
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowDirectory(true)}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
+                    >
+                      Browse all {directoryVenues.length || 32} venues
+                    </button>
+                  </div>
                 </div>
 
-                {plansLoading ? (
-                  <div className="space-y-5">
-                    {[0, 1].map((i) => (
-                      <BezelCard key={i} innerClassName="p-6">
-                        <div className="space-y-4 motion-safe:animate-pulse">
-                          <div className="h-5 w-1/3 rounded-full bg-[var(--paper-deep)]" />
-                          <div className="h-6 w-2/3 rounded-lg bg-[var(--paper-deep)]" />
-                          <div className="h-2 w-full rounded-full bg-[var(--paper-deep)]" />
-                          <div className="grid gap-3 pt-2 sm:grid-cols-2">
-                            <div className="h-14 rounded-xl bg-[var(--paper-deep)]" />
-                            <div className="h-14 rounded-xl bg-[var(--paper-deep)]" />
-                          </div>
+                {matchResult.matches.length === 0 ? (
+                  <CleanEmptyState
+                    title="No venues matched all active constraints"
+                    description="Your Open Access or max APC budget excluded the closest subject matches. Clear filters and re-rank."
+                    action={
+                      <PillButton
+                        variant="ghost"
+                        onClick={() => {
+                          updateDraft({
+                            venueTypeFilter: "",
+                            openAccessOnly: false,
+                            maxApcInput: "",
+                            intakeCollapsed: false,
+                          });
+                        }}
+                      >
+                        Reset constraints
+                      </PillButton>
+                    }
+                  />
+                ) : (
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    {matchResult.matches.map((m) => (
+                      <ScholarlyVenueCard
+                        key={m.venue.id}
+                        venue={m.venue}
+                        match={m}
+                        saved={isSaved("VENUE", m.venue.id)}
+                        inCompare={draft.shortlistIds.includes(m.venue.id)}
+                        isTarget={draft.targetVenueId === m.venue.id}
+                        onToggleSave={() => handleBookmarkVenue(m.venue)}
+                        onToggleCompare={() => toggleShortlist(m.venue)}
+                        onInspect={() => setInspectedVenue(m.venue)}
+                        onAudit={() => openAuditForVenue(m.venue)}
+                        onBuildPlan={() => openPlanBuilder(m.venue)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            ) : (
+              <section aria-label="Curated venue directory" className="space-y-4">
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                  <div>
+                    <h2 className="serif !text-2xl font-medium text-[var(--ink)]">
+                      Curated scholarly venue directory
+                    </h2>
+                    <p className="mt-1 !text-sm text-[var(--ink-soft)]">
+                      Showing {filteredDirectory.length} of {directoryVenues.length} indexed journals and conferences.
+                    </p>
+                  </div>
+                  {matchResult && (
+                    <PillButton
+                      variant="primary"
+                      withIcon={false}
+                      onClick={() => setShowDirectory(false)}
+                    >
+                      Back to {matchResult.matches.length} ranked matches
+                    </PillButton>
+                  )}
+                </div>
+
+                {/* Unified Filter Bar */}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div
+                    role="group"
+                    aria-label="Filter by venue type"
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1"
+                  >
+                    {(
+                      [
+                        ["", "All"],
+                        ["JOURNAL", "Journals"],
+                        ["CONFERENCE", "Conferences"],
+                      ] as const
+                    ).map(([val, label]) => {
+                      const active = directoryType === val;
+                      return (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => setDirectoryType(val)}
+                          className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                            active
+                              ? "bg-[var(--paper-elevated)] text-[var(--ink)] ring-1 ring-[var(--rule-strong)]"
+                              : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+                    <Search
+                      className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-faint)]"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <input
+                      aria-label="Search venues by title, ISSN, indexing, or topic"
+                      value={directoryQuery}
+                      onChange={(e) => setDirectoryQuery(e.target.value)}
+                      placeholder="Search venue, ISSN, indexing..."
+                      className="min-h-10 w-full rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] pl-10 pr-4 text-xs text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none focus:border-[var(--oxford)]"
+                    />
+                  </div>
+
+                  <div className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5">
+                    <Filter className="h-3.5 w-3.5 text-[var(--ink-faint)]" strokeWidth={1.75} aria-hidden="true" />
+                    <select
+                      aria-label="Filter directory by discipline"
+                      value={directoryField}
+                      onChange={(e) => setDirectoryField(e.target.value)}
+                      className="bg-transparent text-xs font-medium text-[var(--ink)] outline-none"
+                    >
+                      <option value="">All disciplines</option>
+                      {directoryFields.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {session.signedIn && (
+                    <button
+                      type="button"
+                      onClick={() => setSavedOnly((v) => !v)}
+                      className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                        savedOnly
+                          ? "border-[var(--oxford)] bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-raised))] text-[var(--oxford)]"
+                          : "border-[var(--rule-strong)] bg-[var(--paper-raised)] text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      <Bookmark className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>Saved only</span>
+                    </button>
+                  )}
+                </div>
+
+                {directoryLoading ? (
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    {[0, 1, 2, 3].map((i) => (
+                      <BezelCard key={i} innerClassName="p-5">
+                        <div className="space-y-3 motion-safe:animate-pulse">
+                          <div className="h-4 w-28 rounded-full bg-[var(--paper-deep)]" />
+                          <div className="h-5 w-3/4 rounded-lg bg-[var(--paper-deep)]" />
+                          <div className="h-3.5 w-1/2 rounded-lg bg-[var(--paper-deep)]" />
                         </div>
                       </BezelCard>
                     ))}
                   </div>
-                ) : plansError ? (
+                ) : filteredDirectory.length === 0 ? (
                   <CleanEmptyState
-                    title="Could not load submission plans"
-                    description={plansError}
+                    title="No venues match your current filters"
+                    description="Try clearing the search term, switching to All venues, or removing the saved-only toggle."
                     action={
-                      <PillButton variant="ghost" onClick={loadPlans}>
-                        Retry
+                      <PillButton
+                        variant="ghost"
+                        onClick={() => {
+                          setDirectoryQuery("");
+                          setDirectoryField("");
+                          setDirectoryType("");
+                          setSavedOnly(false);
+                          updateDraft({ openAccessOnly: false });
+                        }}
+                      >
+                        Clear filters
                       </PillButton>
                     }
                   />
-                ) : plans.length === 0 ? (
-                  <CleanEmptyState
-                    title="No submission plans yet"
-                    description="Choose a venue from Find journals & conferences to build a deadline-backed roadmap, or create a custom plan now."
-                    action={
-                      <div className="flex flex-wrap justify-center gap-3">
-                        <PillButton variant="primary" onClick={() => setTab("matcher")}>
-                          Match a venue first
-                        </PillButton>
-                        <PillButton variant="ghost" onClick={() => openPlanBuilder(null)}>
-                          Create custom plan
-                        </PillButton>
-                      </div>
-                    }
-                  />
                 ) : (
-                  <div className="space-y-6">
-                    {plans.map((plan) => (
-                      <SubmissionPlanCard
-                        key={plan.id}
-                        plan={plan}
-                        saving={savingPlanId === plan.id}
-                        onChangeStatus={(status) => updatePlanField(plan, { status })}
-                        onToggleMilestone={(mid) => toggleMilestone(plan, mid)}
-                        onToggleChecklist={(cid) => toggleChecklist(plan, cid)}
-                        onDelete={() => setDeleteTarget(plan)}
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    {filteredDirectory.map((v) => (
+                      <ScholarlyVenueCard
+                        key={v.id}
+                        venue={v}
+                        match={matchByVenueId.get(v.id)}
+                        saved={isSaved("VENUE", v.id)}
+                        inCompare={draft.shortlistIds.includes(v.id)}
+                        isTarget={draft.targetVenueId === v.id}
+                        onToggleSave={() => handleBookmarkVenue(v)}
+                        onToggleCompare={() => toggleShortlist(v)}
+                        onInspect={() => setInspectedVenue(v)}
+                        onAudit={() => openAuditForVenue(v)}
+                        onBuildPlan={() => openPlanBuilder(v)}
                       />
                     ))}
                   </div>
                 )}
-              </div>
+              </section>
             )}
           </motion.div>
         )}
 
-        {/* TAB 3: WRITING TOOLKIT */}
-        {tab === "toolkit" && (
+        {/* ═══════════════════════════════════════════════════════════════════ */}
+        {/* STAGE 2: COMPARE SHORTLIST & CASCADE STRATEGY                      */}
+        {/* ═══════════════════════════════════════════════════════════════════ */}
+        {stage === "compare" && (
           <motion.div
-            key="tab-toolkit"
-            initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+            key="stage-compare"
+            initial={reduceMotion ? false : { opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: FLUID_EASE }}
+            transition={{ duration: 0.35, ease: FLUID_EASE }}
             className="space-y-6"
           >
-            {/* Clean 4-pill mode selector */}
-            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Writing toolkit modes">
-              {TOOLKIT_MODES.map((m) => {
-                const active = assistMode === m.id;
-                const ToolIcon = m.Icon;
-                return (
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <h2 className="serif !text-2xl font-medium text-[var(--ink)]">
+                  Compare shortlist &amp; cascade strategy
+                </h2>
+                <p className="mt-1 !text-sm text-[var(--ink-soft)]">
+                  Evaluate up to 4 candidate venues side-by-side, tag Reach, Primary Target, and Fast Fallback tiers, and launch a cascading roadmap.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {shortlistedVenues.length > 0 && (
                   <button
-                    key={m.id}
                     type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => setAssistMode(m.id)}
-                    className={`inline-flex min-h-11 items-center gap-2 whitespace-nowrap rounded-full px-5 py-2.5 text-sm font-semibold transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.98] ${
-                      active
-                        ? "bg-[var(--oxford)] text-[var(--primary-foreground)] shadow-sm"
-                        : "bg-[var(--paper-raised)] text-[var(--ink)] ring-1 ring-[var(--rule-strong)] hover:bg-[var(--paper-deep)]"
-                    }`}
+                    onClick={() => updateDraft({ shortlistIds: [], cascadeRoles: {} })}
+                    className="inline-flex min-h-9 items-center rounded-full border border-[var(--rule-strong)] px-3.5 text-xs font-semibold text-[var(--ink-soft)] hover:text-[var(--ink)]"
                   >
-                    <ToolIcon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                    <span>{m.label}</span>
+                    Clear shortlist
                   </button>
-                );
-              })}
+                )}
+                <PillButton
+                  variant="ghost"
+                  withIcon={false}
+                  onClick={() => navigateStage("discover", draft.targetVenueId)}
+                >
+                  + Add venues from Discovery
+                </PillButton>
+              </div>
             </div>
 
-            <div className="grid items-start gap-8 lg:grid-cols-[380px_minmax(0,1fr)]">
-              {/* Input card */}
-              <BezelCard className="sticky-rail" innerClassName="p-6 sm:p-7">
-                <form onSubmit={runToolkit} className="space-y-5">
+            {/* 1-Click Target + Fallback Cascade Banner */}
+            {primaryCascadeVenue && (
+              <div className="surface-academic-aura rounded-[22px] border border-[var(--rule-strong)] p-5">
+                <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                      <GitBranch className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span>Active Cascade Strategy</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-sm text-[var(--ink)]">
+                      <span className="rounded-full bg-[color-mix(in_srgb,var(--moss)_14%,var(--paper-raised))] px-2.5 py-0.5 text-xs font-semibold text-[var(--moss)]">
+                        Primary Target
+                      </span>
+                      <strong>{primaryCascadeVenue.name}</strong>
+                      {fallbackCascadeVenue && (
+                        <>
+                          <ArrowRight className="h-4 w-4 text-[var(--ink-faint)]" aria-hidden="true" />
+                          <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-xs font-semibold text-[var(--ink-soft)]">
+                            Fast Fallback
+                          </span>
+                          <strong>{fallbackCascadeVenue.name}</strong>
+                        </>
+                      )}
+                    </div>
+                    <p className="!text-xs text-[var(--ink-soft)]">
+                      Builds a 7-milestone roadmap for {primaryCascadeVenue.shortName}
+                      {fallbackCascadeVenue
+                        ? ` with ${fallbackCascadeVenue.shortName} pre-linked as your immediate transfer fallback.`
+                        : ". Tag a second venue as Fast Fallback to pre-link your transfer plan."}
+                    </p>
+                  </div>
+
+                  <PillButton
+                    variant="accent"
+                    onClick={() => openPlanBuilder(primaryCascadeVenue, fallbackCascadeVenue)}
+                  >
+                    {fallbackCascadeVenue
+                      ? "Build Target + Fallback Roadmap"
+                      : `Build ${primaryCascadeVenue.shortName} Roadmap`}
+                  </PillButton>
+                </div>
+              </div>
+            )}
+
+            {shortlistedVenues.length === 0 ? (
+              <BezelCard innerClassName="p-6 sm:p-8 space-y-6">
+                <div className="text-center">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--paper-deep)] text-[var(--oxford)]">
+                    <Scale className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+                  </div>
+                  <h3 className="serif mt-4 text-xl font-medium text-[var(--ink)]">
+                    Your comparison shortlist is empty
+                  </h3>
+                  <p className="mx-auto mt-2 max-w-[52ch] !text-sm text-[var(--ink-soft)]">
+                    Select 2 to 4 journals or conferences using the + Compare toggle in Venue Discovery, or pick quick candidates below.
+                  </p>
+                </div>
+
+                {directoryVenues.length > 0 && (
+                  <div className="border-t border-[var(--rule)] pt-5">
+                    <div className="text-xs font-semibold text-[var(--ink-soft)]">
+                      Quick-add from {(matchResult?.matches.length ?? 0) > 0 ? "your top matches" : "curated venues"}:
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {(matchResult?.matches.length
+                        ? matchResult.matches.slice(0, 6).map((m) => m.venue)
+                        : directoryVenues.slice(0, 6)
+                      ).map((v) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={() => toggleShortlist(v)}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+                        >
+                          <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          <span>{v.shortName}</span>
+                          {v.quartileOrTier && (
+                            <span className="font-mono text-[10.5px] text-[var(--ink-faint)]">
+                              {v.quartileOrTier}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </BezelCard>
+            ) : (
+              <BezelCard innerClassName="p-0 overflow-hidden">
+                <div className="ledger-scroll overflow-x-auto">
+                  <table className="w-full min-w-[680px] border-collapse text-left text-xs sm:text-sm">
+                    <thead>
+                      <tr className="border-b border-[var(--rule-strong)] bg-[var(--paper-deep)]">
+                        <th className="sticky left-0 z-10 w-[168px] min-w-[152px] border-r border-[var(--rule)] bg-[var(--paper-deep)] px-4 py-4 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+                          Criterion
+                        </th>
+                        {shortlistedVenues.map((v) => {
+                          const role = draft.cascadeRoles[v.id] ?? "PRIMARY";
+                          const meta = CASCADE_ROLE_META[role];
+                          return (
+                            <th key={v.id} className="min-w-[210px] px-4 py-4 align-top">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <span
+                                    className="inline-flex rounded-full px-2 py-0.5 font-mono text-[10.5px] font-semibold"
+                                    style={{ color: meta.tone, background: meta.bg }}
+                                  >
+                                    {meta.label}
+                                  </span>
+                                  <div className="serif mt-1.5 text-base font-medium leading-snug text-[var(--ink)]">
+                                    {v.name}
+                                  </div>
+                                  <div className="mt-0.5 font-mono text-[11px] text-[var(--ink-faint)]">
+                                    {v.shortName}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleShortlist(v)}
+                                  aria-label={`Remove ${v.name} from shortlist`}
+                                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] text-[var(--ink-faint)] hover:border-[var(--oxblood)] hover:text-[var(--oxblood)]"
+                                >
+                                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                </button>
+                              </div>
+                            </th>
+                          );
+                        })}
+                      </tr>
+                    </thead>
+
+                    <tbody className="divide-y divide-[var(--rule)]">
+                      {/* Row 1: Fit Score */}
+                      <tr>
+                        <th className="sticky left-0 z-10 border-r border-[var(--rule)] bg-[var(--paper-raised)] px-4 py-3.5 text-xs font-semibold text-[var(--ink-soft)]">
+                          Fit Score
+                        </th>
+                        {shortlistedVenues.map((v) => {
+                          const m = matchByVenueId.get(v.id);
+                          return (
+                            <td key={v.id} className="px-4 py-3.5 align-top">
+                              {m ? (
+                                <span
+                                  className="inline-flex rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums"
+                                  style={{
+                                    color: m.fitScore >= 78 ? "var(--moss)" : "var(--oxford)",
+                                    background:
+                                      m.fitScore >= 78
+                                        ? "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))"
+                                        : "color-mix(in srgb, var(--oxford) 11%, var(--paper-raised))",
+                                  }}
+                                >
+                                  {m.fitScore}% match
+                                </span>
+                              ) : (
+                                <span className="text-xs text-[var(--ink-faint)]">Not ranked yet</span>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+
+                      {/* Row 2: Type & Publisher */}
+                      <tr>
+                        <th className="sticky left-0 z-10 border-r border-[var(--rule)] bg-[var(--paper-raised)] px-4 py-3.5 text-xs font-semibold text-[var(--ink-soft)]">
+                          Type &amp; Publisher
+                        </th>
+                        {shortlistedVenues.map((v) => (
+                          <td key={v.id} className="px-4 py-3.5 align-top text-xs text-[var(--ink)]">
+                            <div className="font-semibold">
+                              {v.venueType === "CONFERENCE" ? "Conference" : "Journal"}
+                            </div>
+                            <div className="mt-0.5 text-[var(--ink-soft)]">
+                              {v.publisher || "Independent society"}
+                            </div>
+                          </td>
+                        ))}
+                      </tr>
+
+                      {/* Row 3: Tier & Impact */}
+                      <tr>
+                        <th className="sticky left-0 z-10 border-r border-[var(--rule)] bg-[var(--paper-raised)] px-4 py-3.5 text-xs font-semibold text-[var(--ink-soft)]">
+                          Tier &amp; Impact
+                        </th>
+                        {shortlistedVenues.map((v) => (
+                          <td key={v.id} className="px-4 py-3.5 align-top space-y-1.5">
+                            {v.quartileOrTier && <QuartileBadge tier={v.quartileOrTier} />}
+                            {v.impactMetric && (
+                              <div className="font-mono text-xs text-[var(--ink)] tabular-nums">
+                                {v.impactMetric}
+                              </div>
+                            )}
+                            {v.acceptanceRatePct != null && (
+                              <div className="font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
+                                Acceptance ~{v.acceptanceRatePct}%
+                              </div>
+                            )}
+                          </td>
+                        ))}
+                      </tr>
+
+                      {/* Row 4: ISSN & Indexing */}
+                      <tr>
+                        <th className="sticky left-0 z-10 border-r border-[var(--rule)] bg-[var(--paper-raised)] px-4 py-3.5 text-xs font-semibold text-[var(--ink-soft)]">
+                          ISSN &amp; Indexing
+                        </th>
+                        {shortlistedVenues.map((v) => (
+                          <td key={v.id} className="px-4 py-3.5 align-top font-mono text-xs">
+                            <div className="text-[var(--ink)]">{v.issn || "Proceedings / N/A"}</div>
+                            <div className="mt-0.5 text-[11px] text-[var(--ink-soft)]">
+                              {v.indexing || "Standard bibliographic index"}
+                            </div>
+                          </td>
+                        ))}
+                      </tr>
+
+                      {/* Row 5: Author Fee & Waiver Policy */}
+                      <tr>
+                        <th className="sticky left-0 z-10 border-r border-[var(--rule)] bg-[var(--paper-raised)] px-4 py-3.5 text-xs font-semibold text-[var(--ink-soft)]">
+                          Author Fee &amp; Waivers
+                        </th>
+                        {shortlistedVenues.map((v) => {
+                          const cost = formatAuthorCost(v);
+                          return (
+                            <td key={v.id} className="px-4 py-3.5 align-top text-xs">
+                              <div
+                                className="font-semibold"
+                                style={{ color: cost.tone === "diamond" ? "var(--moss)" : "var(--ink)" }}
+                              >
+                                {cost.label}
+                              </div>
+                              <div className="mt-1 text-[11px] leading-relaxed text-[var(--ink-soft)]">
+                                {v.waiverSummary || "Check publisher LMIC & institutional fee waivers."}
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+
+                      {/* Row 6: Turnaround & Review Model */}
+                      <tr>
+                        <th className="sticky left-0 z-10 border-r border-[var(--rule)] bg-[var(--paper-raised)] px-4 py-3.5 text-xs font-semibold text-[var(--ink-soft)]">
+                          Turnaround &amp; Review
+                        </th>
+                        {shortlistedVenues.map((v) => (
+                          <td key={v.id} className="px-4 py-3.5 align-top text-xs">
+                            <div className="font-mono font-semibold text-[var(--ink)] tabular-nums">
+                              {v.avgReviewWeeks != null ? `~${v.avgReviewWeeks} weeks` : "Varies"}
+                            </div>
+                            <div className="mt-0.5 text-[var(--ink-soft)]">
+                              {v.reviewModel || "Peer-reviewed"}
+                            </div>
+                          </td>
+                        ))}
+                      </tr>
+
+                      {/* Row 7: Page / Word Cap & Template */}
+                      <tr>
+                        <th className="sticky left-0 z-10 border-r border-[var(--rule)] bg-[var(--paper-raised)] px-4 py-3.5 text-xs font-semibold text-[var(--ink-soft)]">
+                          Cap &amp; LaTeX Template
+                        </th>
+                        {shortlistedVenues.map((v) => (
+                          <td key={v.id} className="px-4 py-3.5 align-top text-xs">
+                            <div className="text-[var(--ink)]">{v.pageOrWordLimit || "See author guide"}</div>
+                            <div className="mt-0.5 font-mono text-[11px] text-[var(--oxford)]">
+                              {v.templateFormat || "Standard LaTeX / DOCX"}
+                            </div>
+                          </td>
+                        ))}
+                      </tr>
+
+                      {/* Row 8: Abstract & Paper Deadlines */}
+                      <tr>
+                        <th className="sticky left-0 z-10 border-r border-[var(--rule)] bg-[var(--paper-raised)] px-4 py-3.5 text-xs font-semibold text-[var(--ink-soft)]">
+                          Deadlines
+                        </th>
+                        {shortlistedVenues.map((v) => (
+                          <td key={v.id} className="px-4 py-3.5 align-top font-mono text-xs tabular-nums">
+                            {v.abstractDeadline && (
+                              <div className="text-[var(--ink-soft)]">
+                                Abstract: {fmtDate(v.abstractDeadline)}
+                              </div>
+                            )}
+                            <div className="font-semibold text-[var(--ink)]">
+                              Paper: {v.nextDeadline ? fmtDate(v.nextDeadline) : "Rolling"}
+                            </div>
+                          </td>
+                        ))}
+                      </tr>
+
+                      {/* Row 9: Cascade Tier Tagger */}
+                      <tr>
+                        <th className="sticky left-0 z-10 border-r border-[var(--rule)] bg-[var(--paper-raised)] px-4 py-3.5 text-xs font-semibold text-[var(--ink-soft)]">
+                          Cascade Role
+                        </th>
+                        {shortlistedVenues.map((v) => {
+                          const currentRole = draft.cascadeRoles[v.id] ?? "PRIMARY";
+                          return (
+                            <td key={v.id} className="px-4 py-3.5 align-top">
+                              <div className="flex flex-wrap gap-1.5">
+                                {(["REACH", "PRIMARY", "FALLBACK"] as CascadeRole[]).map((role) => {
+                                  const active = currentRole === role;
+                                  return (
+                                    <button
+                                      key={role}
+                                      type="button"
+                                      onClick={() => setCascadeRole(v.id, role)}
+                                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                                        active
+                                          ? "bg-[var(--oxford)] text-white"
+                                          : "border border-[var(--rule-strong)] bg-[var(--paper)] text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                                      }`}
+                                    >
+                                      {CASCADE_ROLE_META[role].label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+
+                      {/* Row 10: Actions */}
+                      <tr>
+                        <th className="sticky left-0 z-10 border-r border-[var(--rule)] bg-[var(--paper-raised)] px-4 py-3.5 text-xs font-semibold text-[var(--ink-soft)]">
+                          Next Steps
+                        </th>
+                        {shortlistedVenues.map((v) => (
+                          <td key={v.id} className="px-4 py-3.5 align-top">
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openAuditForVenue(v)}
+                                className="rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+                              >
+                                Audit Draft
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openPlanBuilder(v, fallbackCascadeVenue?.id !== v.id ? fallbackCascadeVenue : null)}
+                                className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-raised))] px-3 py-1.5 text-xs font-semibold text-[var(--oxford)] hover:bg-[var(--oxford)] hover:text-white transition-colors"
+                              >
+                                Build Roadmap
+                              </button>
+                            </div>
+                          </td>
+                        ))}
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </BezelCard>
+            )}
+          </motion.div>
+        )}
+
+        {/* ═══════════════════════════════════════════════════════════════════ */}
+        {/* STAGE 3: READINESS & WRITING LAB                                   */}
+        {/* ═══════════════════════════════════════════════════════════════════ */}
+        {stage === "toolkit" && (
+          <motion.div
+            key="stage-toolkit"
+            initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, ease: FLUID_EASE }}
+            className="space-y-6"
+          >
+            {/* Instant Client-Side Telemetry Strip */}
+            <div className="grid gap-4 lg:grid-cols-3">
+              {/* Telemetry 1: Word Budget */}
+              <BezelCard innerClassName="p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+                    Word Budget &amp; Cadence
+                  </span>
+                  <span
+                    className="rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold"
+                    style={{
+                      color:
+                        readiness.budgetStatus === "optimal"
+                          ? "var(--moss)"
+                          : readiness.budgetStatus === "over"
+                          ? "var(--oxblood)"
+                          : "var(--oxford)",
+                      background:
+                        readiness.budgetStatus === "optimal"
+                          ? "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))"
+                          : readiness.budgetStatus === "over"
+                          ? "color-mix(in srgb, var(--oxblood) 12%, var(--paper-raised))"
+                          : "color-mix(in srgb, var(--oxford) 11%, var(--paper-raised))",
+                    }}
+                  >
+                    {readiness.budgetStatus === "empty"
+                      ? "Add abstract"
+                      : readiness.budgetStatus === "optimal"
+                      ? "On target"
+                      : readiness.budgetStatus === "brief"
+                      ? "Brief"
+                      : "Over cap"}
+                  </span>
+                </div>
+                <div className="mt-2.5 flex items-baseline gap-2">
+                  <span className="font-mono text-2xl font-semibold tabular-nums text-[var(--ink)]">
+                    {readiness.words}
+                  </span>
+                  <span className="text-xs text-[var(--ink-soft)]">
+                    words (target {readiness.targetMinWords}-{readiness.targetMaxWords})
+                  </span>
+                </div>
+                <p className="mt-1.5 !text-xs text-[var(--ink-faint)]">
+                  {readiness.sentences > 0
+                    ? `${readiness.sentences} sentences · ${readiness.avgWordsPerSentence} words/sentence`
+                    : "Paste your abstract to measure cadence."}
+                  {activeTargetVenue?.pageOrWordLimit ? ` · Full paper: ${activeTargetVenue.pageOrWordLimit}` : ""}
+                </p>
+              </BezelCard>
+
+              {/* Telemetry 2: 5-Part IMRaD Structure */}
+              <BezelCard innerClassName="p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+                    5-Part IMRaD Check
+                  </span>
+                  <span className="font-mono text-xs font-semibold tabular-nums text-[var(--ink)]">
+                    {readiness.structure.filter((s) => s.present).length}/5 present
+                  </span>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {readiness.structure.map((part) => (
+                    <span
+                      key={part.key}
+                      title={part.hint}
+                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                      style={{
+                        color: part.present ? "var(--moss)" : "var(--ink-soft)",
+                        background: part.present
+                          ? "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))"
+                          : "var(--paper-deep)",
+                      }}
+                    >
+                      {part.present ? (
+                        <Check className="h-3 w-3" strokeWidth={2.2} />
+                      ) : (
+                        <Info className="h-3 w-3 opacity-60" strokeWidth={1.75} />
+                      )}
+                      {part.label}
+                    </span>
+                  ))}
+                </div>
+                <p className="mt-2 !text-xs text-[var(--ink-faint)]">
+                  {readiness.structure.find((s) => !s.present)?.hint ??
+                    "All five scholarly abstract elements are clearly signaled."}
+                </p>
+              </BezelCard>
+
+              {/* Telemetry 3: Double-Blind Self-Citation Check */}
+              <BezelCard innerClassName="p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+                    Double-Blind Scan
+                  </span>
+                  <span className="font-mono text-[11px] text-[var(--ink-soft)]">
+                    {activeTargetVenue?.reviewModel || "General check"}
+                  </span>
+                </div>
+                <div className="mt-2.5 flex items-start gap-2.5">
+                  {readiness.blindFlags.length === 0 ? (
+                    <>
+                      <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--moss)]" strokeWidth={1.75} />
+                      <div className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                        <strong className="text-[var(--ink)]">No identity leaks detected</strong> in title or abstract.
+                        {readiness.doubleBlindRequired && " Ready for double-blind review screening."}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--oxblood)]" strokeWidth={1.75} />
+                      <div className="space-y-1 text-xs">
+                        <div className="font-semibold text-[var(--oxblood)]">
+                          {readiness.blindFlags.length} anonymization warning
+                          {readiness.blindFlags.length === 1 ? "" : "s"}
+                        </div>
+                        <ul className="space-y-0.5 text-[11px] text-[var(--ink-soft)]">
+                          {readiness.blindFlags.map((flag) => (
+                            <li key={flag}>· {flag}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </BezelCard>
+            </div>
+
+            {/* Mode Selector in <ScrollableTabRow> */}
+            <div className="max-w-full rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1.5">
+              <ScrollableTabRow ariaLabel="Writing lab editorial modes">
+                {TOOLKIT_MODES.map((m) => {
+                  const active = draft.assistMode === m.id;
+                  const ToolIcon = m.Icon;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      data-active={active ? "true" : undefined}
+                      onClick={() => updateDraft({ assistMode: m.id })}
+                      className={`inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-4 py-2 text-xs font-semibold transition-all sm:text-sm ${
+                        active
+                          ? "bg-[var(--paper-elevated)] text-[var(--ink)] ring-1 ring-[var(--rule-strong)]"
+                          : "text-[var(--ink-soft)] hover:bg-[var(--paper-raised)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      <ToolIcon
+                        className={`h-4 w-4 shrink-0 ${active ? "text-[var(--oxford)]" : ""}`}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <span>{m.label}</span>
+                    </button>
+                  );
+                })}
+              </ScrollableTabRow>
+            </div>
+
+            <div className="grid items-start gap-6 lg:grid-cols-[400px_minmax(0,1fr)]">
+              {/* Lab Input Card */}
+              <BezelCard className="sticky-rail" innerClassName="p-5 sm:p-6">
+                <form onSubmit={runToolkit} className="space-y-4">
                   <div>
-                    <h2 className="!text-xl font-semibold text-[var(--ink)]">{activeToolkit.heading}</h2>
-                    <p className="mt-1.5 !text-sm text-[var(--ink-soft)]">{activeToolkit.helper}</p>
+                    <h2 className="serif !text-xl font-medium text-[var(--ink)]">{activeToolkit.heading}</h2>
+                    <p className="mt-1 !text-xs text-[var(--ink-soft)]">{activeToolkit.helper}</p>
                   </div>
 
                   {!session.signedIn && (
-                    <div className="rounded-2xl bg-[color-mix(in_srgb,var(--oxford)_8%,transparent)] p-3.5 text-xs text-[var(--ink)] ring-1 ring-[color-mix(in_srgb,var(--oxford)_22%,transparent)]">
-                      Sign in to run editorial audits, cover letters, and reviewer critiques.{" "}
+                    <div className="rounded-xl border border-[color-mix(in_srgb,var(--oxford)_22%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_7%,var(--paper-raised))] px-3.5 py-2.5 text-xs text-[var(--ink-soft)]">
+                      Guest preview active: runs deterministic editorial checks immediately.{" "}
                       <a
-                        href={`#/login?next=${encodeURIComponent("/publishing")}`}
-                        className="font-semibold text-[var(--oxford)] underline underline-offset-4"
+                        href={loginNextHref}
+                        className="font-semibold text-[var(--oxford)] underline underline-offset-2"
                       >
                         Sign in
-                      </a>
+                      </a>{" "}
+                      to unlock Gemini synthesis and save checks to roadmaps.
+                    </div>
+                  )}
+
+                  <div>
+                    <label htmlFor="tk-venue-select" className="block text-xs font-semibold text-[var(--ink-soft)]">
+                      Bind to venue (optional)
+                    </label>
+                    <select
+                      id="tk-venue-select"
+                      value={draft.targetVenueId ?? ""}
+                      onChange={(e) => {
+                        const id = e.target.value ? Number(e.target.value) : null;
+                        const found = id != null ? venueById.get(id) : null;
+                        updateDraft({
+                          targetVenueId: id,
+                          targetVenueName: found ? found.name : "",
+                        });
+                      }}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="">Custom or general scholarly venue</option>
+                      {shortlistedVenues.length > 0 && (
+                        <optgroup label="Compare Shortlist">
+                          {shortlistedVenues.map((v) => (
+                            <option key={`sl-${v.id}`} value={v.id}>
+                              {v.name} ({v.shortName})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      <optgroup label="Curated Venues">
+                        {directoryVenues.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.name} ({v.shortName})
+                          </option>
+                        ))}
+                      </optgroup>
+                    </select>
+                  </div>
+
+                  {draft.targetVenueId == null && (
+                    <div>
+                      <label htmlFor="tk-venue-custom" className="block text-xs font-semibold text-[var(--ink-soft)]">
+                        Or enter custom venue name
+                      </label>
+                      <input
+                        id="tk-venue-custom"
+                        value={draft.targetVenueName}
+                        onChange={(e) => updateDraft({ targetVenueName: e.target.value })}
+                        placeholder="e.g. Nature Climate Change, ICML 2027"
+                        className={INPUT_CLASS}
+                      />
                     </div>
                   )}
 
@@ -1017,52 +2603,40 @@ export default function PublishingHub() {
                     <label htmlFor="tk-title" className="block text-xs font-semibold text-[var(--ink-soft)]">
                       Manuscript title
                     </label>
-                    <input
+                    <textarea
                       id="tk-title"
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      placeholder="Enter your working manuscript title"
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="tk-venue" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                      Target venue (optional)
-                    </label>
-                    <input
-                      id="tk-venue"
-                      value={assistVenueName}
-                      onChange={(e) => setAssistVenueName(e.target.value)}
-                      placeholder="e.g. Nature Climate Change, ICML, The Lancet Digital Health"
-                      className={INPUT_CLASS}
+                      rows={2}
+                      value={draft.title}
+                      onChange={(e) => updateDraft({ title: e.target.value })}
+                      placeholder="Enter working manuscript title"
+                      className={`${INPUT_CLASS} resize-y leading-snug`}
                     />
                   </div>
 
                   <div>
                     <label htmlFor="tk-abstract" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                      Abstract or draft summary
+                      Abstract or summary
                     </label>
                     <textarea
                       id="tk-abstract"
-                      rows={6}
-                      value={abstractText}
-                      onChange={(e) => setAbstractText(e.target.value)}
+                      rows={5}
+                      value={draft.abstractText}
+                      onChange={(e) => updateDraft({ abstractText: e.target.value })}
                       placeholder="Paste your abstract or research summary..."
-                      className={`${INPUT_CLASS} min-h-[144px] resize-y leading-relaxed`}
+                      className={`${INPUT_CLASS} min-h-[132px] resize-y leading-relaxed`}
                     />
                   </div>
 
                   <div>
                     <label htmlFor="tk-notes" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                      Author notes (optional)
+                      Editorial notes (optional)
                     </label>
                     <textarea
                       id="tk-notes"
                       rows={2}
-                      value={assistNotes}
-                      onChange={(e) => setAssistNotes(e.target.value)}
-                      placeholder="e.g. Special issue submission, ethics approval, open dataset..."
+                      value={draft.assistNotes}
+                      onChange={(e) => updateDraft({ assistNotes: e.target.value })}
+                      placeholder="e.g. Special issue submission, IRB approval number, open dataset..."
                       className={`${INPUT_CLASS} resize-y`}
                     />
                   </div>
@@ -1070,125 +2644,227 @@ export default function PublishingHub() {
                   {assistError && (
                     <div
                       role="alert"
-                      className="rounded-xl bg-[color-mix(in_srgb,var(--oxblood)_8%,transparent)] px-3.5 py-2.5 text-xs font-medium text-[var(--oxblood)] ring-1 ring-[color-mix(in_srgb,var(--oxblood)_25%,transparent)]"
+                      className="rounded-xl bg-[color-mix(in_srgb,var(--oxblood)_9%,transparent)] px-3.5 py-2.5 text-xs font-medium text-[var(--oxblood)] ring-1 ring-[color-mix(in_srgb,var(--oxblood)_25%,transparent)]"
                     >
                       {assistError}
                     </div>
                   )}
 
-                  <PillButton type="submit" disabled={assisting} variant="primary" className="w-full justify-between">
-                    {assisting ? "Preparing feedback..." : activeToolkit.cta}
+                  <PillButton type="submit" disabled={assisting} variant="accent" className="w-full justify-between">
+                    {assisting ? "Running editorial analysis..." : activeToolkit.cta}
                   </PillButton>
                 </form>
               </BezelCard>
 
-              {/* Serene formatted output panel */}
-              <BezelCard innerClassName="p-6 sm:p-8 min-h-[420px]">
+              {/* Formatted Output Panel */}
+              <BezelCard innerClassName="p-5 sm:p-7 min-h-[440px]">
                 {assisting ? (
-                  <div className="space-y-4 py-4 motion-safe:animate-pulse" role="status" aria-label="Generating writing feedback">
+                  <div className="space-y-4 py-4 motion-safe:animate-pulse" role="status" aria-label="Preparing editorial output">
                     <div className="h-5 w-44 rounded-full bg-[var(--paper-deep)]" />
                     <div className="h-4 w-full rounded-lg bg-[var(--paper-deep)]" />
                     <div className="h-4 w-11/12 rounded-lg bg-[var(--paper-deep)]" />
                     <div className="h-4 w-4/5 rounded-lg bg-[var(--paper-deep)]" />
-                    <div className="pt-4 space-y-3">
-                      <div className="h-5 w-36 rounded-full bg-[var(--paper-deep)]" />
-                      <div className="h-4 w-10/12 rounded-lg bg-[var(--paper-deep)]" />
-                      <div className="h-4 w-9/12 rounded-lg bg-[var(--paper-deep)]" />
-                    </div>
                   </div>
                 ) : !assistResult ? (
-                  <div className="flex min-h-[340px] flex-col items-center justify-center text-center">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--paper-deep)] text-[var(--ink-soft)]">
-                      <FileText className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+                  <div className="flex min-h-[360px] flex-col items-center justify-center text-center">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--paper-deep)] text-[var(--oxford)]">
+                      <Sparkles className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
                     </div>
-                    <h3 className="mt-4 !text-xl font-semibold text-[var(--ink)]">
-                      Your editorial draft will appear here
+                    <h3 className="serif mt-4 text-xl font-medium text-[var(--ink)]">
+                      Editorial output ready when you are
                     </h3>
                     <p className="mt-2 max-w-[46ch] !text-sm text-[var(--ink-soft)]">
-                      Choose a tool above, paste your title and abstract, and generate clear, copy-ready feedback.
+                      Live word budget, IMRaD structure, and double-blind checks above update as you type. Run any of the 4 lab modes for full copy-ready output.
                     </p>
-                    {!title.trim() && !abstractText.trim() && (
-                      <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs text-[var(--ink-soft)]">
-                        <span>Need an example?</span>
-                        {SAMPLE_MANUSCRIPTS.map((s) => (
-                          <button
-                            key={s.shortLabel}
-                            type="button"
-                            onClick={() => applySample(s)}
-                            className="rounded-full bg-[var(--paper-deep)] px-3 py-1 font-semibold text-[var(--oxford)] transition-colors hover:bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)]"
-                          >
-                            Load {s.shortLabel}
-                          </button>
-                        ))}
-                      </div>
-                    )}
                   </div>
                 ) : (
                   <div className="space-y-6">
+                    {/* Output Action Toolbar */}
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-4">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-[color-mix(in_srgb,var(--moss)_12%,transparent)] px-3 py-1 text-xs font-semibold text-[var(--moss)]">
-                          {assistResult.provider === "gemini" ? "Gemini assistant" : "Editorial assistant"}
+                        <span className="rounded-full bg-[color-mix(in_srgb,var(--moss)_12%,var(--paper-raised))] px-3 py-1 font-mono text-[11px] font-semibold text-[var(--moss)]">
+                          {assistResult.provider === "gemini" ? "Gemini editorial AI" : "Deterministic editorial lab"}
                         </span>
                         <span className="text-xs font-medium text-[var(--ink-soft)]">
                           {TOOLKIT_MODES.find((m) => m.id === assistResult.mode)?.label ?? assistResult.mode}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => copyMarkdown(assistResult.outputMarkdown)}
-                        className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-[var(--paper-deep)] px-4 text-xs font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)]"
-                      >
-                        {copiedOutput ? (
-                          <Check className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                        ) : (
-                          <ClipboardCopy className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                        )}
-                        <span>{copiedOutput ? "Copied" : "Copy output"}</span>
-                      </button>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => copyText(assistResult.outputMarkdown, "Copied editorial output.")}
+                          className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--oxford)]"
+                        >
+                          {copiedOutput ? (
+                            <Check className="h-3.5 w-3.5 text-[var(--moss)]" strokeWidth={2} />
+                          ) : (
+                            <ClipboardCopy className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+                          )}
+                          <span>{copiedOutput ? "Copied" : "Copy"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            triggerTextDownload(
+                              `${slugifyFilename(draft.title, "editorial-output")}-${assistResult.mode.toLowerCase()}.md`,
+                              assistResult.outputMarkdown,
+                              "text/markdown;charset=utf-8"
+                            )
+                          }
+                          className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper)] px-3 font-mono text-[11px] font-medium text-[var(--ink-soft)] hover:border-[var(--rule-strong)] hover:text-[var(--ink)]"
+                        >
+                          <Download className="h-3 w-3" strokeWidth={1.75} />
+                          <span>.md</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const texBody = [
+                              `% InsightNest Editorial Lab Export (${assistResult.mode})`,
+                              `\\documentclass[11pt]{article}`,
+                              `\\usepackage[utf8]{inputenc}`,
+                              `\\begin{document}`,
+                              `\\section*{${escapeLatex(draft.title || "Editorial Draft")}}`,
+                              escapeLatex(assistResult.outputMarkdown),
+                              `\\end{document}`,
+                              "",
+                            ].join("\n");
+                            triggerTextDownload(
+                              `${slugifyFilename(draft.title, "editorial-output")}-${assistResult.mode.toLowerCase()}.tex`,
+                              texBody,
+                              "application/x-tex;charset=utf-8"
+                            );
+                          }}
+                          className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper)] px-3 font-mono text-[11px] font-medium text-[var(--ink-soft)] hover:border-[var(--rule-strong)] hover:text-[var(--ink)]"
+                        >
+                          <FileCode2 className="h-3 w-3" strokeWidth={1.75} />
+                          <span>.tex</span>
+                        </button>
+                      </div>
                     </div>
 
-                    <SafeMarkdownView markdown={assistResult.outputMarkdown} />
-
-                    {assistResult.suggestedKeywords.length > 0 && (
-                      <div className="border-t border-[var(--rule)] pt-5">
+                    {/* 1-Click Apply Suggested Titles */}
+                    {suggestedTitles.length > 0 && (
+                      <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)]/65 p-4">
                         <div className="text-xs font-semibold text-[var(--ink)]">
-                          Suggested indexing keywords
+                          1-click apply suggested title
                         </div>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          {assistResult.suggestedKeywords.map((kw) => (
-                            <button
-                              key={kw}
-                              type="button"
-                              onClick={() => {
-                                setKeywords((prev) =>
-                                  prev.toLowerCase().includes(kw.toLowerCase())
-                                    ? prev
-                                    : prev.trim()
-                                    ? `${prev.trim()}, ${kw}`
-                                    : kw
-                                );
-                                toast(`Added "${kw}" to matcher keywords.`, "ok");
-                              }}
-                              className="rounded-full bg-[var(--paper-deep)] px-3 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)] hover:text-[var(--oxford)]"
+                        <div className="mt-2.5 space-y-2">
+                          {suggestedTitles.map((cand) => (
+                            <div
+                              key={cand}
+                              className="flex flex-col gap-2 rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
                             >
-                              + {kw}
-                            </button>
+                              <span className="text-xs font-medium leading-snug text-[var(--ink)]">
+                                {cand}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  updateDraft({ title: cand });
+                                  toast("Applied suggested title to active manuscript dossier.", "ok");
+                                }}
+                                className="shrink-0 self-start rounded-full bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-raised))] px-3 py-1 text-[11px] font-semibold text-[var(--oxford)] transition-colors hover:bg-[var(--oxford)] hover:text-white sm:self-center"
+                              >
+                                Apply Suggested Title
+                              </button>
+                            </div>
                           ))}
                         </div>
                       </div>
                     )}
 
-                    {assistResult.checklistItems.length > 0 && (
-                      <div className="rounded-2xl bg-[var(--paper-deep)]/70 p-4 sm:p-5">
-                        <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ink)]">
-                          <ListChecks className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
-                          <span>Recommended next checks</span>
+                    {/* Main Rendered Markdown */}
+                    <ScholarlyMarkdown content={assistResult.outputMarkdown} />
+
+                    {/* 1-Click Add Keyword */}
+                    {assistResult.suggestedKeywords.length > 0 && (
+                      <div className="border-t border-[var(--rule)] pt-5">
+                        <div className="text-xs font-semibold text-[var(--ink)]">
+                          Suggested indexing keywords (click to add)
                         </div>
+                        <div className="mt-2.5 flex flex-wrap gap-2">
+                          {assistResult.suggestedKeywords.map((kw) => {
+                            const already = parsedKeywords.some(
+                              (k) => k.toLowerCase() === kw.toLowerCase()
+                            );
+                            return (
+                              <button
+                                key={kw}
+                                type="button"
+                                onClick={() => {
+                                  if (already) return;
+                                  updateDraft((prev) => ({
+                                    ...prev,
+                                    keywords: prev.keywords.trim()
+                                      ? `${prev.keywords.trim()}, ${kw}`
+                                      : kw,
+                                  }));
+                                  toast(`Added "${kw}" to manuscript keywords.`, "ok");
+                                }}
+                                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                                  already
+                                    ? "bg-[color-mix(in_srgb,var(--moss)_12%,var(--paper-raised))] text-[var(--moss)]"
+                                    : "border border-[var(--rule-strong)] bg-[var(--paper)] text-[var(--ink)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+                                }`}
+                              >
+                                {already ? `✓ ${kw}` : `+ Add Keyword: ${kw}`}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Push Checks to Submission Roadmap */}
+                    {assistResult.checklistItems.length > 0 && (
+                      <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)]/65 p-4 sm:p-5">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ink)]">
+                            <ListChecks className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                            <span>Actionable pre-submission checks</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {session.signedIn && plans.length > 1 && (
+                              <select
+                                aria-label="Select target submission roadmap"
+                                value={pushPlanId}
+                                onChange={(e) => setPushPlanId(Number(e.target.value))}
+                                className="min-h-8 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 text-xs text-[var(--ink)] outline-none"
+                              >
+                                {plans.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.venueName}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                            <button
+                              type="button"
+                              disabled={pushingChecks}
+                              onClick={pushChecksToPlan}
+                              className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-[var(--oxford)] px-3.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                            >
+                              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                              <span>
+                                {pushingChecks ? "Pushing..." : "Push Checks to Submission Roadmap"}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+
                         <ul className="mt-3 space-y-2">
                           {assistResult.checklistItems.map((item, idx) => (
-                            <li key={idx} className="flex items-start gap-2.5 text-xs leading-relaxed text-[var(--ink-soft)]">
-                              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--moss)]" strokeWidth={1.75} aria-hidden="true" />
+                            <li
+                              key={idx}
+                              className="flex items-start gap-2.5 text-xs leading-relaxed text-[var(--ink-soft)]"
+                            >
+                              <CheckCircle2
+                                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--moss)]"
+                                strokeWidth={1.75}
+                                aria-hidden="true"
+                              />
                               <span>{item}</span>
                             </li>
                           ))}
@@ -1201,98 +2877,433 @@ export default function PublishingHub() {
             </div>
           </motion.div>
         )}
+
+        {/* ═══════════════════════════════════════════════════════════════════ */}
+        {/* STAGE 4: SUBMISSION ROADMAPS & EXPORTS                             */}
+        {/* ═══════════════════════════════════════════════════════════════════ */}
+        {stage === "roadmap" && (
+          <motion.div
+            key="stage-roadmap"
+            initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, ease: FLUID_EASE }}
+            className="space-y-6"
+          >
+            {!session.signedIn ? (
+              <div className="space-y-6">
+                {/* Calm Sign-in Banner preserving draft */}
+                <div className="surface-academic-aura rounded-[22px] border border-[var(--rule-strong)] p-5 sm:p-6">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-start gap-3.5">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-raised))] text-[var(--oxford)]">
+                        <Lock className="h-4.5 w-4.5" strokeWidth={1.75} aria-hidden="true" />
+                      </div>
+                      <div>
+                        <h2 className="serif text-xl font-medium text-[var(--ink)]">
+                          Interactive roadmap preview
+                        </h2>
+                        <p className="mt-1 max-w-[60ch] !text-xs leading-relaxed text-[var(--ink-soft)] sm:!text-sm">
+                          Test milestones, rebalance dates, and export .ics / LaTeX / BibTeX right now. Sign in to persist multiple manuscript roadmaps to your account; your draft is automatically preserved.
+                        </p>
+                      </div>
+                    </div>
+                    <PillLink href={loginNextHref} variant="accent" className="shrink-0">
+                      Sign in &amp; save roadmap
+                    </PillLink>
+                  </div>
+                </div>
+
+                {guestPreviewPlan && (
+                  <SubmissionRoadmapCard
+                    plan={guestPreviewPlan}
+                    linkedVenue={activeTargetVenue}
+                    authorFallback="Corresponding Author"
+                    keywordsRaw={draft.keywords}
+                    saving={false}
+                    isPreview
+                    onUpdate={(patch, msg) => updatePlan(-1, patch, msg)}
+                    onDelete={undefined}
+                    toast={toast}
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="space-y-6">
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                  <div>
+                    <h2 className="serif !text-2xl font-medium text-[var(--ink)]">
+                      Submission roadmaps &amp; exports
+                    </h2>
+                    <p className="mt-1 !text-sm text-[var(--ink-soft)]">
+                      {plans.length === 0
+                        ? "Build a backward-scheduled roadmap from your target venue deadline and export .ics, LaTeX, BibTeX, or Markdown."
+                        : `Tracking ${plans.length} active manuscript ${plans.length === 1 ? "roadmap" : "roadmaps"} across the 7-stage scholarly pipeline.`}
+                    </p>
+                  </div>
+                  <PillButton
+                    variant="accent"
+                    withIcon={false}
+                    onClick={() => openPlanBuilder(activeTargetVenue, fallbackCascadeVenue)}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                      New submission roadmap
+                    </span>
+                  </PillButton>
+                </div>
+
+                {plansLoading ? (
+                  <div className="space-y-5">
+                    {[0, 1].map((i) => (
+                      <BezelCard key={i} innerClassName="p-6">
+                        <div className="space-y-4 motion-safe:animate-pulse">
+                          <div className="h-5 w-1/3 rounded-full bg-[var(--paper-deep)]" />
+                          <div className="h-6 w-2/3 rounded-lg bg-[var(--paper-deep)]" />
+                          <div className="h-2 w-full rounded-full bg-[var(--paper-deep)]" />
+                        </div>
+                      </BezelCard>
+                    ))}
+                  </div>
+                ) : plansError ? (
+                  <CleanEmptyState
+                    title="Could not load submission roadmaps"
+                    description={plansError}
+                    action={
+                      <PillButton variant="ghost" onClick={loadPlans}>
+                        Retry
+                      </PillButton>
+                    }
+                  />
+                ) : plans.length === 0 ? (
+                  <CleanEmptyState
+                    title="No saved submission roadmaps yet"
+                    description="Pick a venue in Discovery or Compare Shortlist to generate a 7-milestone schedule with .ics calendar and LaTeX starter exports."
+                    action={
+                      <div className="flex flex-wrap justify-center gap-3">
+                        <PillButton variant="accent" onClick={() => navigateStage("discover", null)}>
+                          Discover venues
+                        </PillButton>
+                        <PillButton variant="ghost" onClick={() => openPlanBuilder(null)}>
+                          Create custom roadmap
+                        </PillButton>
+                      </div>
+                    }
+                  />
+                ) : (
+                  <div className="space-y-6">
+                    {plans.map((plan) => (
+                      <SubmissionRoadmapCard
+                        key={plan.id}
+                        plan={plan}
+                        linkedVenue={plan.venueId != null ? venueById.get(plan.venueId) ?? null : null}
+                        authorFallback={session.name || "Corresponding Author"}
+                        keywordsRaw={draft.keywords}
+                        saving={savingPlanId === plan.id}
+                        onUpdate={(patch, msg) => updatePlan(plan.id, patch, msg)}
+                        onDelete={() => setDeleteTarget(plan)}
+                        toast={toast}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </motion.div>
+        )}
       </section>
+
+      {/* Floating Bottom Compare Dock (visible on Stage 1 when >= 1 venue shortlisted) */}
+      {stage === "discover" && shortlistedVenues.length > 0 && (
+        <div
+          className="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-[920px] rounded-[22px] border border-[var(--rule-strong)] bg-[var(--paper-elevated)]/95 px-4 py-3 backdrop-blur-md sm:px-5"
+          style={{
+            boxShadow: "var(--bezel-inner-highlight), var(--nav-shadow)",
+            paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))",
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[var(--oxford)]">
+                <Columns3 className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>Compare ({shortlistedVenues.length}/4)</span>
+              </span>
+              {shortlistedVenues.map((v) => (
+                <span
+                  key={v.id}
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-2.5 py-1 text-xs font-medium text-[var(--ink)]"
+                >
+                  <span className="max-w-[120px] truncate">{v.shortName}</span>
+                  <button
+                    type="button"
+                    onClick={() => toggleShortlist(v)}
+                    aria-label={`Remove ${v.shortName} from compare`}
+                    className="text-[var(--ink-faint)] hover:text-[var(--oxblood)]"
+                  >
+                    <X className="h-3 w-3" strokeWidth={2} />
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => updateDraft({ shortlistIds: [], cascadeRoles: {} })}
+                className="rounded-full px-3 py-1.5 text-xs font-semibold text-[var(--ink-soft)] hover:text-[var(--ink)]"
+              >
+                Clear
+              </button>
+              <PillButton
+                variant="accent"
+                onClick={() => navigateStage("compare", draft.targetVenueId)}
+                className="!py-2 !px-4 !text-xs"
+              >
+                Compare Shortlist ({shortlistedVenues.length})
+              </PillButton>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Venue Scope & Template Inspection Drawer */}
+      <ActionDrawer
+        open={inspectedVenue !== null}
+        onClose={() => setInspectedVenue(null)}
+        kicker={
+          inspectedVenue
+            ? `${inspectedVenue.venueType === "CONFERENCE" ? "Conference" : "Journal"} · ${inspectedVenue.shortName}`
+            : ""
+        }
+        title={inspectedVenue?.name ?? "Venue Details"}
+        footer={
+          inspectedVenue && (
+            <>
+              <PillButton
+                variant="ghost"
+                withIcon={false}
+                onClick={() => openAuditForVenue(inspectedVenue)}
+              >
+                Audit Draft for Venue
+              </PillButton>
+              <PillButton
+                variant="accent"
+                onClick={() => openPlanBuilder(inspectedVenue)}
+              >
+                Build Roadmap
+              </PillButton>
+            </>
+          )
+        }
+      >
+        {inspectedVenue && (
+          <>
+            <DSection title="Bibliometric profile" index="01">
+              <div className="flex flex-wrap items-center gap-2">
+                {inspectedVenue.quartileOrTier && <QuartileBadge tier={inspectedVenue.quartileOrTier} />}
+                <span className="rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-xs text-[var(--ink)]">
+                  {formatAuthorCost(inspectedVenue).label}
+                </span>
+                {inspectedVenue.impactMetric && (
+                  <span className="rounded-full border border-[var(--rule)] bg-[var(--paper)] px-2.5 py-0.5 font-mono text-xs text-[var(--ink-soft)]">
+                    {inspectedVenue.impactMetric}
+                  </span>
+                )}
+              </div>
+
+              <dl className="divide-y divide-[var(--rule)] text-xs sm:text-sm">
+                {[
+                  ["Publisher", inspectedVenue.publisher || "Not listed"],
+                  ["Discipline", [inspectedVenue.field, inspectedVenue.subfields].filter(Boolean).join(" · ") || "General"],
+                  ["ISSN", inspectedVenue.issn || "Proceedings / N/A"],
+                  ["Indexing", inspectedVenue.indexing || "Standard bibliographic index"],
+                  ["Peer-review model", inspectedVenue.reviewModel || "Peer-reviewed"],
+                  [
+                    "Turnaround & acceptance",
+                    [
+                      inspectedVenue.avgReviewWeeks != null ? `~${inspectedVenue.avgReviewWeeks} weeks` : null,
+                      inspectedVenue.acceptanceRatePct != null ? `${inspectedVenue.acceptanceRatePct}% acceptance` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || "Varies",
+                  ],
+                  [
+                    "Abstract deadline",
+                    inspectedVenue.abstractDeadline ? fmtDate(inspectedVenue.abstractDeadline) : "Not separate",
+                  ],
+                  [
+                    "Next paper deadline",
+                    inspectedVenue.nextDeadline ? fmtDate(inspectedVenue.nextDeadline) : "Rolling submissions",
+                  ],
+                ].map(([label, val]) => (
+                  <div key={label} className="flex items-start justify-between gap-4 py-2.5">
+                    <dt className="shrink-0 text-xs font-medium text-[var(--ink-faint)]">{label}</dt>
+                    <dd className="text-right font-mono text-xs font-medium text-[var(--ink)]">{val}</dd>
+                  </div>
+                ))}
+              </dl>
+            </DSection>
+
+            <DSection title="Aims & scope" index="02">
+              <p className="!text-sm leading-relaxed text-[var(--ink-soft)]">
+                {inspectedVenue.aimsAndScope || "No detailed aims and scope summary recorded yet."}
+              </p>
+              {inspectedVenue.keywords.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {inspectedVenue.keywords.map((kw) => (
+                    <span
+                      key={kw}
+                      className="rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-soft)]"
+                    >
+                      {kw}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </DSection>
+
+            <DSection title="Formatting, template & waivers" index="03">
+              <div className="space-y-3 text-xs sm:text-sm text-[var(--ink-soft)]">
+                <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper)] p-3.5">
+                  <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+                    Page / Word Cap &amp; LaTeX Template
+                  </div>
+                  <div className="mt-1 font-semibold text-[var(--ink)]">
+                    {inspectedVenue.pageOrWordLimit || "Check official author instructions"}
+                  </div>
+                  {inspectedVenue.templateFormat && (
+                    <div className="mt-0.5 font-mono text-xs text-[var(--oxford)]">
+                      Template: {inspectedVenue.templateFormat}
+                    </div>
+                  )}
+                  {inspectedVenue.formattingNotes && (
+                    <p className="mt-2 !text-xs leading-relaxed text-[var(--ink-soft)]">
+                      {inspectedVenue.formattingNotes}
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper)] p-3.5">
+                  <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+                    Fee &amp; Waiver Policy
+                  </div>
+                  <div className="mt-1 font-semibold text-[var(--ink)]">
+                    {formatAuthorCost(inspectedVenue).label}
+                  </div>
+                  <p className="mt-1 !text-xs leading-relaxed text-[var(--ink-soft)]">
+                    {inspectedVenue.waiverSummary ||
+                      "Check publisher institutional agreements and Research4Life LMIC waiver eligibility."}
+                  </p>
+                </div>
+
+                {inspectedVenue.submissionUrl && (
+                  <a
+                    href={inspectedVenue.submissionUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)] hover:underline"
+                  >
+                    Open official submission guidelines
+                    <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </a>
+                )}
+              </div>
+            </DSection>
+          </>
+        )}
+      </ActionDrawer>
 
       {/* Plan Creation Drawer */}
       <ActionDrawer
         open={planDrawerOpen}
         onClose={() => setPlanDrawerOpen(false)}
-        kicker="Submission roadmap"
-        title="Build 7-milestone plan"
+        kicker="Submission Roadmap"
+        title="Create 7-milestone roadmap"
         footer={
           <>
-            <PillButton variant="ghost" onClick={() => setPlanDrawerOpen(false)}>
+            <PillButton variant="ghost" withIcon={false} onClick={() => setPlanDrawerOpen(false)}>
               Cancel
             </PillButton>
             <PillButton variant="accent" disabled={creatingPlan} onClick={submitNewPlan}>
-              {creatingPlan ? "Creating plan..." : "Create submission plan"}
+              {creatingPlan ? "Creating roadmap..." : "Create roadmap"}
             </PillButton>
           </>
         }
       >
-        <div className="space-y-5">
-          <p className="!text-sm text-[var(--ink-soft)]">
-            We will generate 7 backward-scheduled milestones from your target deadline along with a pre-submission checklist.
-          </p>
-
-          <div>
-            <label htmlFor="dp-title" className="block text-xs font-semibold text-[var(--ink-soft)]">
-              Manuscript title
-            </label>
-            <input
-              id="dp-title"
-              value={draftManuscriptTitle}
-              onChange={(e) => setDraftManuscriptTitle(e.target.value)}
-              className={INPUT_CLASS}
+        <DSection title="Target & manuscript" index="01">
+          <DField
+            label="Manuscript title"
+            required
+            value={planForm.manuscriptTitle}
+            onChange={(t) => setPlanForm((f) => ({ ...f, manuscriptTitle: t }))}
+            placeholder="Working manuscript title"
+          />
+          <DGrid>
+            <DField
+              label="Target venue"
+              required
+              value={planForm.venueName}
+              onChange={(t) => setPlanForm((f) => ({ ...f, venueName: t }))}
+              placeholder="e.g. Nature Climate Change"
             />
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="dp-venue" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                Target venue
-              </label>
-              <input
-                id="dp-venue"
-                value={draftVenueName}
-                onChange={(e) => setDraftVenueName(e.target.value)}
-                placeholder="e.g. ICML 2027"
-                className={INPUT_CLASS}
-              />
-            </div>
-
-            <div>
-              <label htmlFor="dp-type" className="block text-xs font-semibold text-[var(--ink-soft)]">
-                Venue type
-              </label>
-              <select
-                id="dp-type"
-                value={draftVenueType}
-                onChange={(e) => setDraftVenueType(e.target.value as VenueType)}
-                className={INPUT_CLASS}
-              >
-                <option value="JOURNAL">Journal</option>
-                <option value="CONFERENCE">Conference</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="dp-deadline" className="block text-xs font-semibold text-[var(--ink-soft)]">
-              Target submission deadline
-            </label>
-            <input
-              id="dp-deadline"
+            <DField
+              label="Venue type"
+              value={planForm.venueType}
+              onChange={(t) => setPlanForm((f) => ({ ...f, venueType: (t || "JOURNAL") as VenueType }))}
+              options={["JOURNAL", "CONFERENCE"]}
+            />
+          </DGrid>
+          <DGrid>
+            <DField
+              label="Target submission deadline"
               type="date"
-              value={draftDeadline}
-              onChange={(e) => setDraftDeadline(e.target.value)}
-              className={INPUT_CLASS}
+              value={planForm.targetDeadline}
+              onChange={(t) => setPlanForm((f) => ({ ...f, targetDeadline: t }))}
             />
-          </div>
+            <DField
+              label="Fallback venue (cascade)"
+              value={planForm.fallbackVenueName}
+              onChange={(t) => setPlanForm((f) => ({ ...f, fallbackVenueName: t }))}
+              placeholder="Optional secondary target"
+            />
+          </DGrid>
+        </DSection>
 
-          <div>
-            <label htmlFor="dp-abstract" className="block text-xs font-semibold text-[var(--ink-soft)]">
-              Abstract snapshot (optional)
-            </label>
-            <textarea
-              id="dp-abstract"
-              rows={4}
-              value={draftAbstract}
-              onChange={(e) => setDraftAbstract(e.target.value)}
-              className={`${INPUT_CLASS} resize-y`}
+        <DSection title="Collaboration & links" index="02">
+          <DField
+            label="Co-authors"
+            value={planForm.coAuthors}
+            onChange={(t) => setPlanForm((f) => ({ ...f, coAuthors: t }))}
+            placeholder="e.g. Dr. Farhan Rahman, Nusrat Jahan"
+          />
+          <DGrid>
+            <DField
+              label="Manuscript URL (Overleaf / Docs)"
+              type="url"
+              value={planForm.manuscriptUrl}
+              onChange={(t) => setPlanForm((f) => ({ ...f, manuscriptUrl: t }))}
+              placeholder="https://overleaf.com/project/..."
             />
-          </div>
-        </div>
+            <DField
+              label="Code / data repository URL"
+              type="url"
+              value={planForm.repositoryUrl}
+              onChange={(t) => setPlanForm((f) => ({ ...f, repositoryUrl: t }))}
+              placeholder="https://github.com/..."
+            />
+          </DGrid>
+          <DField
+            label="Abstract snapshot (optional)"
+            textarea
+            value={planForm.abstractText}
+            onChange={(t) => setPlanForm((f) => ({ ...f, abstractText: t }))}
+          />
+          <DField
+            label="Roadmap notes (optional)"
+            textarea
+            value={planForm.notes}
+            onChange={(t) => setPlanForm((f) => ({ ...f, notes: t }))}
+            placeholder="Funding grant IDs, IRB status, or rebuttal reminders..."
+          />
+        </DSection>
       </ActionDrawer>
 
       {/* Delete Plan Confirm Dialog */}
@@ -1300,188 +3311,311 @@ export default function PublishingHub() {
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
         onConfirm={confirmDeletePlan}
-        title="Delete submission plan?"
+        title="Delete submission roadmap?"
         body={
           <p className="!text-sm">
             Remove <strong>{deleteTarget?.manuscriptTitle}</strong> ({deleteTarget?.venueName}) and all milestone progress? This cannot be undone.
           </p>
         }
-        confirmLabel="Delete plan"
+        confirmLabel="Delete roadmap"
         danger
       />
     </main>
   );
 }
 
-function VenueMatchCard({
+// ─── Unified Scholarly Venue Card ─────────────────────────────────────────────
+
+function ScholarlyVenueCard({
+  venue,
   match,
+  saved,
+  inCompare,
+  isTarget,
+  onToggleSave,
+  onToggleCompare,
+  onInspect,
+  onAudit,
   onBuildPlan,
-  onDraftCoverLetter,
 }: {
-  match: VenueMatchResultDto;
+  venue: AcademicVenueDto;
+  match?: VenueMatchResultDto;
+  saved: boolean;
+  inCompare: boolean;
+  isTarget: boolean;
+  onToggleSave: () => void;
+  onToggleCompare: () => void;
+  onInspect: () => void;
+  onAudit: () => void;
   onBuildPlan: () => void;
-  onDraftCoverLetter: () => void;
 }) {
-  const { venue } = match;
-  const strongFit = match.fitScore >= 78;
-  const hasSecondaryDetails =
-    Boolean(venue.formattingNotes) ||
-    Boolean(match.scopeAdvice) ||
-    Boolean(venue.impactMetric) ||
-    venue.acceptanceRatePct != null ||
-    match.matchedKeywords.length > 0;
+  const cost = formatAuthorCost(venue);
+  const strongFit = Boolean(match && match.fitScore >= 78);
 
   return (
-    <BezelCard interactive innerClassName="p-6">
-      <article className="space-y-4">
-        {/* 1. Header: Venue name + short code + subtle tier pill + crisp Fit % pill */}
-        <div className="flex flex-wrap items-start justify-between gap-3">
+    <BezelCard interactive innerClassName="flex h-full flex-col p-5 sm:p-6">
+      <article className="flex h-full flex-col space-y-3.5">
+        {/* Header: Venue Name + Tier + Bookmark + Fit Score */}
+        <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="!text-lg font-semibold leading-snug text-[var(--ink)]">
-                {venue.name}
-              </h3>
-              <span className="text-xs font-medium text-[var(--ink-faint)]">({venue.shortName})</span>
-              {venue.quartileOrTier && (
-                <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink-soft)]">
-                  {venue.quartileOrTier}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="rounded-full bg-[var(--paper-deep)] px-2 py-0.5 font-mono text-[10.5px] font-semibold uppercase tracking-wide text-[var(--ink-soft)]">
+                {venue.venueType === "CONFERENCE" ? "Conference" : "Journal"}
+              </span>
+              {venue.quartileOrTier && <QuartileBadge tier={venue.quartileOrTier} />}
+              {isTarget && (
+                <span className="rounded-full bg-[color-mix(in_srgb,var(--moss)_12%,var(--paper-raised))] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--moss)]">
+                  Target
                 </span>
               )}
             </div>
-            {(venue.publisher || venue.field) && (
-              <div className="mt-1 text-xs text-[var(--ink-soft)]">
-                {[venue.publisher, venue.field].filter(Boolean).join(" · ")}
-              </div>
-            )}
+
+            <button
+              type="button"
+              onClick={onInspect}
+              className="mt-2 block text-left"
+            >
+              <h3 className="serif text-lg font-medium leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]">
+                {venue.name}
+              </h3>
+            </button>
+
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--ink-soft)]">
+              <span className="font-mono font-medium text-[var(--ink-faint)]">{venue.shortName}</span>
+              {venue.publisher && <span>· {venue.publisher}</span>}
+              {venue.field && <span>· {venue.field}</span>}
+            </div>
           </div>
 
-          <span
-            className="shrink-0 rounded-full px-3 py-1 text-xs font-semibold tabular"
-            style={{
-              background: strongFit
-                ? "color-mix(in srgb, var(--moss) 12%, transparent)"
-                : "color-mix(in srgb, var(--oxford) 10%, transparent)",
-              color: strongFit ? "var(--moss)" : "var(--oxford)",
-            }}
-          >
-            {match.fitScore}% fit
-          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {match && (
+              <span
+                className="rounded-full px-2.5 py-1 font-mono text-xs font-semibold tabular-nums"
+                style={{
+                  background: strongFit
+                    ? "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))"
+                    : "color-mix(in srgb, var(--oxford) 11%, var(--paper-raised))",
+                  color: strongFit ? "var(--moss)" : "var(--oxford)",
+                }}
+              >
+                {match.fitScore}% fit
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={onToggleSave}
+              aria-label={saved ? `Remove ${venue.name} from saved venues` : `Bookmark ${venue.name}`}
+              title={saved ? "Saved to dossier" : "Bookmark venue"}
+              className={`inline-flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
+                saved
+                  ? "border-[var(--oxford)] bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-raised))] text-[var(--oxford)]"
+                  : "border-[var(--rule-strong)] bg-[var(--paper)] text-[var(--ink-faint)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+              }`}
+            >
+              <Bookmark
+                className="h-4 w-4"
+                strokeWidth={1.75}
+                fill={saved ? "currentColor" : "none"}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
         </div>
 
-        {/* 2. Clean 3-stat inline strip */}
-        <dl className="flex flex-wrap items-center gap-x-6 gap-y-2 border-y border-[var(--rule)] py-3 text-xs">
-          <div className="flex items-baseline gap-1.5">
-            <dt className="text-[var(--ink-faint)]">Access:</dt>
-            <dd className="font-semibold text-[var(--ink)]">{formatApc(venue)}</dd>
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <dt className="text-[var(--ink-faint)]">Avg review:</dt>
-            <dd className="font-semibold tabular text-[var(--ink)]">
-              {venue.avgReviewWeeks != null ? `~${venue.avgReviewWeeks} weeks` : "Varies"}
+        {/* Scholarly Telemetry Grid */}
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)]/55 px-3.5 py-3 text-xs">
+          <div className="min-w-0">
+            <dt className="text-[11px] text-[var(--ink-faint)]">Author cost</dt>
+            <dd
+              className="mt-0.5 font-semibold leading-snug"
+              style={{ color: cost.tone === "diamond" ? "var(--moss)" : "var(--ink)" }}
+            >
+              {cost.label}
             </dd>
           </div>
-          <div className="flex items-baseline gap-1.5">
-            <dt className="text-[var(--ink-faint)]">Next deadline:</dt>
-            <dd className="font-semibold tabular text-[var(--ink)]">
+
+          <div className="min-w-0">
+            <dt className="text-[11px] text-[var(--ink-faint)]">Review &amp; speed</dt>
+            <dd className="mt-0.5 font-medium text-[var(--ink)]">
+              {[
+                venue.reviewModel || "Peer-reviewed",
+                venue.avgReviewWeeks != null ? `~${venue.avgReviewWeeks} wks` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </dd>
+          </div>
+
+          <div className="min-w-0">
+            <dt className="text-[11px] text-[var(--ink-faint)]">ISSN &amp; indexing</dt>
+            <dd className="mt-0.5 truncate font-mono text-[11px] text-[var(--ink)]">
+              {[venue.issn, venue.indexing].filter(Boolean).join(" · ") || "Indexed proceedings"}
+            </dd>
+          </div>
+
+          <div className="min-w-0">
+            <dt className="text-[11px] text-[var(--ink-faint)]">Deadlines</dt>
+            <dd className="mt-0.5 font-mono text-[11px] font-medium tabular-nums text-[var(--ink)]">
+              {venue.abstractDeadline ? `Abs ${fmtDate(venue.abstractDeadline)} · ` : ""}
               {venue.nextDeadline ? fmtDate(venue.nextDeadline) : "Rolling"}
             </dd>
           </div>
+
+          {venue.pageOrWordLimit && (
+            <div className="col-span-2 min-w-0 border-t border-[var(--rule)] pt-2">
+              <dt className="inline text-[11px] text-[var(--ink-faint)]">Limit &amp; template: </dt>
+              <dd className="inline font-mono text-[11px] text-[var(--ink)]">
+                {venue.pageOrWordLimit}
+                {venue.templateFormat ? ` · ${venue.templateFormat}` : ""}
+              </dd>
+            </div>
+          )}
         </dl>
 
-        {/* 3. One concise plain sentence explaining why it fits */}
-        <p className="max-w-[66ch] !text-sm leading-relaxed text-[var(--ink-soft)]">
-          {match.whyItFits}
-        </p>
-
-        {/* 4. Collapsible secondary details */}
-        {hasSecondaryDetails && (
-          <details className="group rounded-xl bg-[var(--paper-deep)]/60 px-4 py-2.5 text-xs">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold text-[var(--ink-soft)] transition-colors hover:text-[var(--ink)]">
-              <span>Formatting notes &amp; matched keywords</span>
-              <ChevronDown
-                className="h-4 w-4 text-[var(--ink-faint)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] group-open:rotate-180"
-                aria-hidden="true"
-              />
-            </summary>
-            <div className="mt-3 space-y-3 border-t border-[var(--rule)] pt-3 text-xs text-[var(--ink-soft)]">
-              {match.scopeAdvice && <p className="!text-xs leading-relaxed text-[var(--ink-soft)]">{match.scopeAdvice}</p>}
-              {(venue.impactMetric || venue.acceptanceRatePct != null) && (
-                <div className="flex flex-wrap gap-x-5 gap-y-1 text-[var(--ink)]">
-                  {venue.impactMetric && <span>Impact: <strong>{venue.impactMetric}</strong></span>}
-                  {venue.acceptanceRatePct != null && (
-                    <span>Acceptance rate: <strong className="tabular">{venue.acceptanceRatePct}%</strong></span>
-                  )}
-                </div>
-              )}
-              {venue.formattingNotes && (
-                <p className="!text-xs leading-relaxed text-[var(--ink-soft)]">
-                  <strong className="text-[var(--ink)]">Formatting:</strong> {venue.formattingNotes}
-                </p>
-              )}
-              {match.matchedKeywords.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {match.matchedKeywords.map((kw) => (
-                    <span
-                      key={kw}
-                      className="rounded-full bg-[var(--paper-raised)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--oxford)] ring-1 ring-[var(--rule)]"
-                    >
-                      {kw}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          </details>
+        {/* Plain-English Match Rationale or Scope Preview */}
+        {match ? (
+          <div className="space-y-2">
+            <p className="!text-xs leading-relaxed text-[var(--ink-soft)]">{match.whyItFits}</p>
+            {match.matchedKeywords.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {match.matchedKeywords.slice(0, 5).map((kw) => (
+                  <span
+                    key={kw}
+                    className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_9%,var(--paper-raised))] px-2.5 py-0.5 text-[11px] font-medium text-[var(--oxford)]"
+                  >
+                    {kw}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          venue.aimsAndScope && (
+            <p className="line-clamp-2 !text-xs leading-relaxed text-[var(--ink-soft)]">
+              {venue.aimsAndScope}
+            </p>
+          )
         )}
 
-        {/* 5. Clean action row */}
-        <div className="flex flex-wrap items-center gap-3 pt-1">
-          <PillButton variant="accent" onClick={onBuildPlan} withIcon={false} className="!py-2.5 !px-4 !text-xs">
-            <span className="inline-flex items-center gap-1.5">
-              <CalendarClock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-              Build submission plan
-            </span>
-          </PillButton>
+        {/* Action Row */}
+        <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-[var(--rule)] pt-3.5">
           <button
             type="button"
-            onClick={onDraftCoverLetter}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--paper-deep)]"
+            onClick={onToggleCompare}
+            className={`inline-flex min-h-8 items-center gap-1 rounded-full border px-3 text-xs font-semibold transition-colors ${
+              inCompare
+                ? "border-[var(--oxford)] bg-[var(--oxford)] text-white"
+                : "border-[var(--rule-strong)] bg-[var(--paper)] text-[var(--ink)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+            }`}
           >
-            <Mail className="h-3.5 w-3.5 text-[var(--ink-soft)]" strokeWidth={1.75} aria-hidden="true" />
-            Draft cover letter
+            {inCompare ? (
+              <>
+                <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
+                <span>In Compare</span>
+              </>
+            ) : (
+              <>
+                <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Compare</span>
+              </>
+            )}
           </button>
-          {venue.submissionUrl && (
-            <a
-              href={venue.submissionUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="ml-auto inline-flex min-h-10 items-center gap-1 text-xs font-semibold text-[var(--oxford)] transition-opacity hover:underline"
-            >
-              Guidelines
-              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            </a>
-          )}
+
+          <button
+            type="button"
+            onClick={onInspect}
+            className="inline-flex min-h-8 items-center gap-1 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3 text-xs font-semibold text-[var(--ink-soft)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--ink)]"
+          >
+            Scope &amp; Template
+          </button>
+
+          <button
+            type="button"
+            onClick={onAudit}
+            className="inline-flex min-h-8 items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+          >
+            Audit Draft
+          </button>
+
+          <button
+            type="button"
+            onClick={onBuildPlan}
+            className="ml-auto inline-flex min-h-8 items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-raised))] px-3.5 text-xs font-semibold text-[var(--oxford)] transition-colors hover:bg-[var(--oxford)] hover:text-white"
+          >
+            <CalendarClock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <span>Build Roadmap</span>
+          </button>
         </div>
       </article>
     </BezelCard>
   );
 }
 
-function SubmissionPlanCard({
+// ─── Stage 4 Interactive Roadmap & Export Card ────────────────────────────────
+
+function SubmissionRoadmapCard({
   plan,
+  linkedVenue,
+  authorFallback,
+  keywordsRaw,
   saving,
-  onChangeStatus,
-  onToggleMilestone,
-  onToggleChecklist,
+  isPreview = false,
+  onUpdate,
   onDelete,
+  toast,
 }: {
   plan: SubmissionPlanDto;
+  linkedVenue: AcademicVenueDto | null;
+  authorFallback: string;
+  keywordsRaw: string;
   saving: boolean;
-  onChangeStatus: (status: SubmissionPlanStatus) => void;
-  onToggleMilestone: (milestoneId: string) => void;
-  onToggleChecklist: (itemId: string) => void;
-  onDelete: () => void;
+  isPreview?: boolean;
+  onUpdate: (patch: Parameters<typeof publishingUpdatePlan>[1], successToast?: string) => Promise<void>;
+  onDelete?: () => void;
+  toast: ReturnType<typeof useToast>;
 }) {
+  const [editingMeta, setEditingMeta] = useState(false);
+  const [metaForm, setMetaForm] = useState({
+    manuscriptTitle: plan.manuscriptTitle,
+    targetDeadline: plan.targetDeadline ?? "",
+    fallbackVenueName: plan.fallbackVenueName ?? "",
+    coAuthors: plan.coAuthors ?? "",
+    manuscriptUrl: plan.manuscriptUrl ?? "",
+    repositoryUrl: plan.repositoryUrl ?? "",
+    notes: plan.notes ?? "",
+  });
+
+  const [addingMilestone, setAddingMilestone] = useState(false);
+  const [newMilestone, setNewMilestone] = useState({
+    phase: "Custom",
+    title: "",
+    dueDate: plan.targetDeadline ?? defaultTargetDate(linkedVenue),
+    tips: "",
+  });
+
+  const [newCheckLabel, setNewCheckLabel] = useState("");
+
+  useEffect(() => {
+    setMetaForm({
+      manuscriptTitle: plan.manuscriptTitle,
+      targetDeadline: plan.targetDeadline ?? "",
+      fallbackVenueName: plan.fallbackVenueName ?? "",
+      coAuthors: plan.coAuthors ?? "",
+      manuscriptUrl: plan.manuscriptUrl ?? "",
+      repositoryUrl: plan.repositoryUrl ?? "",
+      notes: plan.notes ?? "",
+    });
+  }, [
+    plan.id,
+    plan.manuscriptTitle,
+    plan.targetDeadline,
+    plan.fallbackVenueName,
+    plan.coAuthors,
+    plan.manuscriptUrl,
+    plan.repositoryUrl,
+    plan.notes,
+  ]);
+
   const daysText =
     plan.daysRemaining > 0
       ? `${plan.daysRemaining} days left`
@@ -1498,59 +3632,431 @@ function SubmissionPlanCard({
 
   const checkedCount = plan.checklist.filter((c) => c.checked).length;
 
+  const handleSaveMeta = async () => {
+    if (!metaForm.manuscriptTitle.trim()) {
+      toast("Manuscript title cannot be empty.", "err");
+      return;
+    }
+    await onUpdate(
+      {
+        manuscriptTitle: metaForm.manuscriptTitle.trim(),
+        targetDeadline: metaForm.targetDeadline || null,
+        fallbackVenueName: metaForm.fallbackVenueName.trim() || null,
+        coAuthors: metaForm.coAuthors.trim() || null,
+        manuscriptUrl: metaForm.manuscriptUrl.trim() || null,
+        repositoryUrl: metaForm.repositoryUrl.trim() || null,
+        notes: metaForm.notes.trim() || null,
+      },
+      "Roadmap metadata updated."
+    );
+    setEditingMeta(false);
+  };
+
+  const handleRebalance = async () => {
+    const deadlineToUse = metaForm.targetDeadline || plan.targetDeadline;
+    if (!deadlineToUse) {
+      toast("Set a target submission deadline first.", "info");
+      return;
+    }
+    const rebalanced = rebalanceMilestones(plan.milestones, deadlineToUse);
+    await onUpdate(
+      {
+        targetDeadline: deadlineToUse,
+        milestones: rebalanced,
+      },
+      "Rebalanced milestone due dates to match target deadline."
+    );
+  };
+
+  const handleAddMilestone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newMilestone.title.trim()) {
+      toast("Enter a title for the custom milestone.", "err");
+      return;
+    }
+    const item: PlanMilestoneDto = {
+      id: `custom-${Date.now()}`,
+      phase: newMilestone.phase.trim() || "Custom",
+      title: newMilestone.title.trim(),
+      dueDate: newMilestone.dueDate || plan.targetDeadline || defaultTargetDate(linkedVenue),
+      completed: false,
+      tips: newMilestone.tips.trim() || "Custom researcher milestone.",
+    };
+    const nextList = [...plan.milestones, item].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    await onUpdate({ milestones: nextList }, "Added custom milestone.");
+    setNewMilestone({
+      phase: "Custom",
+      title: "",
+      dueDate: plan.targetDeadline ?? defaultTargetDate(linkedVenue),
+      tips: "",
+    });
+    setAddingMilestone(false);
+  };
+
+  const handleAddCheck = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCheckLabel.trim()) return;
+    const item: PlanChecklistItemDto = {
+      id: `chk-${Date.now()}`,
+      label: newCheckLabel.trim(),
+      checked: false,
+    };
+    await onUpdate({ checklist: [...plan.checklist, item] }, "Added checklist item.");
+    setNewCheckLabel("");
+  };
+
+  const exportIcs = () => {
+    const events = [
+      ...(plan.targetDeadline
+        ? [
+            {
+              uid: `plan-${plan.id}-deadline@insightnest.org`,
+              title: `[Deadline] ${plan.venueName}: ${plan.manuscriptTitle}`,
+              startIso: plan.targetDeadline,
+              description: `Target submission deadline for ${plan.manuscriptTitle} at ${plan.venueName}.`,
+            },
+          ]
+        : []),
+      ...plan.milestones
+        .filter((m) => Boolean(m.dueDate))
+        .map((m) => ({
+          uid: `plan-${plan.id}-ms-${m.id}@insightnest.org`,
+          title: `[${m.phase}] ${m.title} (${plan.venueName})`,
+          startIso: m.dueDate,
+          description: `${plan.manuscriptTitle}. ${m.tips}`,
+        })),
+    ];
+    if (events.length === 0) {
+      toast("Add a deadline or milestone date before exporting .ics.", "info");
+      return;
+    }
+    downloadIcsFile(`${slugifyFilename(plan.manuscriptTitle, "submission-roadmap")}.ics`, events);
+    toast(`Exported ${events.length} calendar events (.ics).`, "ok");
+  };
+
+  const exportLatex = () => {
+    const tex = buildLatexSkeleton(plan, linkedVenue, authorFallback, keywordsRaw);
+    triggerTextDownload(
+      `${slugifyFilename(plan.manuscriptTitle, "manuscript")}.tex`,
+      tex,
+      "application/x-tex;charset=utf-8"
+    );
+    toast("Downloaded LaTeX starter skeleton (.tex).", "ok");
+  };
+
+  const exportBibtex = () => {
+    const bib = buildBibtexStarter(plan, linkedVenue, authorFallback);
+    triggerTextDownload(
+      `${slugifyFilename(plan.manuscriptTitle, "references")}.bib`,
+      bib,
+      "application/x-bibtex;charset=utf-8"
+    );
+    toast("Downloaded BibTeX starter file (.bib).", "ok");
+  };
+
+  const copyMarkdownChecklist = async () => {
+    const md = buildMarkdownChecklistExport(plan);
+    try {
+      await navigator.clipboard.writeText(md);
+      toast("Copied Markdown roadmap & checklist to clipboard.", "ok");
+    } catch {
+      toast("Clipboard access unavailable.", "info");
+    }
+  };
+
   return (
-    <BezelCard innerClassName="p-6 sm:p-7">
+    <BezelCard innerClassName="p-5 sm:p-7">
       <article className="space-y-6">
-        {/* Header */}
+        {/* Card Header */}
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-soft)]">
+              <span className="rounded-full bg-[var(--paper-deep)] px-3 py-0.5 text-xs font-semibold text-[var(--ink)]">
                 {plan.venueName}
               </span>
+              {plan.fallbackVenueName && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-soft)]">
+                  <GitBranch className="h-3 w-3 text-[var(--oxford)]" strokeWidth={1.75} />
+                  Fallback: {plan.fallbackVenueName}
+                </span>
+              )}
               <span
-                className="rounded-full px-2.5 py-0.5 text-xs font-semibold tabular"
+                className="rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums"
                 style={{
-                  background: `color-mix(in srgb, ${daysTone} 12%, transparent)`,
+                  background: `color-mix(in srgb, ${daysTone} 12%, var(--paper-raised))`,
                   color: daysTone,
                 }}
               >
                 {daysText}
               </span>
+              {isPreview && (
+                <span className="rounded-full border border-[var(--rule-strong)] px-2.5 py-0.5 font-mono text-[11px] text-[var(--ink-faint)]">
+                  Local Preview
+                </span>
+              )}
             </div>
-            <h3 className="mt-2.5 !text-xl font-semibold text-[var(--ink)]">{plan.manuscriptTitle}</h3>
-            <p className="mt-1 !text-xs text-[var(--ink-soft)] tabular">
-              Target deadline {fmtDate(plan.targetDeadline)} · {plan.completedMilestones} of {plan.totalMilestones} milestones complete ({plan.progressPct}%)
-            </p>
+
+            <h3 className="serif mt-2.5 text-xl font-medium leading-snug text-[var(--ink)] sm:text-2xl">
+              {plan.manuscriptTitle}
+            </h3>
+
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-[var(--ink-soft)]">
+              <span>Target: {plan.targetDeadline ? fmtDate(plan.targetDeadline) : "Rolling"}</span>
+              <span>
+                {plan.completedMilestones}/{plan.totalMilestones} milestones ({plan.progressPct}%)
+              </span>
+              {plan.coAuthors && <span className="font-sans">Co-authors: {plan.coAuthors}</span>}
+            </div>
+
+            {(plan.manuscriptUrl || plan.repositoryUrl) && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs">
+                {plan.manuscriptUrl && (
+                  <a
+                    href={plan.manuscriptUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-[var(--oxford)] hover:underline"
+                  >
+                    <FileText className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    Manuscript draft
+                    <ArrowUpRight className="h-3 w-3" strokeWidth={1.75} />
+                  </a>
+                )}
+                {plan.repositoryUrl && (
+                  <a
+                    href={plan.repositoryUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-[var(--oxford)] hover:underline"
+                  >
+                    <FileCode2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    Code / data repo
+                    <ArrowUpRight className="h-3 w-3" strokeWidth={1.75} />
+                  </a>
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <select
-              aria-label={`Status for ${plan.manuscriptTitle}`}
-              value={plan.status}
-              disabled={saving}
-              onChange={(e) => onChangeStatus(e.target.value as SubmissionPlanStatus)}
-              className="min-h-10 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-4 text-xs font-semibold text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
-            >
-              {(Object.keys(PLAN_STATUS_LABELS) as SubmissionPlanStatus[]).map((st) => (
-                <option key={st} value={st}>
-                  {PLAN_STATUS_LABELS[st]}
-                </option>
-              ))}
-            </select>
-
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
-              onClick={onDelete}
-              aria-label={`Delete plan ${plan.manuscriptTitle}`}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--rule)] text-[var(--ink-faint)] transition-colors hover:border-[var(--oxblood)] hover:bg-[color-mix(in_srgb,var(--oxblood)_8%,transparent)] hover:text-[var(--oxblood)]"
+              onClick={() => setEditingMeta((v) => !v)}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--oxford)]"
             >
-              <Trash2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              <Edit3 className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+              <span>{editingMeta ? "Close editor" : "Edit dossier"}</span>
             </button>
+            {onDelete && (
+              <button
+                type="button"
+                onClick={onDelete}
+                aria-label={`Delete roadmap ${plan.manuscriptTitle}`}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--rule)] text-[var(--ink-faint)] transition-colors hover:border-[var(--oxblood)] hover:text-[var(--oxblood)]"
+              >
+                <Trash2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Subtle progress track */}
+        {/* 7-Stage Pipeline Status Stepper */}
+        <div>
+          <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+            <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+              7-Stage Publication Pipeline
+            </span>
+            <span className="font-mono text-xs font-semibold text-[var(--oxford)]">
+              {PIPELINE_STAGES.find((s) => s.id === plan.status)?.label ?? plan.status}
+            </span>
+          </div>
+          <div className="max-w-full rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)] p-1.5">
+            <ScrollableTabRow ariaLabel="Submission pipeline stage">
+              {PIPELINE_STAGES.map((st, idx) => {
+                const currentIdx = PIPELINE_STAGES.findIndex((s) => s.id === plan.status);
+                const active = st.id === plan.status;
+                const passed = currentIdx >= 0 && idx < currentIdx;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    disabled={saving}
+                    data-active={active ? "true" : undefined}
+                    onClick={() => onUpdate({ status: st.id })}
+                    className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold transition-all ${
+                      active
+                        ? "bg-[var(--oxford)] text-white"
+                        : passed
+                        ? "bg-[color-mix(in_srgb,var(--moss)_12%,var(--paper-raised))] text-[var(--moss)]"
+                        : "text-[var(--ink-soft)] hover:bg-[var(--paper-raised)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    <span className="font-mono text-[10.5px] opacity-80">{idx + 1}.</span>
+                    <span>{st.label}</span>
+                  </button>
+                );
+              })}
+            </ScrollableTabRow>
+          </div>
+        </div>
+
+        {/* 3 Real Researcher Exports Strip */}
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)]/55 px-3.5 py-2.5">
+          <span className="mr-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+            Researcher Exports
+          </span>
+          <button
+            type="button"
+            onClick={exportIcs}
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 text-xs font-semibold text-[var(--ink)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+          >
+            <Calendar className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+            <span>Export .ics Deadlines</span>
+          </button>
+          <button
+            type="button"
+            onClick={exportLatex}
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 text-xs font-semibold text-[var(--ink)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+          >
+            <FileCode2 className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+            <span>LaTeX Skeleton (.tex)</span>
+          </button>
+          <button
+            type="button"
+            onClick={exportBibtex}
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 text-xs font-semibold text-[var(--ink)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+          >
+            <Download className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+            <span>BibTeX (.bib)</span>
+          </button>
+          <button
+            type="button"
+            onClick={copyMarkdownChecklist}
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 text-xs font-semibold text-[var(--ink)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+          >
+            <ClipboardCopy className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+            <span>Copy Markdown Checklist</span>
+          </button>
+        </div>
+
+        {/* Inline Editable Dossier Panel */}
+        {editingMeta && (
+          <div className="space-y-4 rounded-2xl border border-[var(--rule-strong)] bg-[var(--paper-deep)]/65 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="!text-sm font-semibold text-[var(--ink)]">
+                Edit manuscript dossier &amp; deadline schedule
+              </h4>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleRebalance}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-[var(--oxford)] bg-[color-mix(in_srgb,var(--oxford)_10%,var(--paper-raised))] px-3 text-xs font-semibold text-[var(--oxford)] transition-colors hover:bg-[var(--oxford)] hover:text-white"
+              >
+                <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Rebalance milestone dates</span>
+              </button>
+            </div>
+
+            <div className="grid gap-3.5 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-[var(--ink-soft)]">
+                  Manuscript title
+                </label>
+                <input
+                  value={metaForm.manuscriptTitle}
+                  onChange={(e) => setMetaForm((f) => ({ ...f, manuscriptTitle: e.target.value }))}
+                  className={INPUT_CLASS}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--ink-soft)]">
+                  Target deadline
+                </label>
+                <input
+                  type="date"
+                  value={metaForm.targetDeadline}
+                  onChange={(e) => setMetaForm((f) => ({ ...f, targetDeadline: e.target.value }))}
+                  className={INPUT_CLASS}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--ink-soft)]">
+                  Fallback venue (cascade)
+                </label>
+                <input
+                  value={metaForm.fallbackVenueName}
+                  onChange={(e) => setMetaForm((f) => ({ ...f, fallbackVenueName: e.target.value }))}
+                  placeholder="e.g. IEEE TGRS"
+                  className={INPUT_CLASS}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--ink-soft)]">
+                  Co-authors
+                </label>
+                <input
+                  value={metaForm.coAuthors}
+                  onChange={(e) => setMetaForm((f) => ({ ...f, coAuthors: e.target.value }))}
+                  placeholder="Comma-separated co-authors"
+                  className={INPUT_CLASS}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--ink-soft)]">
+                  Manuscript URL (Overleaf / Docs)
+                </label>
+                <input
+                  type="url"
+                  value={metaForm.manuscriptUrl}
+                  onChange={(e) => setMetaForm((f) => ({ ...f, manuscriptUrl: e.target.value }))}
+                  placeholder="https://overleaf.com/..."
+                  className={INPUT_CLASS}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--ink-soft)]">
+                  Code / dataset repository URL
+                </label>
+                <input
+                  type="url"
+                  value={metaForm.repositoryUrl}
+                  onChange={(e) => setMetaForm((f) => ({ ...f, repositoryUrl: e.target.value }))}
+                  placeholder="https://github.com/..."
+                  className={INPUT_CLASS}
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-[var(--ink-soft)]">
+                  Submission notes
+                </label>
+                <textarea
+                  rows={2}
+                  value={metaForm.notes}
+                  onChange={(e) => setMetaForm((f) => ({ ...f, notes: e.target.value }))}
+                  placeholder="Funding codes, IRB numbers, editor contact notes..."
+                  className={`${INPUT_CLASS} resize-y`}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <PillButton variant="ghost" withIcon={false} onClick={() => setEditingMeta(false)}>
+                Cancel
+              </PillButton>
+              <PillButton variant="accent" withIcon={false} disabled={saving} onClick={handleSaveMeta}>
+                {saving ? "Saving..." : "Save dossier changes"}
+              </PillButton>
+            </div>
+          </div>
+        )}
+
+        {/* Progress Bar */}
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--paper-deep)]">
           <div
             className="h-full rounded-full transition-[width] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)]"
@@ -1558,158 +4064,272 @@ function SubmissionPlanCard({
           />
         </div>
 
-        {/* Interactive 7-milestone roadmap */}
+        {/* Milestones List with Inline Due-Date Editing + Add Custom Milestone */}
         <div>
-          <h4 className="!text-sm font-semibold text-[var(--ink)]">7-milestone roadmap</h4>
-          <ol className="mt-3 space-y-2">
-            {plan.milestones.map((m) => (
-              <li key={m.id}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="!text-sm font-semibold text-[var(--ink)]">
+              Milestone schedule ({plan.milestones.length})
+            </h4>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleRebalance}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ink-soft)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+              >
+                <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
+                <span>Rebalance dates</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddingMilestone((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3 py-1 text-[11px] font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
+              >
+                <Plus className="h-3 w-3" strokeWidth={2} />
+                <span>Add custom milestone</span>
+              </button>
+            </div>
+          </div>
+
+          {addingMilestone && (
+            <form
+              onSubmit={handleAddMilestone}
+              className="mt-3 grid gap-3 rounded-2xl border border-[var(--rule-strong)] bg-[var(--paper-deep)]/65 p-4 sm:grid-cols-12"
+            >
+              <div className="sm:col-span-3">
+                <label className="block text-[11px] font-semibold text-[var(--ink-soft)]">Phase</label>
+                <input
+                  value={newMilestone.phase}
+                  onChange={(e) => setNewMilestone((m) => ({ ...m, phase: e.target.value }))}
+                  placeholder="e.g. IRB / Data"
+                  className={INPUT_CLASS}
+                />
+              </div>
+              <div className="sm:col-span-5">
+                <label className="block text-[11px] font-semibold text-[var(--ink-soft)]">
+                  Milestone title
+                </label>
+                <input
+                  value={newMilestone.title}
+                  onChange={(e) => setNewMilestone((m) => ({ ...m, title: e.target.value }))}
+                  placeholder="e.g. Archive anonymized replication dataset"
+                  className={INPUT_CLASS}
+                />
+              </div>
+              <div className="sm:col-span-4">
+                <label className="block text-[11px] font-semibold text-[var(--ink-soft)]">Due date</label>
+                <input
+                  type="date"
+                  value={newMilestone.dueDate}
+                  onChange={(e) => setNewMilestone((m) => ({ ...m, dueDate: e.target.value }))}
+                  className={INPUT_CLASS}
+                />
+              </div>
+              <div className="sm:col-span-9">
+                <input
+                  value={newMilestone.tips}
+                  onChange={(e) => setNewMilestone((m) => ({ ...m, tips: e.target.value }))}
+                  placeholder="Optional guidance note..."
+                  className={INPUT_CLASS}
+                />
+              </div>
+              <div className="flex items-end justify-end gap-2 sm:col-span-3">
                 <button
                   type="button"
-                  disabled={saving}
-                  onClick={() => onToggleMilestone(m.id)}
-                  className={`flex w-full items-start gap-3.5 rounded-2xl p-3.5 text-left transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
-                    m.completed
-                      ? "bg-[var(--paper-deep)]/50 opacity-75"
-                      : "bg-[var(--paper)] ring-1 ring-[var(--rule)] hover:ring-[var(--rule-strong)]"
-                  }`}
+                  onClick={() => setAddingMilestone(false)}
+                  className="rounded-full px-3 py-2 text-xs font-semibold text-[var(--ink-soft)] hover:text-[var(--ink)]"
                 >
-                  <span
-                    className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors duration-300 ${
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="rounded-full bg-[var(--oxford)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90"
+                >
+                  Add
+                </button>
+              </div>
+            </form>
+          )}
+
+          <ol className="mt-3 space-y-2">
+            {plan.milestones.map((m) => (
+              <li
+                key={m.id}
+                className={`flex flex-col gap-3 rounded-2xl p-3.5 transition-all sm:flex-row sm:items-start sm:justify-between ${
+                  m.completed
+                    ? "bg-[var(--paper-deep)]/50 opacity-80"
+                    : "bg-[var(--paper)] ring-1 ring-[var(--rule)]"
+                }`}
+              >
+                <div className="flex min-w-0 flex-1 items-start gap-3">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => {
+                      const next = plan.milestones.map((item) =>
+                        item.id === m.id ? { ...item, completed: !item.completed } : item
+                      );
+                      onUpdate({ milestones: next });
+                    }}
+                    aria-label={`Mark ${m.title} ${m.completed ? "incomplete" : "complete"}`}
+                    className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
                       m.completed
-                        ? "border-[var(--moss)] bg-[var(--moss)] text-[var(--paper)]"
-                        : "border-[var(--rule-strong)] bg-[var(--paper-raised)]"
+                        ? "border-[var(--moss)] bg-[var(--moss)] text-white"
+                        : "border-[var(--rule-strong)] bg-[var(--paper-raised)] hover:border-[var(--oxford)]"
                     }`}
-                    aria-hidden="true"
                   >
                     {m.completed && <Check className="h-3 w-3" strokeWidth={2.5} />}
-                  </span>
+                  </button>
+
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className={`text-sm font-semibold text-[var(--ink)] ${m.completed ? "line-through" : ""}`}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-[var(--paper-deep)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--oxford)]">
+                        {m.phase}
+                      </span>
+                      <span
+                        className={`text-sm font-semibold text-[var(--ink)] ${
+                          m.completed ? "line-through text-[var(--ink-soft)]" : ""
+                        }`}
+                      >
                         {m.title}
                       </span>
-                      <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium tabular text-[var(--ink-soft)]">
-                        {m.phase} · {fmtDate(m.dueDate)}
-                      </span>
                     </div>
-                    <p className="mt-1 !text-xs text-[var(--ink-soft)]">{m.tips}</p>
+                    {m.tips && <p className="mt-1 !text-xs text-[var(--ink-soft)]">{m.tips}</p>}
                   </div>
-                </button>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2 pl-8 sm:pl-0">
+                  <input
+                    type="date"
+                    aria-label={`Due date for ${m.title}`}
+                    value={m.dueDate ? m.dueDate.slice(0, 10) : ""}
+                    disabled={saving}
+                    onChange={(e) => {
+                      const nextDate = e.target.value;
+                      if (!nextDate) return;
+                      const next = plan.milestones.map((item) =>
+                        item.id === m.id ? { ...item, dueDate: nextDate } : item
+                      );
+                      onUpdate({ milestones: next });
+                    }}
+                    className="rounded-lg border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-2.5 py-1 font-mono text-[11px] tabular-nums text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
+                  />
+                  {plan.milestones.length > 1 && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() =>
+                        onUpdate(
+                          { milestones: plan.milestones.filter((item) => item.id !== m.id) },
+                          "Removed milestone."
+                        )
+                      }
+                      aria-label={`Remove milestone ${m.title}`}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--ink-faint)] hover:bg-[var(--paper-deep)] hover:text-[var(--oxblood)]"
+                    >
+                      <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </button>
+                  )}
+                </div>
               </li>
             ))}
           </ol>
         </div>
 
-        {/* Collapsible pre-submission checklist */}
-        {plan.checklist.length > 0 && (
-          <details className="group rounded-2xl bg-[var(--paper-deep)]/55 px-4 py-3.5 ring-1 ring-[var(--rule)]">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-[var(--ink)]">
-              <span className="inline-flex items-center gap-2">
-                <ListChecks className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
-                <span>Pre-submission checklist</span>
-                <span className="rounded-full bg-[var(--paper-raised)] px-2.5 py-0.5 text-[11px] font-semibold tabular text-[var(--ink-soft)]">
-                  {checkedCount} of {plan.checklist.length} checked
-                </span>
+        {/* Pre-Submission Checklist + Add Custom Item */}
+        <details open className="group rounded-2xl bg-[var(--paper-deep)]/55 px-4 py-3.5 ring-1 ring-[var(--rule)]">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-[var(--ink)]">
+            <span className="inline-flex items-center gap-2">
+              <ListChecks className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+              <span>Pre-submission checklist</span>
+              <span className="rounded-full bg-[var(--paper-raised)] px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[var(--ink-soft)]">
+                {checkedCount}/{plan.checklist.length}
               </span>
-              <ChevronDown
-                className="h-4 w-4 text-[var(--ink-faint)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] group-open:rotate-180"
-                aria-hidden="true"
-              />
-            </summary>
+            </span>
+            <ChevronDown
+              className="h-4 w-4 text-[var(--ink-faint)] transition-transform duration-200 group-open:rotate-180"
+              aria-hidden="true"
+            />
+          </summary>
 
-            <ul className="mt-3.5 space-y-2 border-t border-[var(--rule)] pt-3.5">
+          <div className="mt-3.5 space-y-2.5 border-t border-[var(--rule)] pt-3.5">
+            <ul className="space-y-2">
               {plan.checklist.map((item) => (
-                <li key={item.id}>
+                <li
+                  key={item.id}
+                  className="flex items-start justify-between gap-2 rounded-xl bg-[var(--paper-raised)] p-2.5"
+                >
                   <button
                     type="button"
                     disabled={saving}
-                    onClick={() => onToggleChecklist(item.id)}
-                    className="flex w-full items-start gap-3 rounded-xl bg-[var(--paper-raised)] p-3 text-left transition-colors hover:bg-[var(--paper)]"
+                    onClick={() => {
+                      const next = plan.checklist.map((c) =>
+                        c.id === item.id ? { ...c, checked: !c.checked } : c
+                      );
+                      onUpdate({ checklist: next });
+                    }}
+                    className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
                   >
                     <span
                       className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
                         item.checked
-                          ? "border-[var(--moss)] bg-[var(--moss)] text-[var(--paper)]"
+                          ? "border-[var(--moss)] bg-[var(--moss)] text-white"
                           : "border-[var(--rule-strong)] bg-[var(--paper)]"
                       }`}
                       aria-hidden="true"
                     >
                       {item.checked && <Check className="h-2.5 w-2.5" strokeWidth={2.5} />}
                     </span>
-                    <span className={`text-xs leading-relaxed ${item.checked ? "text-[var(--ink-faint)] line-through" : "text-[var(--ink)]"}`}>
+                    <span
+                      className={`text-xs leading-relaxed ${
+                        item.checked ? "text-[var(--ink-faint)] line-through" : "text-[var(--ink)]"
+                      }`}
+                    >
                       {item.label}
                     </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      onUpdate({ checklist: plan.checklist.filter((c) => c.id !== item.id) })
+                    }
+                    aria-label={`Remove check ${item.label}`}
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-faint)] hover:text-[var(--oxblood)]"
+                  >
+                    <X className="h-3 w-3" strokeWidth={1.75} />
                   </button>
                 </li>
               ))}
             </ul>
-          </details>
+
+            <form onSubmit={handleAddCheck} className="flex flex-col gap-2 pt-1 sm:flex-row">
+              <input
+                value={newCheckLabel}
+                onChange={(e) => setNewCheckLabel(e.target.value)}
+                placeholder="Add a custom pre-submission check..."
+                className="min-h-9 flex-1 rounded-xl border border-[var(--rule-strong)] bg-[var(--paper)] px-3 text-xs text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none focus:border-[var(--oxford)]"
+              />
+              <button
+                type="submit"
+                disabled={saving || !newCheckLabel.trim()}
+                className="inline-flex min-h-9 items-center justify-center gap-1 rounded-xl bg-[var(--oxford)] px-4 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                <span>Add check</span>
+              </button>
+            </form>
+          </div>
+        </details>
+
+        {plan.notes?.trim() && (
+          <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] px-4 py-3 text-xs leading-relaxed text-[var(--ink-soft)]">
+            <span className="font-semibold text-[var(--ink)]">Notes: </span>
+            {plan.notes}
+          </div>
         )}
       </article>
     </BezelCard>
   );
-}
-
-/** Safe, lightweight Markdown block renderer (no innerHTML) for Writing Toolkit output. */
-function SafeMarkdownView({ markdown }: { markdown: string }) {
-  const lines = markdown.split(/\r?\n/);
-  return (
-    <div className="space-y-3 text-sm leading-relaxed text-[var(--ink)]">
-      {lines.map((rawLine, idx) => {
-        const line = rawLine.trim();
-        if (!line) return <div key={idx} className="h-1" />;
-        if (line.startsWith("## ")) {
-          return (
-            <h3 key={idx} className="pt-2 !text-lg font-semibold text-[var(--ink)]">
-              {renderInlineBold(line.slice(3))}
-            </h3>
-          );
-        }
-        if (line.startsWith("### ")) {
-          return (
-            <h4 key={idx} className="pt-2 !text-base font-semibold text-[var(--oxford)]">
-              {renderInlineBold(line.slice(4))}
-            </h4>
-          );
-        }
-        if (line.startsWith("- ") || line.startsWith("* ")) {
-          return (
-            <div key={idx} className="flex items-start gap-2.5 pl-1 text-sm text-[var(--ink-soft)]">
-              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--oxford)]" aria-hidden="true" />
-              <span>{renderInlineBold(line.slice(2))}</span>
-            </div>
-          );
-        }
-        if (/^\d+\.\s+/.test(line)) {
-          const match = line.match(/^(\d+\.)\s+(.*)$/);
-          return (
-            <div key={idx} className="flex items-start gap-2.5 pl-1 text-sm text-[var(--ink-soft)]">
-              <span className="text-xs font-semibold tabular text-[var(--oxford)]">{match?.[1]}</span>
-              <span>{renderInlineBold(match?.[2] ?? line)}</span>
-            </div>
-          );
-        }
-        return (
-          <p key={idx} className="!text-sm leading-relaxed text-[var(--ink-soft)]">
-            {renderInlineBold(line)}
-          </p>
-        );
-      })}
-    </div>
-  );
-}
-
-function renderInlineBold(text: string): React.ReactNode {
-  const parts = text.split(/(\*\*[^*]+\*\*)/g);
-  return parts.map((part, i) => {
-    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
-      return (
-        <strong key={i} className="font-semibold text-[var(--ink)]">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    return <span key={i}>{part}</span>;
-  });
 }
