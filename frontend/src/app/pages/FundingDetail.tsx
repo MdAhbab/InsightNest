@@ -876,11 +876,11 @@ export default function FundingDetail() {
       {fundModalOpen && (
         <div
           className="fixed inset-0 z-[90] flex items-center justify-center p-4 sm:p-6"
-          style={{ background: "color-mix(in srgb, var(--ink) 70%, transparent)" }}
+          style={{ background: "rgba(11, 17, 27, 0.72)" }}
           onClick={() => setFundModalOpen(false)}
         >
           <div
-            className="w-full max-w-lg border border-[var(--rule-strong)] bg-[var(--paper)] overflow-hidden"
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto border border-[var(--rule-strong)] bg-[var(--paper)]"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}
@@ -1170,10 +1170,12 @@ export default function FundingDetail() {
                     <a
                       href="#/funding"
                       onClick={() => setFundModalOpen(false)}
-                      className="btn-ink btn-ghost inline-flex items-center gap-1.5"
+                      className="btn-ink btn-ghost"
                     >
-                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>All Campaigns</span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                        All Campaigns
+                      </span>
                     </a>
                   </div>
                 </div>
