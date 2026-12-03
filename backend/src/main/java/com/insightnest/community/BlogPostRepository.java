@@ -9,11 +9,11 @@ import java.util.Optional;
 public interface BlogPostRepository extends JpaRepository<BlogPost, Long> {
 
     @Override
-    @EntityGraph(attributePaths = {"author"})
+    @EntityGraph(attributePaths = {"author"}, type = EntityGraph.EntityGraphType.LOAD)
     List<BlogPost> findAll();
 
     @Override
-    @EntityGraph(attributePaths = {"author"})
+    @EntityGraph(attributePaths = {"author"}, type = EntityGraph.EntityGraphType.LOAD)
     Optional<BlogPost> findById(Long id);
 
     long countByAuthorId(Long authorId);

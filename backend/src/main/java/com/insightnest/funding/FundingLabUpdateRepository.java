@@ -7,7 +7,7 @@ import java.util.List;
 
 public interface FundingLabUpdateRepository extends JpaRepository<FundingLabUpdate, Long> {
 
-    @EntityGraph(attributePaths = {"author"})
+    @EntityGraph(attributePaths = {"author"}, type = EntityGraph.EntityGraphType.LOAD)
     List<FundingLabUpdate> findByCampaignIdOrderByCreatedAtDesc(Long campaignId);
 
     long countByCampaignId(Long campaignId);

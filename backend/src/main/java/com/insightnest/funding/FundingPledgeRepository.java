@@ -7,10 +7,10 @@ import java.util.List;
 
 public interface FundingPledgeRepository extends JpaRepository<FundingPledge, Long> {
 
-    @EntityGraph(attributePaths = {"funder"})
+    @EntityGraph(attributePaths = {"funder"}, type = EntityGraph.EntityGraphType.LOAD)
     List<FundingPledge> findTop20ByCampaignIdOrderByCreatedAtDesc(Long campaignId);
 
-    @EntityGraph(attributePaths = {"campaign", "campaign.researcher"})
+    @EntityGraph(attributePaths = {"campaign", "campaign.researcher"}, type = EntityGraph.EntityGraphType.LOAD)
     List<FundingPledge> findByFunderIdOrderByCreatedAtDesc(Long funderId);
 
     long countByCampaignId(Long campaignId);

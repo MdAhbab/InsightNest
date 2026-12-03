@@ -9,10 +9,10 @@ import java.util.Optional;
 public interface FundingCampaignRepository extends JpaRepository<FundingCampaign, Long> {
 
     @Override
-    @EntityGraph(attributePaths = {"researcher", "linkedProject"})
+    @EntityGraph(attributePaths = {"researcher", "linkedProject"}, type = EntityGraph.EntityGraphType.LOAD)
     List<FundingCampaign> findAll();
 
     @Override
-    @EntityGraph(attributePaths = {"researcher", "linkedProject"})
+    @EntityGraph(attributePaths = {"researcher", "linkedProject"}, type = EntityGraph.EntityGraphType.LOAD)
     Optional<FundingCampaign> findById(Long id);
 }
