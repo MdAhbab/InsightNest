@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
 import {
-  ArrowRight,
-  Award,
   CheckCircle2,
-  Clock,
   Lock,
   Plus,
   Search,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   Users,
   Wallet,
@@ -27,9 +24,14 @@ import {
   fundingListCampaigns,
   fundingMyPortfolio,
   fundingTypeLabel,
-  tierLabel,
 } from "../api/fundingApi";
 import { ActionDrawer, DField, DGrid, DSection } from "../components/ActionDrawer";
+import {
+  BezelCard,
+  CleanEmptyState,
+  PillButton,
+  PillLink,
+} from "../components/DesignPrimitives";
 import { PageIntro } from "../components/PageIntro";
 import { useToast } from "../components/Toast";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
@@ -47,6 +49,24 @@ const FIELDS = [
   "Social Sciences",
 ];
 
+function tierDisplay(tier: DisclosureTier): string {
+  switch (tier) {
+    case "OPEN_SCIENCE":
+      return "Open Science";
+    case "VERIFIED":
+      return "Verified";
+    case "STRUCTURED":
+      return "Structured";
+    default:
+      return "Basic";
+  }
+}
+
+function tierColor(tier: DisclosureTier): string {
+  if (tier === "OPEN_SCIENCE") return "var(--moss)";
+  return "var(--oxford)";
+}
+
 function computePreviewDisclosure(draft: {
   publicSummary: string;
   budgetItems: BudgetItemDto[];
@@ -59,13 +79,13 @@ function computePreviewDisclosure(draft: {
   const validBudgets = draft.budgetItems.filter((b) => b.category.trim() && Number(b.amountUsd) > 0);
   const validMilestones = draft.milestones.filter((m) => m.title.trim());
   const items = [
-    { label: "L1 · Public Research Summary", pts: 25, ok: draft.publicSummary.trim().length > 0 },
-    { label: "L2a · Itemized Budget", pts: 15, ok: validBudgets.length > 0 },
-    { label: "L2b · Milestone Roadmap", pts: 10, ok: validMilestones.length > 0 },
-    { label: "L3a · Experimental Methodology", pts: 15, ok: draft.methodologyDisclosure.trim().length > 0 },
-    { label: "L3b · Ethics & Risk Analysis", pts: 10, ok: draft.ethicsAndRisksDisclosure.trim().length > 0 },
-    { label: "L4a · Preliminary Findings", pts: 15, ok: draft.preliminaryFindings.trim().length > 0 },
-    { label: "L4b · Open Code / Data Repo", pts: 10, ok: draft.dataRepoUrl.trim().length > 0 },
+    { label: "Public research summary", pts: 25, ok: draft.publicSummary.trim().length > 0 },
+    { label: "Itemized budget", pts: 15, ok: validBudgets.length > 0 },
+    { label: "Milestone roadmap", pts: 10, ok: validMilestones.length > 0 },
+    { label: "Experimental methodology", pts: 15, ok: draft.methodologyDisclosure.trim().length > 0 },
+    { label: "Ethics & risk analysis", pts: 10, ok: draft.ethicsAndRisksDisclosure.trim().length > 0 },
+    { label: "Preliminary findings", pts: 15, ok: draft.preliminaryFindings.trim().length > 0 },
+    { label: "Open code or data repo", pts: 10, ok: draft.dataRepoUrl.trim().length > 0 },
   ];
   const score = items.reduce((acc, item) => acc + (item.ok ? item.pts : 0), 0);
   const tier: DisclosureTier =
@@ -73,22 +93,10 @@ function computePreviewDisclosure(draft: {
   return { score, tier, items };
 }
 
-function tierColor(tier: DisclosureTier): string {
-  switch (tier) {
-    case "OPEN_SCIENCE":
-      return "var(--moss)";
-    case "VERIFIED":
-      return "var(--oxford)";
-    case "STRUCTURED":
-      return "var(--gold)";
-    default:
-      return "var(--ink-soft)";
-  }
-}
-
 export default function Funding() {
   const { session } = useSession();
   const toast = useToast();
+  const reduceMotion = useReducedMotion();
 
   const [tab, setTab] = useState<"explore" | "portfolio">("explore");
   const [query, setQuery] = useState("");
@@ -121,12 +129,24 @@ export default function Funding() {
   });
   const [publicSummary, setPublicSummary] = useState("");
   const [budgetItems, setBudgetItems] = useState<BudgetItemDto[]>([
-    { category: "Lab Consumables & Equipment", amountUsd: 5000, rationale: "Core instruments and assays" },
-    { category: "Student Research Fellowships", amountUsd: 4000, rationale: "Graduate assistant stipends" },
+    { category: "Lab consumables & equipment", amountUsd: 5000, rationale: "Core instruments and assays" },
+    { category: "Student research fellowships", amountUsd: 4000, rationale: "Graduate assistant stipends" },
   ]);
   const [milestones, setMilestones] = useState<MilestoneItemDto[]>([
-    { phase: "Phase 1", title: "Pilot Calibration & Protocol Lock", targetAmountUsd: 5000, deliverable: "Bench validation report", completed: false },
-    { phase: "Phase 2", title: "Open Dataset & Verification Paper", targetAmountUsd: 12000, deliverable: "Public repository + preprint", completed: false },
+    {
+      phase: "Phase 1",
+      title: "Pilot calibration & protocol lock",
+      targetAmountUsd: 5000,
+      deliverable: "Bench validation report",
+      completed: false,
+    },
+    {
+      phase: "Phase 2",
+      title: "Open dataset & verification paper",
+      targetAmountUsd: 12000,
+      deliverable: "Public repository and preprint",
+      completed: false,
+    },
   ]);
   const [methodologyDisclosure, setMethodologyDisclosure] = useState("");
   const [ethicsAndRisksDisclosure, setEthicsAndRisksDisclosure] = useState("");
@@ -172,7 +192,7 @@ export default function Funding() {
       const data = await fundingMyPortfolio();
       setPortfolio(data);
     } catch (e) {
-      setPortfolioError(e instanceof ApiError ? e.message : "Could not load your funded portfolio.");
+      setPortfolioError(e instanceof ApiError ? e.message : "Could not load your backed projects.");
     } finally {
       setPortfolioLoading(false);
     }
@@ -190,8 +210,7 @@ export default function Funding() {
       campaigns.length > 0
         ? Math.round(campaigns.reduce((sum, c) => sum + c.disclosureScore, 0) / campaigns.length)
         : 0;
-    const openScienceCount = campaigns.filter((c) => c.disclosureScore >= 90).length;
-    return { totalRaised, avgScore, openScienceCount };
+    return { totalRaised, avgScore };
   }, [campaigns]);
 
   const preview = useMemo(
@@ -205,8 +224,18 @@ export default function Funding() {
         preliminaryFindings,
         dataRepoUrl,
       }),
-    [publicSummary, budgetItems, milestones, methodologyDisclosure, ethicsAndRisksDisclosure, preliminaryFindings, dataRepoUrl]
+    [
+      publicSummary,
+      budgetItems,
+      milestones,
+      methodologyDisclosure,
+      ethicsAndRisksDisclosure,
+      preliminaryFindings,
+      dataRepoUrl,
+    ]
   );
+
+  const hasActiveFilters = query.trim().length > 0 || field !== "ALL" || minDisclosure > 0 || sort !== "disclosure";
 
   const resetFilters = () => {
     setQuery("");
@@ -245,7 +274,7 @@ export default function Funding() {
         dataRepoUrl: dataRepoUrl.trim() || undefined,
         ndaRequiredForDeepDetails: ndaRequired,
       });
-      toast(`Campaign published · ${created.disclosureScore}% ${tierLabel(created.disclosureTier)}`, "ok");
+      toast(`Campaign published with ${created.disclosureScore}% ${tierDisplay(created.disclosureTier)} disclosure`, "ok");
       setPitchOpen(false);
       setTitle("");
       setTagline("");
@@ -264,436 +293,462 @@ export default function Funding() {
     }
   };
 
+  const minTierHint =
+    minDisclosure >= 90
+      ? "Open Science"
+      : minDisclosure >= 70
+      ? "Verified+"
+      : minDisclosure >= 40
+      ? "Structured+"
+      : "All tiers";
+
   return (
     <main className="pb-24">
       <PageIntro
         index="05"
-        kicker="DISCLOSURE-DRIVEN RESEARCH FUNDING"
-        title={
-          <>
-            Fund science where the <em>evidence is open.</em>
-          </>
+        kicker="Research funding"
+        title="Fund science where the evidence is open."
+        lede="Back university labs through transparent micro-grants, milestone tranches, and lab sponsorships. Compare 4-level scientific disclosure scores or unlock NDA-protected dossiers."
+        meta={
+          loading
+            ? "Loading campaigns..."
+            : `${campaigns.length} campaigns · ${fmtMoney(stats.totalRaised, "USD")} committed · Avg ${stats.avgScore}% disclosed`
         }
-        lede="Back university labs through transparent micro-grants, milestone tranches, and lab sponsorships. Every campaign carries an automated 4-level scientific disclosure score — or a 1-click NDA technical dossier for IP-sensitive breakthroughs."
-        meta={loading ? "INDEXING…" : `${campaigns.length} CAMPAIGNS · AVG ${stats.avgScore}% DISCLOSED`}
       />
 
-      {/* Top action & tab bar */}
-      <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-[var(--rule)]">
-          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Funding views">
+      {/* Compact segmented tab bar & single pitch CTA */}
+      <section className="max-w-[1280px] mx-auto px-4 sm:px-6 md:px-10">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div
+            role="tablist"
+            aria-label="Funding views"
+            className="inline-flex flex-wrap items-center gap-1 rounded-full bg-[var(--paper-deep)] p-1.5"
+          >
             <button
+              type="button"
               role="tab"
               aria-selected={tab === "explore"}
               onClick={() => setTab("explore")}
-              className="px-4 py-2.5 text-xs mono border transition-colors"
-              style={{
-                borderColor: tab === "explore" ? "var(--ink)" : "var(--rule-strong)",
-                background: tab === "explore" ? "var(--ink)" : "var(--paper-raised)",
-                color: tab === "explore" ? "var(--paper)" : "var(--ink-soft)",
-              }}
+              className={`rounded-full px-4 py-2 text-sm font-semibold transition-all duration-300 whitespace-nowrap ${
+                tab === "explore"
+                  ? "bg-[var(--paper-raised)] text-[var(--ink)] shadow-sm ring-1 ring-[var(--rule)]"
+                  : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+              }`}
+              style={{ transitionTimingFunction: "var(--ease-fluid)" }}
             >
-              EXPLORE CAMPAIGNS ({campaigns.length})
+              Open campaigns
+              {!loading && (
+                <span className="ml-2 text-xs tabular text-[var(--ink-soft)]">{campaigns.length}</span>
+              )}
             </button>
             <button
+              type="button"
               role="tab"
               aria-selected={tab === "portfolio"}
               onClick={() => setTab("portfolio")}
-              className="px-4 py-2.5 text-xs mono border inline-flex items-center gap-2 transition-colors"
-              style={{
-                borderColor: tab === "portfolio" ? "var(--ink)" : "var(--rule-strong)",
-                background: tab === "portfolio" ? "var(--ink)" : "var(--paper-raised)",
-                color: tab === "portfolio" ? "var(--paper)" : "var(--ink-soft)",
-              }}
+              className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition-all duration-300 whitespace-nowrap ${
+                tab === "portfolio"
+                  ? "bg-[var(--paper-raised)] text-[var(--ink)] shadow-sm ring-1 ring-[var(--rule)]"
+                  : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+              }`}
+              style={{ transitionTimingFunction: "var(--ease-fluid)" }}
             >
-              <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
-              MY FUNDED PORTFOLIO
+              <Wallet className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              My backed projects
             </button>
           </div>
 
           <div className="flex items-center gap-3">
             {canPitch ? (
-              <button onClick={() => setPitchOpen(true)} className="btn-ink btn-gold">
-                <span className="inline-flex items-center gap-2">
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  Pitch a Research Campaign
+              <PillButton variant="accent" onClick={() => setPitchOpen(true)}>
+                <span className="inline-flex items-center gap-1.5">
+                  <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                  Pitch campaign
                 </span>
-              </button>
+              </PillButton>
             ) : !session.signedIn ? (
-              <a href="#/login?next=/funding" className="btn-ink btn-gold">
-                <span>Sign in to pitch or fund</span>
-              </a>
+              <PillLink href="#/login?next=/funding" variant="accent">
+                Sign in to pitch
+              </PillLink>
             ) : (
-              <span className="mono text-[11px]" style={{ color: "var(--ink-soft)" }}>
-                SIGNED IN AS {session.name.toUpperCase()} · READY TO BACK CAMPAIGNS
+              <span className="rounded-full bg-[var(--paper-deep)] px-3.5 py-2 text-xs font-medium text-[var(--ink-soft)]">
+                Signed in as {session.name}
               </span>
             )}
           </div>
         </div>
 
-        {/* Summary KPI Strip */}
-        <div className="mt-6 grid grid-cols-2 lg:grid-cols-4 gap-px border border-[var(--rule)] bg-[var(--rule)]">
-          {[
-            { label: "Active & Funded Campaigns", value: loading ? "…" : String(campaigns.length) },
-            { label: "Avg Disclosure Score", value: loading ? "…" : `${stats.avgScore}%` },
-            { label: "Total Committed Funding", value: loading ? "…" : fmtMoney(stats.totalRaised, "USD") },
-            { label: "Open Science Tier (90%+)", value: loading ? "…" : String(stats.openScienceCount) },
-          ].map((item) => (
-            <div key={item.label} className="bg-[var(--paper-raised)] p-5">
-              <div className="serif text-2xl sm:text-3xl tabular" style={{ color: "var(--ink)" }}>
-                {item.value}
-              </div>
-              <div className="mt-1 text-xs" style={{ color: "var(--ink-soft)" }}>
-                {item.label}
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
+        {tab === "explore" ? (
+          <div className="mt-6">
+            {/* Compact Filter Toolbar */}
+            <BezelCard innerClassName="p-4 sm:p-5">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+                <div className="md:col-span-5">
+                  <label htmlFor="funding-search" className="sr-only">
+                    Search campaigns, labs, or investigators
+                  </label>
+                  <div className="flex items-center gap-2.5 rounded-xl bg-[var(--paper-deep)] px-3.5 min-h-11 focus-within:ring-2 focus-within:ring-[var(--oxford)]">
+                    <Search className="h-4 w-4 shrink-0 text-[var(--ink-soft)]" strokeWidth={1.75} aria-hidden="true" />
+                    <input
+                      id="funding-search"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Search campaigns, labs, or investigators..."
+                      className="w-full min-w-0 bg-transparent py-2 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none"
+                    />
+                  </div>
+                </div>
 
-      {tab === "explore" ? (
-        <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 mt-8">
-          {/* Filter Controls Bar */}
-          <div className="border border-[var(--rule)] bg-[var(--paper-raised)] p-5 space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-              {/* Search */}
-              <div className="md:col-span-5">
-                <label className="mono block mb-2" htmlFor="funding-search">
-                  Search campaigns, labs, or investigators
-                </label>
-                <div className="flex items-center gap-2.5 border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 min-h-11">
-                  <Search className="h-4 w-4 shrink-0 text-[var(--ink-soft)]" aria-hidden="true" />
+                <div className="md:col-span-3">
+                  <label htmlFor="funding-field" className="sr-only">
+                    Research field
+                  </label>
+                  <select
+                    id="funding-field"
+                    value={field}
+                    onChange={(e) => setField(e.target.value)}
+                    className="w-full min-h-11 rounded-xl bg-[var(--paper-deep)] px-3.5 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--oxford)]"
+                  >
+                    {FIELDS.map((f) => (
+                      <option key={f} value={f}>
+                        {f === "ALL" ? "All research fields" : f}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="md:col-span-4">
+                  <label htmlFor="funding-sort" className="sr-only">
+                    Sort campaigns
+                  </label>
+                  <select
+                    id="funding-sort"
+                    value={sort}
+                    onChange={(e) => setSort(e.target.value as FundingSort)}
+                    className="w-full min-h-11 rounded-xl bg-[var(--paper-deep)] px-3.5 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--oxford)]"
+                  >
+                    <option value="disclosure">Sort: Highest disclosure</option>
+                    <option value="raised">Sort: Most funded</option>
+                    <option value="deadline">Sort: Soonest deadline</option>
+                    <option value="newest">Sort: Newest proposals</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Compact Min Disclosure Slider Row */}
+              <div className="mt-4 pt-3.5 border-t border-[var(--rule)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <SlidersHorizontal className="h-4 w-4 text-[var(--oxford)] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <label htmlFor="min-disclosure-slider" className="text-xs font-semibold text-[var(--ink)] whitespace-nowrap">
+                    Min disclosure
+                  </label>
+                  <span
+                    className="rounded-full px-2.5 py-0.5 text-xs font-semibold tabular whitespace-nowrap"
+                    style={{
+                      background: "color-mix(in srgb, var(--oxford) 11%, transparent)",
+                      color: "var(--oxford)",
+                    }}
+                  >
+                    {minDisclosure}%+ · {minTierHint}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-3 flex-1 sm:max-w-md">
+                  <span className="text-xs tabular text-[var(--ink-soft)]">0%</span>
                   <input
-                    id="funding-search"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="e.g. flood sensors, arsenic filter, Bangla NLP, BUET…"
-                    className="w-full text-sm outline-none bg-transparent py-2"
+                    id="min-disclosure-slider"
+                    type="range"
+                    min={0}
+                    max={90}
+                    step={5}
+                    value={minDisclosure}
+                    onChange={(e) => setMinDisclosure(Number(e.target.value))}
+                    className="w-full accent-[var(--oxford)] cursor-pointer"
+                  />
+                  <span className="text-xs tabular text-[var(--ink-soft)]">90%</span>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={resetFilters}
+                      className="ml-2 text-xs font-semibold text-[var(--ink-soft)] hover:text-[var(--oxford)] whitespace-nowrap transition-colors"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+            </BezelCard>
+
+            {/* 2-Column Double-Bezel Campaign Grid */}
+            <div className="mt-8">
+              {loading ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-7" role="status" aria-label="Loading campaigns">
+                  {[0, 1, 2, 3].map((i) => (
+                    <BezelCard key={i} innerClassName="p-6 sm:p-7 motion-safe:animate-pulse">
+                      <div className="flex items-center justify-between">
+                        <div className="h-4 w-28 rounded-full bg-[var(--paper-deep)]" />
+                        <div className="h-6 w-28 rounded-full bg-[var(--paper-deep)]" />
+                      </div>
+                      <div className="mt-5 h-7 w-4/5 rounded-lg bg-[var(--paper-deep)]" />
+                      <div className="mt-3 h-10 w-full rounded-lg bg-[var(--paper-deep)]" />
+                      <div className="mt-6 h-2 w-full rounded-full bg-[var(--paper-deep)]" />
+                      <div className="mt-6 flex items-center justify-between">
+                        <div className="h-4 w-24 rounded-full bg-[var(--paper-deep)]" />
+                        <div className="h-10 w-36 rounded-full bg-[var(--paper-deep)]" />
+                      </div>
+                    </BezelCard>
+                  ))}
+                </div>
+              ) : error ? (
+                <div role="alert">
+                  <CleanEmptyState
+                    title="Funding catalogue unavailable"
+                    description={error}
+                    action={
+                      <PillButton onClick={loadCampaigns} withIcon={false}>
+                        Try again
+                      </PillButton>
+                    }
                   />
                 </div>
-              </div>
-
-              {/* Field */}
-              <div className="md:col-span-3">
-                <label className="mono block mb-2" htmlFor="funding-field">
-                  Research domain
-                </label>
-                <select
-                  id="funding-field"
-                  value={field}
-                  onChange={(e) => setField(e.target.value)}
-                  className="w-full min-h-11 border border-[var(--rule-strong)] bg-[var(--paper)] px-3 text-sm"
-                >
-                  {FIELDS.map((f) => (
-                    <option key={f} value={f}>
-                      {f === "ALL" ? "All domains" : f}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Sort */}
-              <div className="md:col-span-3">
-                <label className="mono block mb-2" htmlFor="funding-sort">
-                  Sort order
-                </label>
-                <select
-                  id="funding-sort"
-                  value={sort}
-                  onChange={(e) => setSort(e.target.value as FundingSort)}
-                  className="w-full min-h-11 border border-[var(--rule-strong)] bg-[var(--paper)] px-3 text-sm"
-                >
-                  <option value="disclosure">Highest Disclosure Score</option>
-                  <option value="raised">Most Funded ($ Raised)</option>
-                  <option value="deadline">Deadline (Soonest)</option>
-                  <option value="newest">Newest Proposals</option>
-                </select>
-              </div>
-
-              {/* Reset */}
-              <div className="md:col-span-1 flex md:justify-end">
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="min-h-11 px-3 text-xs mono underline underline-offset-4"
-                  style={{ color: "var(--ink-soft)" }}
-                >
-                  Reset
-                </button>
-              </div>
-            </div>
-
-            {/* Minimum Disclosure Score Slider */}
-            <div className="pt-4 border-t border-[var(--rule)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-2.5">
-                <SlidersHorizontal className="h-4 w-4 text-[var(--gold)] shrink-0" aria-hidden="true" />
-                <label htmlFor="min-disclosure-slider" className="text-sm font-semibold">
-                  Minimum Disclosure Score:
-                </label>
-                <span
-                  className="mono px-2.5 py-1 border tabular"
-                  style={{
-                    borderColor: "var(--gold)",
-                    color: "var(--gold)",
-                    background: "color-mix(in srgb, var(--gold) 10%, transparent)",
-                  }}
-                >
-                  {minDisclosure}%+ ·{" "}
-                  {minDisclosure >= 90
-                    ? "OPEN SCIENCE"
-                    : minDisclosure >= 70
-                    ? "VERIFIED"
-                    : minDisclosure >= 40
-                    ? "STRUCTURED"
-                    : "ALL TIERS"}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-3 flex-1 max-w-md">
-                <span className="mono text-[10px]">0%</span>
-                <input
-                  id="min-disclosure-slider"
-                  type="range"
-                  min={0}
-                  max={90}
-                  step={5}
-                  value={minDisclosure}
-                  onChange={(e) => setMinDisclosure(Number(e.target.value))}
-                  className="w-full accent-[var(--gold)] cursor-pointer"
+              ) : campaigns.length === 0 ? (
+                <CleanEmptyState
+                  title="No campaigns match these filters"
+                  description="Try lowering the minimum disclosure threshold or clearing your search query to see more labs."
+                  action={
+                    <PillButton variant="accent" onClick={resetFilters} withIcon={false}>
+                      Clear filters
+                    </PillButton>
+                  }
                 />
-                <span className="mono text-[10px]">90%</span>
-              </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-7">
+                  {campaigns.map((c, idx) => (
+                    <motion.div
+                      key={c.id}
+                      initial={reduceMotion ? false : { opacity: 0, y: 14 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        duration: 0.45,
+                        delay: Math.min(idx * 0.04, 0.2),
+                        ease: [0.32, 0.72, 0, 1],
+                      }}
+                    >
+                      <CampaignCard campaign={c} />
+                    </motion.div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
-
-          {/* Campaign Cards Grid */}
+        ) : (
+          /* My Backed Projects Tab */
           <div className="mt-8">
-            {loading ? (
-              <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-                {[0, 1, 2, 3, 4, 5].map((i) => (
-                  <div
-                    key={i}
-                    className="h-[420px] border border-[var(--rule)] bg-[var(--paper-raised)] p-6 motion-safe:animate-pulse"
-                  >
-                    <div className="h-4 w-1/3 bg-[var(--paper-deep)]" />
-                    <div className="mt-4 h-7 w-4/5 bg-[var(--paper-deep)]" />
-                    <div className="mt-4 h-20 bg-[var(--paper-deep)]" />
-                    <div className="mt-6 h-12 bg-[var(--paper-deep)]" />
+            {!session.signedIn ? (
+              <CleanEmptyState
+                title="Track your backed research labs"
+                description="Sign in to view your pledges, milestone allocations, and chronological progress updates from labs you support."
+                action={
+                  <PillLink href="#/login?next=/funding" variant="accent">
+                    Sign in to view portfolio
+                  </PillLink>
+                }
+              />
+            ) : portfolioLoading ? (
+              <div className="space-y-4" role="status" aria-label="Loading portfolio">
+                <BezelCard innerClassName="p-6 sm:p-7 motion-safe:animate-pulse">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+                    {[0, 1, 2].map((i) => (
+                      <div key={i} className="space-y-2">
+                        <div className="h-3 w-24 rounded-full bg-[var(--paper-deep)]" />
+                        <div className="h-8 w-32 rounded-lg bg-[var(--paper-deep)]" />
+                      </div>
+                    ))}
                   </div>
-                ))}
+                </BezelCard>
               </div>
-            ) : error ? (
-              <div className="border border-dashed border-[var(--rule-strong)] p-10 text-center" role="alert">
-                <div className="mono" style={{ color: "var(--oxblood)" }}>
-                  CATALOGUE UNAVAILABLE
-                </div>
-                <p className="mt-3 text-sm" style={{ color: "var(--ink-soft)" }}>
-                  {error}
-                </p>
-                <button onClick={loadCampaigns} className="btn-ink mt-5">
-                  <span>Retry</span>
-                </button>
+            ) : portfolioError ? (
+              <div role="alert">
+                <CleanEmptyState
+                  title="Could not load backed projects"
+                  description={portfolioError}
+                  action={
+                    <PillButton onClick={loadPortfolio} withIcon={false}>
+                      Retry
+                    </PillButton>
+                  }
+                />
               </div>
-            ) : campaigns.length === 0 ? (
-              <div className="border border-dashed border-[var(--rule-strong)] p-12 text-center">
-                <ShieldCheck className="h-8 w-8 mx-auto text-[var(--gold)]" aria-hidden="true" />
-                <h2 className="serif mt-4 !text-2xl">No funding campaigns match these filters.</h2>
-                <p className="mt-2 text-sm" style={{ color: "var(--ink-soft)" }}>
-                  Try lowering the minimum disclosure threshold or clearing your search query.
-                </p>
-                <button onClick={resetFilters} className="btn-ink mt-6">
-                  <span>Clear filters</span>
-                </button>
-              </div>
+            ) : !portfolio || portfolio.pledges.length === 0 ? (
+              <CleanEmptyState
+                title="You have not backed a lab yet"
+                description="Explore open research campaigns with itemized budgets, milestone roadmaps, and transparent disclosure meters. Micro-grants start at $25."
+                action={
+                  <PillButton variant="accent" onClick={() => setTab("explore")}>
+                    Browse open campaigns
+                  </PillButton>
+                }
+              />
             ) : (
-              <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-                {campaigns.map((c) => (
-                  <CampaignCard key={c.id} campaign={c} />
-                ))}
+              <div className="space-y-6">
+                {/* Single cohesive portfolio summary bezel */}
+                <BezelCard innerClassName="p-0 overflow-hidden">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--rule)]">
+                    <div className="p-6">
+                      <div className="text-xs font-medium text-[var(--ink-soft)]">Total committed</div>
+                      <div className="mt-1.5 text-3xl font-bold tracking-tight tabular text-[var(--moss)]">
+                        {fmtMoney(portfolio.totalFundedUsd, "USD")}
+                      </div>
+                    </div>
+                    <div className="p-6">
+                      <div className="text-xs font-medium text-[var(--ink-soft)]">Campaigns backed</div>
+                      <div className="mt-1.5 text-3xl font-bold tracking-tight tabular text-[var(--ink)]">
+                        {portfolio.campaignsSupportedCount}
+                      </div>
+                    </div>
+                    <div className="p-6">
+                      <div className="text-xs font-medium text-[var(--ink-soft)]">Total pledges</div>
+                      <div className="mt-1.5 text-3xl font-bold tracking-tight tabular text-[var(--ink)]">
+                        {portfolio.pledgesCount}
+                      </div>
+                    </div>
+                  </div>
+                </BezelCard>
+
+                {/* Pledge Ledger */}
+                <BezelCard innerClassName="p-0 divide-y divide-[var(--rule)]">
+                  {portfolio.pledges.map((item) => (
+                    <div
+                      key={item.pledgeId}
+                      className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-5"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className="rounded-full px-2.5 py-0.5 text-xs font-semibold tabular"
+                            style={{
+                              background: `color-mix(in srgb, ${tierColor(item.disclosureTier)} 11%, transparent)`,
+                              color: tierColor(item.disclosureTier),
+                            }}
+                          >
+                            {item.disclosureScore}% disclosed
+                          </span>
+                          <span className="text-xs font-medium text-[var(--ink-soft)]">
+                            {fundingTypeLabel(item.fundingType)}
+                          </span>
+                          {item.anonymous && (
+                            <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-xs text-[var(--ink-soft)]">
+                              Anonymous
+                            </span>
+                          )}
+                        </div>
+                        <a
+                          href={`#/funding/${item.campaignId}`}
+                          className="mt-2.5 block text-lg font-bold tracking-tight text-[var(--ink)] hover:text-[var(--oxford)] transition-colors"
+                        >
+                          {item.campaignTitle}
+                        </a>
+                        <div className="mt-1 text-xs text-[var(--ink-soft)]">
+                          {item.institution ?? "University Lab"}
+                          {item.researcherName ? ` · PI ${item.researcherName}` : ""}
+                          {item.milestoneLabel ? ` · ${item.milestoneLabel}` : ""}
+                        </div>
+                        {item.note && (
+                          <p className="mt-2 text-xs italic text-[var(--ink-soft)]">
+                            &ldquo;{item.note}&rdquo;
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex md:flex-col items-center md:items-end justify-between gap-2 shrink-0">
+                        <div className="text-2xl font-bold tracking-tight tabular text-[var(--moss)]">
+                          {fmtMoney(item.amountUsd, "USD")}
+                        </div>
+                        <div className="text-xs tabular text-[var(--ink-soft)]">
+                          {item.createdAt ? fmtDate(item.createdAt) : "Recent"}
+                        </div>
+                        <PillLink href={`#/funding/${item.campaignId}`} variant="ghost" className="mt-1">
+                          View campaign
+                        </PillLink>
+                      </div>
+                    </div>
+                  ))}
+                </BezelCard>
               </div>
             )}
           </div>
-        </section>
-      ) : (
-        /* My Funded Portfolio Tab */
-        <section className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 mt-8">
-          {!session.signedIn ? (
-            <div className="border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-12 text-center">
-              <Wallet className="h-9 w-9 mx-auto text-[var(--gold)]" aria-hidden="true" />
-              <h2 className="serif mt-4 !text-2xl">Track your backed research labs.</h2>
-              <p className="mt-2 text-sm max-w-md mx-auto" style={{ color: "var(--ink-soft)" }}>
-                Sign in as a Funder, Learner, or Faculty member to view your pledges, milestone allocations, and lab progress reports.
-              </p>
-              <a href="#/login?next=/funding" className="btn-ink btn-gold mt-6 inline-flex">
-                <span>Sign in to view portfolio</span>
-              </a>
-            </div>
-          ) : portfolioLoading ? (
-            <div className="border border-[var(--rule)] bg-[var(--paper-raised)] p-10 text-center mono">
-              LOADING PORTFOLIO…
-            </div>
-          ) : portfolioError ? (
-            <div className="border border-dashed border-[var(--rule-strong)] p-10 text-center">
-              <p className="text-sm" style={{ color: "var(--oxblood)" }}>
-                {portfolioError}
-              </p>
-              <button onClick={loadPortfolio} className="btn-ink mt-4">
-                <span>Retry</span>
-              </button>
-            </div>
-          ) : !portfolio || portfolio.pledges.length === 0 ? (
-            <div className="border border-dashed border-[var(--rule-strong)] bg-[var(--paper-raised)] p-12 text-center">
-              <Sparkles className="h-8 w-8 mx-auto text-[var(--gold)]" aria-hidden="true" />
-              <h2 className="serif mt-4 !text-2xl">You haven&apos;t backed a lab yet.</h2>
-              <p className="mt-2 text-sm max-w-lg mx-auto" style={{ color: "var(--ink-soft)" }}>
-                Explore verified campaigns with itemized budgets, milestone deliverables, and transparent disclosure meters. Micro-grants start at $25.
-              </p>
-              <button onClick={() => setTab("explore")} className="btn-ink btn-gold mt-6">
-                <span>Explore disclosed campaigns</span>
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-6">
-              <div className="grid sm:grid-cols-3 gap-px border border-[var(--rule)] bg-[var(--rule)]">
-                <div className="bg-[var(--paper-raised)] p-5">
-                  <div className="mono text-[10px]">TOTAL COMMITTED</div>
-                  <div className="serif text-3xl mt-1 tabular" style={{ color: "var(--moss)" }}>
-                    {fmtMoney(portfolio.totalFundedUsd, "USD")}
-                  </div>
-                </div>
-                <div className="bg-[var(--paper-raised)] p-5">
-                  <div className="mono text-[10px]">CAMPAIGNS BACKED</div>
-                  <div className="serif text-3xl mt-1 tabular">{portfolio.campaignsSupportedCount}</div>
-                </div>
-                <div className="bg-[var(--paper-raised)] p-5">
-                  <div className="mono text-[10px]">TOTAL PLEDGES</div>
-                  <div className="serif text-3xl mt-1 tabular">{portfolio.pledgesCount}</div>
-                </div>
-              </div>
-
-              <div className="border border-[var(--rule)] bg-[var(--paper-raised)] divide-y divide-[var(--rule)]">
-                {portfolio.pledges.map((item) => (
-                  <div
-                    key={item.pledgeId}
-                    className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className="mono px-2 py-0.5 border text-[10px]"
-                          style={{ borderColor: tierColor(item.disclosureTier), color: tierColor(item.disclosureTier) }}
-                        >
-                          {item.disclosureScore}% · {tierLabel(item.disclosureTier)}
-                        </span>
-                        <span className="mono text-[10px]" style={{ color: "var(--ink-soft)" }}>
-                          {fundingTypeLabel(item.fundingType)}
-                        </span>
-                        {item.anonymous && (
-                          <span className="mono text-[10px] px-2 py-0.5 bg-[var(--paper-deep)]">
-                            ANONYMOUS
-                          </span>
-                        )}
-                      </div>
-                      <a
-                        href={`#/funding/${item.campaignId}`}
-                        className="serif text-lg mt-2 block hover:text-[var(--gold)] transition-colors"
-                      >
-                        {item.campaignTitle}
-                      </a>
-                      <div className="text-xs mt-1" style={{ color: "var(--ink-soft)" }}>
-                        {item.institution ?? "Research Lab"}
-                        {item.researcherName ? ` · PI: ${item.researcherName}` : ""}
-                        {item.milestoneLabel ? ` · Milestone: ${item.milestoneLabel}` : ""}
-                      </div>
-                      {item.note && (
-                        <p className="mt-2 text-xs italic" style={{ color: "var(--ink-soft)" }}>
-                          &ldquo;{item.note}&rdquo;
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex md:flex-col items-end justify-between gap-2 shrink-0">
-                      <div className="serif text-2xl tabular" style={{ color: "var(--moss)" }}>
-                        {fmtMoney(item.amountUsd, "USD")}
-                      </div>
-                      <div className="mono text-[10px]">{fmtDate(item.createdAt)}</div>
-                      <a
-                        href={`#/funding/${item.campaignId}`}
-                        className="text-xs underline underline-offset-4 inline-flex items-center gap-1"
-                      >
-                        View lab updates <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
+        )}
+      </section>
 
       {/* Pitch a Research Campaign ActionDrawer */}
       <ActionDrawer
         open={pitchOpen}
         onClose={() => setPitchOpen(false)}
-        kicker="NEW RESEARCH FUNDING CAMPAIGN"
-        title="Pitch with Transparent Disclosure"
+        kicker="NEW RESEARCH CAMPAIGN"
+        title="Pitch with transparent disclosure"
         footer={
           <>
-            <button type="button" onClick={() => setPitchOpen(false)} className="btn-ink btn-ghost">
-              <span>Cancel</span>
-            </button>
-            <button
-              type="button"
-              onClick={handlePitchSubmit}
+            <PillButton variant="ghost" onClick={() => setPitchOpen(false)}>
+              Cancel
+            </PillButton>
+            <PillButton
+              variant="accent"
+              withIcon={false}
               disabled={pitchPending}
-              className="btn-ink btn-gold"
-              style={{ opacity: pitchPending ? 0.65 : 1 }}
+              onClick={handlePitchSubmit}
             >
-              <span>{pitchPending ? "Publishing…" : `Publish (${preview.score}% Disclosed)`}</span>
-            </button>
+              {pitchPending ? "Publishing..." : `Publish (${preview.score}% disclosed)`}
+            </PillButton>
           </>
         }
       >
         {/* Live Disclosure Score Preview */}
-        <div
-          className="mb-8 p-5 border"
-          style={{
-            background: "var(--paper-raised)",
-            borderColor: tierColor(preview.tier),
-          }}
-        >
+        <div className="mb-8 rounded-2xl bg-[var(--paper-deep)] p-5">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="mono text-[10px]" style={{ color: tierColor(preview.tier) }}>
-                LIVE DISCLOSURE METER
-              </div>
-              <div className="serif text-2xl mt-1 tabular">
-                {preview.score}% Disclosed · {tierLabel(preview.tier)}
+              <div className="text-xs font-semibold text-[var(--oxford)]">Live disclosure score</div>
+              <div className="mt-1 text-2xl font-bold tracking-tight tabular text-[var(--ink)]">
+                {preview.score}% · {tierDisplay(preview.tier)}
               </div>
             </div>
-            <Award className="h-7 w-7 shrink-0" style={{ color: tierColor(preview.tier) }} aria-hidden="true" />
-          </div>
-          <div className="mt-3 h-2 w-full bg-[var(--paper-deep)] overflow-hidden">
             <div
-              className="h-full transition-all duration-300"
-              style={{ width: `${preview.score}%`, background: tierColor(preview.tier) }}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
+              style={{
+                background: `color-mix(in srgb, ${tierColor(preview.tier)} 12%, transparent)`,
+                color: tierColor(preview.tier),
+              }}
+            >
+              <ShieldCheck className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+            </div>
+          </div>
+
+          <div className="mt-3.5 h-2 w-full rounded-full bg-[var(--paper-raised)] overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${preview.score}%`,
+                background: tierColor(preview.tier),
+                transitionTimingFunction: "var(--ease-fluid)",
+              }}
             />
           </div>
-          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+
+          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
             {preview.items.map((item) => (
-              <div key={item.label} className="flex items-center justify-between text-xs">
+              <div key={item.label} className="flex items-center justify-between gap-2 text-xs">
                 <span
                   className="inline-flex items-center gap-1.5 truncate"
                   style={{ color: item.ok ? "var(--ink)" : "var(--ink-faint)" }}
                 >
                   <CheckCircle2
                     className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: item.ok ? "var(--moss)" : "var(--rule-strong)" }}
+                    strokeWidth={1.75}
+                    style={{ color: item.ok ? "var(--moss)" : "var(--ink-faint)" }}
                     aria-hidden="true"
                   />
-                  {item.label}
+                  <span className="truncate">{item.label}</span>
                 </span>
-                <span className="mono text-[10px] tabular">
+                <span className="text-[11px] font-medium tabular text-[var(--ink-soft)] shrink-0">
                   {item.ok ? `+${item.pts}` : `0/${item.pts}`}
                 </span>
               </div>
@@ -703,61 +758,85 @@ export default function Funding() {
 
         {pitchError && (
           <div
-            className="mb-6 p-3.5 border text-xs mono"
-            style={{ borderColor: "var(--oxblood)", color: "var(--oxblood)" }}
+            role="alert"
+            className="mb-6 rounded-xl px-4 py-3 text-xs font-medium"
+            style={{
+              background: "color-mix(in srgb, var(--oxblood) 10%, transparent)",
+              color: "var(--oxblood)",
+            }}
           >
             {pitchError}
           </div>
         )}
 
-        <DSection index="01" title="Campaign Essentials">
-          <DField label="Campaign Title *" value={title} onChange={setTitle} placeholder="e.g. Open Flood Sensor Network" />
-          <DField label="One-line Tagline" value={tagline} onChange={setTagline} placeholder="Clear 1-sentence value proposition" />
+        <DSection index="01" title="Campaign essentials">
+          <DField
+            label="Campaign title *"
+            value={title}
+            onChange={setTitle}
+            placeholder="e.g. Open Flood Sensor Network"
+          />
+          <DField
+            label="One-line tagline"
+            value={tagline}
+            onChange={setTagline}
+            placeholder="Clear one-sentence summary of your research goal"
+          />
           <DGrid>
             <DField
-              label="Research Domain"
+              label="Research field"
               value={pitchField}
               onChange={setPitchField}
               options={FIELDS.filter((f) => f !== "ALL")}
             />
-            <DField label="Goal Amount (USD) *" value={goalAmount} onChange={setGoalAmount} type="number" />
+            <DField label="Goal amount (USD) *" value={goalAmount} onChange={setGoalAmount} type="number" />
           </DGrid>
           <DGrid>
-            <DField label="Institution" value={institution} onChange={setInstitution} placeholder="e.g. BUET, University of Dhaka" />
-            <DField label="Lab / Research Group" value={lab} onChange={setLab} placeholder="e.g. Climate Intelligence Lab" />
+            <DField
+              label="Institution"
+              value={institution}
+              onChange={setInstitution}
+              placeholder="e.g. BUET, University of Dhaka"
+            />
+            <DField
+              label="Lab or research group"
+              value={lab}
+              onChange={setLab}
+              placeholder="e.g. Climate Intelligence Lab"
+            />
           </DGrid>
-          <DField label="Target Deadline" value={deadline} onChange={setDeadline} type="date" />
+          <DField label="Target deadline" value={deadline} onChange={setDeadline} type="date" />
         </DSection>
 
-        <DSection index="02" title="Level 1 · Public Summary (+25 pts)">
+        <DSection index="02" title="Public research summary (+25 pts)">
           <DField
-            label="Public Research Summary"
+            label="Public research summary"
             value={publicSummary}
             onChange={setPublicSummary}
             textarea
-            placeholder="Explain the research problem, significance, and real-world impact in clear language."
+            placeholder="Explain the research problem, approach, and real-world impact in clear language."
           />
         </DSection>
 
-        <DSection index="03" title="Level 2 · Itemized Budget (+15 pts) & Milestones (+10 pts)">
+        <DSection index="03" title="Itemized budget (+15 pts) & milestones (+10 pts)">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="mono text-[10px]">BUDGET LINE ITEMS</span>
+              <span className="text-xs font-semibold text-[var(--ink-soft)]">Budget line items</span>
               <button
                 type="button"
                 onClick={() =>
                   setBudgetItems((prev) => [...prev, { category: "", amountUsd: 1000, rationale: "" }])
                 }
-                className="text-xs mono underline"
-                style={{ color: "var(--gold)" }}
+                className="text-xs font-semibold text-[var(--oxford)] hover:underline"
               >
                 + Add line item
               </button>
             </div>
             {budgetItems.map((b, idx) => (
-              <div key={idx} className="p-3 border border-[var(--rule)] bg-[var(--paper-raised)] space-y-2">
-                <div className="grid grid-cols-12 gap-2">
+              <div key={idx} className="rounded-xl bg-[var(--paper-deep)] p-3.5 space-y-2.5">
+                <div className="grid grid-cols-12 gap-2.5 items-center">
                   <input
+                    aria-label={`Budget category ${idx + 1}`}
                     value={b.category}
                     onChange={(e) =>
                       setBudgetItems((prev) =>
@@ -765,9 +844,10 @@ export default function Funding() {
                       )
                     }
                     placeholder="Category"
-                    className="col-span-7 border-b border-[var(--rule-strong)] py-1 text-sm outline-none"
+                    className="col-span-7 border-b border-[var(--rule-strong)] py-1.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
                   />
                   <input
+                    aria-label={`Budget amount USD ${idx + 1}`}
                     type="number"
                     value={b.amountUsd}
                     onChange={(e) =>
@@ -776,26 +856,27 @@ export default function Funding() {
                       )
                     }
                     placeholder="USD"
-                    className="col-span-4 border-b border-[var(--rule-strong)] py-1 text-sm outline-none tabular"
+                    className="col-span-4 border-b border-[var(--rule-strong)] py-1.5 text-sm tabular text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
                   />
                   <button
                     type="button"
                     aria-label="Remove budget item"
                     onClick={() => setBudgetItems((prev) => prev.filter((_, i) => i !== idx))}
-                    className="col-span-1 flex items-center justify-center text-[var(--ink-soft)] hover:text-[var(--oxblood)]"
+                    className="col-span-1 flex items-center justify-center text-[var(--ink-soft)] hover:text-[var(--oxblood)] transition-colors"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <Trash2 className="h-4 w-4" strokeWidth={1.75} />
                   </button>
                 </div>
                 <input
+                  aria-label={`Budget rationale ${idx + 1}`}
                   value={b.rationale}
                   onChange={(e) =>
                     setBudgetItems((prev) =>
                       prev.map((row, i) => (i === idx ? { ...row, rationale: e.target.value } : row))
                     )
                   }
-                  placeholder="Rationale (how funds will be spent)"
-                  className="w-full border-b border-[var(--rule)] py-1 text-xs outline-none"
+                  placeholder="Rationale (how funds will be used)"
+                  className="w-full border-b border-[var(--rule)] py-1 text-xs text-[var(--ink-soft)] outline-none focus:border-[var(--oxford)]"
                 />
               </div>
             ))}
@@ -803,7 +884,7 @@ export default function Funding() {
 
           <div className="space-y-3 pt-4">
             <div className="flex items-center justify-between">
-              <span className="mono text-[10px]">MILESTONE ROADMAP</span>
+              <span className="text-xs font-semibold text-[var(--ink-soft)]">Milestone roadmap</span>
               <button
                 type="button"
                 onClick={() =>
@@ -818,16 +899,16 @@ export default function Funding() {
                     },
                   ])
                 }
-                className="text-xs mono underline"
-                style={{ color: "var(--gold)" }}
+                className="text-xs font-semibold text-[var(--oxford)] hover:underline"
               >
                 + Add milestone
               </button>
             </div>
             {milestones.map((m, idx) => (
-              <div key={idx} className="p-3 border border-[var(--rule)] bg-[var(--paper-raised)] space-y-2">
-                <div className="grid grid-cols-12 gap-2">
+              <div key={idx} className="rounded-xl bg-[var(--paper-deep)] p-3.5 space-y-2.5">
+                <div className="grid grid-cols-12 gap-2.5 items-center">
                   <input
+                    aria-label={`Milestone phase ${idx + 1}`}
                     value={m.phase}
                     onChange={(e) =>
                       setMilestones((prev) =>
@@ -835,9 +916,10 @@ export default function Funding() {
                       )
                     }
                     placeholder="Phase"
-                    className="col-span-3 border-b border-[var(--rule-strong)] py-1 text-xs outline-none"
+                    className="col-span-3 border-b border-[var(--rule-strong)] py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
                   />
                   <input
+                    aria-label={`Milestone title ${idx + 1}`}
                     value={m.title}
                     onChange={(e) =>
                       setMilestones((prev) =>
@@ -845,9 +927,10 @@ export default function Funding() {
                       )
                     }
                     placeholder="Milestone title"
-                    className="col-span-5 border-b border-[var(--rule-strong)] py-1 text-sm outline-none"
+                    className="col-span-5 border-b border-[var(--rule-strong)] py-1.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
                   />
                   <input
+                    aria-label={`Milestone target USD ${idx + 1}`}
                     type="number"
                     value={m.targetAmountUsd}
                     onChange={(e) =>
@@ -858,18 +941,19 @@ export default function Funding() {
                       )
                     }
                     placeholder="Target $"
-                    className="col-span-3 border-b border-[var(--rule-strong)] py-1 text-sm outline-none tabular"
+                    className="col-span-3 border-b border-[var(--rule-strong)] py-1.5 text-sm tabular text-[var(--ink)] outline-none focus:border-[var(--oxford)]"
                   />
                   <button
                     type="button"
                     aria-label="Remove milestone"
                     onClick={() => setMilestones((prev) => prev.filter((_, i) => i !== idx))}
-                    className="col-span-1 flex items-center justify-center text-[var(--ink-soft)] hover:text-[var(--oxblood)]"
+                    className="col-span-1 flex items-center justify-center text-[var(--ink-soft)] hover:text-[var(--oxblood)] transition-colors"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <Trash2 className="h-4 w-4" strokeWidth={1.75} />
                   </button>
                 </div>
                 <input
+                  aria-label={`Milestone deliverable ${idx + 1}`}
                   value={m.deliverable}
                   onChange={(e) =>
                     setMilestones((prev) =>
@@ -877,56 +961,56 @@ export default function Funding() {
                     )
                   }
                   placeholder="Verifiable deliverable"
-                  className="w-full border-b border-[var(--rule)] py-1 text-xs outline-none"
+                  className="w-full border-b border-[var(--rule)] py-1 text-xs text-[var(--ink-soft)] outline-none focus:border-[var(--oxford)]"
                 />
               </div>
             ))}
           </div>
         </DSection>
 
-        <DSection index="04" title="Level 3 & 4 · Deep Scientific Dossier (+50 pts)">
+        <DSection index="04" title="Methodology, ethics & pilot data (+50 pts)">
           <DField
-            label="Experimental Methodology & Protocol (+15 pts)"
+            label="Experimental methodology & protocol (+15 pts)"
             value={methodologyDisclosure}
             onChange={setMethodologyDisclosure}
             textarea
             placeholder="Describe apparatus, experimental controls, sample size, and evaluation metrics."
           />
           <DField
-            label="Ethics, IRB & Risk Mitigation (+10 pts)"
+            label="Ethics, IRB & risk mitigation (+10 pts)"
             value={ethicsAndRisksDisclosure}
             onChange={setEthicsAndRisksDisclosure}
             textarea
             placeholder="Document IRB approvals, data privacy safeguards, and key scientific risks."
           />
           <DField
-            label="Preliminary Findings & Pilot Evidence (+15 pts)"
+            label="Preliminary findings & pilot evidence (+15 pts)"
             value={preliminaryFindings}
             onChange={setPreliminaryFindings}
             textarea
             placeholder="Share pilot metrics, error margins, or validation benchmarks."
           />
           <DField
-            label="Open Code / Data Repository URL (+10 pts)"
+            label="Open code or data repository URL (+10 pts)"
             value={dataRepoUrl}
             onChange={setDataRepoUrl}
             placeholder="https://github.com/your-lab/repo or https://osf.io/..."
           />
 
-          <label className="flex items-start gap-3 p-4 border border-[var(--rule-strong)] bg-[var(--paper-raised)] cursor-pointer">
+          <label className="flex items-start gap-3 rounded-2xl bg-[var(--paper-deep)] p-4 cursor-pointer">
             <input
               type="checkbox"
               checked={ndaRequired}
               onChange={(e) => setNdaRequired(e.target.checked)}
-              className="mt-1 accent-[var(--gold)]"
+              className="mt-1 accent-[var(--oxford)]"
             />
             <div>
-              <div className="text-sm font-semibold flex items-center gap-2">
-                <Lock className="h-4 w-4 text-[var(--gold)]" aria-hidden="true" />
-                Gate Deep Details behind 1-Click Confidentiality Agreement (NDA)
+              <div className="text-sm font-semibold text-[var(--ink)] flex items-center gap-2">
+                <Lock className="h-4 w-4 text-[var(--oxford)] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                Gate deep technical details behind a 1-click NDA
               </div>
-              <p className="text-xs mt-1" style={{ color: "var(--ink-soft)" }}>
-                Your disclosure score still reflects full documentation, while Methodology, Preliminary Findings, and Repository links stay summarized as a Private Technical Dossier until a funder accepts the 1-click NDA.
+              <p className="mt-1 text-xs leading-relaxed text-[var(--ink-soft)]">
+                Your disclosure score still reflects full documentation, while methodology, pilot findings, and repository links stay protected until a funder accepts the confidentiality acknowledgment.
               </p>
             </div>
           </label>
@@ -937,7 +1021,7 @@ export default function Funding() {
 }
 
 function CampaignCard({ campaign: c }: { campaign: FundingCampaignSummaryDto }) {
-  const accent = tierColor(c.disclosureTier);
+  const pillColor = c.ndaRequiredForDeepDetails ? "var(--oxford)" : tierColor(c.disclosureTier);
   const researcherHref = c.researcher?.roles?.includes("FACULTY")
     ? `#/faculty/${c.researcher.id}`
     : c.researcher
@@ -945,149 +1029,100 @@ function CampaignCard({ campaign: c }: { campaign: FundingCampaignSummaryDto }) 
     : undefined;
 
   return (
-    <article className="flex flex-col rounded border border-[var(--rule)] bg-[var(--paper-raised)] overflow-hidden transition-colors hover:border-[var(--rule-strong)]">
-      {/* Top Disclosure Header Strip */}
-      <div
-        className="px-5 py-3 border-b border-[var(--rule)] flex items-center justify-between gap-2"
-        style={{ background: `color-mix(in srgb, ${accent} 8%, var(--paper-raised))` }}
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: accent }} aria-hidden="true" />
-          <span className="mono text-[10px] font-semibold truncate" style={{ color: accent }}>
-            {c.disclosureScore}% DISCLOSED · {tierLabel(c.disclosureTier)}
+    <article className="h-full">
+      <BezelCard interactive className="h-full" innerClassName="p-6 sm:p-7 flex flex-col">
+        {/* Top row: Field label + single crisp Disclosure pill */}
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs font-medium text-[var(--ink-soft)] truncate">
+            {c.field ?? "Research"}
           </span>
-        </div>
-        {c.ndaRequiredForDeepDetails ? (
           <span
-            className="mono text-[9px] px-2 py-0.5 border inline-flex items-center gap-1 shrink-0"
-            style={{ borderColor: "var(--gold)", color: "var(--gold)" }}
+            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tabular shrink-0 whitespace-nowrap"
+            style={{
+              background: `color-mix(in srgb, ${pillColor} 11%, transparent)`,
+              color: pillColor,
+            }}
           >
-            <Lock className="h-3 w-3" aria-hidden="true" />
-            NDA DOSSIER
+            {c.ndaRequiredForDeepDetails ? (
+              <>
+                <Lock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                NDA dossier
+              </>
+            ) : (
+              <>
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                {c.disclosureScore}% disclosed
+              </>
+            )}
           </span>
-        ) : c.status === "FUNDED" ? (
-          <span
-            className="mono text-[9px] px-2 py-0.5 border shrink-0"
-            style={{ borderColor: "var(--moss)", color: "var(--moss)" }}
-          >
-            FUNDED
-          </span>
-        ) : (
-          <span className="mono text-[9px] shrink-0" style={{ color: "var(--ink-soft)" }}>
-            {c.field ?? "RESEARCH"}
-          </span>
-        )}
-      </div>
-
-      {/* Card Body */}
-      <div className="p-5 flex-1 flex flex-col">
-        {/* 4-segment disclosure meter */}
-        <div className="grid grid-cols-4 gap-1 mb-4" aria-label={`Disclosure score ${c.disclosureScore}%`}>
-          {[25, 50, 75, 100].map((threshold) => {
-            const filled = c.disclosureScore >= threshold;
-            const partial = !filled && c.disclosureScore > threshold - 25;
-            return (
-              <div key={threshold} className="h-1.5 bg-[var(--paper-deep)] overflow-hidden">
-                <div
-                  className="h-full"
-                  style={{
-                    width: filled ? "100%" : partial ? "55%" : "0%",
-                    background: accent,
-                  }}
-                />
-              </div>
-            );
-          })}
         </div>
 
-        <div className="text-xs" style={{ color: "var(--ink-soft)" }}>
-          {c.institution ?? "University Lab"}
-          {c.lab ? ` · ${c.lab}` : ""}
-        </div>
-
-        <h2 className="serif mt-2 !text-xl !leading-snug">
-          <a href={`#/funding/${c.id}`} className="hover:text-[var(--gold)] transition-colors">
+        {/* Title + concise 2-line tagline + researcher/institution line */}
+        <h2 className="mt-4 text-xl font-bold tracking-tight leading-snug text-[var(--ink)]">
+          <a href={`#/funding/${c.id}`} className="hover:text-[var(--oxford)] transition-colors">
             {c.title}
           </a>
         </h2>
 
-        <p className="mt-2.5 text-sm line-clamp-3" style={{ color: "var(--ink-soft)" }}>
-          {c.tagline ?? c.publicSummary ?? "Inspect the full disclosure dossier and milestone roadmap."}
+        <p className="mt-2.5 text-sm leading-relaxed text-[var(--ink-soft)] line-clamp-2">
+          {c.tagline ?? c.publicSummary ?? "Review the full disclosure dossier, itemized budget, and milestones."}
         </p>
 
-        {/* Disclosure metadata badges */}
-        <div className="mt-4 flex flex-wrap gap-1.5">
-          {c.budgetItemCount > 0 && (
-            <span className="px-2 py-0.5 text-[11px] bg-[var(--paper-deep)]" style={{ color: "var(--ink-soft)" }}>
-              {c.budgetItemCount} budget items
-            </span>
+        <div className="mt-4 text-xs text-[var(--ink-soft)] truncate">
+          {c.researcher && researcherHref ? (
+            <a
+              href={researcherHref}
+              className="font-semibold text-[var(--ink)] hover:text-[var(--oxford)] transition-colors"
+            >
+              {c.researcher.fullName}
+            </a>
+          ) : (
+            <span className="font-semibold text-[var(--ink)]">Research team</span>
           )}
-          {c.milestoneCount > 0 && (
-            <span className="px-2 py-0.5 text-[11px] bg-[var(--paper-deep)]" style={{ color: "var(--ink-soft)" }}>
-              {c.milestoneCount} milestones
-            </span>
-          )}
-          {c.updatesCount > 0 && (
-            <span className="px-2 py-0.5 text-[11px] bg-[var(--paper-deep)]" style={{ color: "var(--ink-soft)" }}>
-              {c.updatesCount} lab report{c.updatesCount === 1 ? "" : "s"}
-            </span>
-          )}
+          <span> · {c.institution ?? "University Lab"}</span>
+          {c.lab ? <span> · {c.lab}</span> : null}
         </div>
 
-        {/* Funding Progress */}
-        <div className="mt-auto pt-5">
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="serif text-lg tabular" style={{ color: "var(--ink)" }}>
-              {fmtMoney(c.raisedAmountUsd, "USD")}
-            </span>
-            <span className="text-xs tabular" style={{ color: "var(--ink-soft)" }}>
-              of {fmtMoney(c.goalAmountUsd, "USD")} ({c.progressPct}%)
-            </span>
-          </div>
-          <div className="mt-2 h-2 w-full bg-[var(--paper-deep)] overflow-hidden">
+        {/* Single clean progress strip + one bottom-aligned Review & fund pill link */}
+        <div className="mt-auto pt-6">
+          <div className="h-1.5 w-full rounded-full bg-[var(--paper-deep)] overflow-hidden">
             <div
-              className="h-full transition-all"
+              className="h-full rounded-full transition-all duration-500"
               style={{
                 width: `${Math.min(100, c.progressPct)}%`,
-                background: c.status === "FUNDED" ? "var(--moss)" : "var(--gold)",
+                background: c.status === "FUNDED" ? "var(--moss)" : "var(--oxford)",
+                transitionTimingFunction: "var(--ease-fluid)",
               }}
             />
           </div>
 
-          <div className="mt-3 flex items-center justify-between text-xs" style={{ color: "var(--ink-soft)" }}>
-            <span className="inline-flex items-center gap-1.5 tabular">
-              <Users className="h-3.5 w-3.5" aria-hidden="true" />
-              {c.backersCount} backer{c.backersCount === 1 ? "" : "s"}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-              {c.deadline ? `Ends ${fmtDate(c.deadline)}` : "Rolling"}
+          <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2 tabular">
+            <div className="text-xs text-[var(--ink-soft)]">
+              <strong className="text-sm font-semibold text-[var(--ink)]">
+                {fmtMoney(c.raisedAmountUsd, "USD")}
+              </strong>{" "}
+              raised of {fmtMoney(c.goalAmountUsd, "USD")} goal
+            </div>
+            <span className="inline-flex items-center gap-1.5 text-xs text-[var(--ink-soft)] whitespace-nowrap">
+              <Users className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              {c.backersCount} {c.backersCount === 1 ? "backer" : "backers"}
             </span>
           </div>
 
-          <div className="mt-4 pt-3.5 border-t border-[var(--rule)] flex items-center justify-between gap-2">
-            {c.researcher && researcherHref ? (
-              <a
-                href={researcherHref}
-                className="text-xs truncate hover:underline"
-                style={{ color: "var(--ink-soft)" }}
-              >
-                PI: <strong style={{ color: "var(--ink)" }}>{c.researcher.fullName}</strong>
-              </a>
-            ) : (
-              <span className="text-xs" style={{ color: "var(--ink-soft)" }}>
-                Research Team
-              </span>
-            )}
-            <a
-              href={`#/funding/${c.id}`}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 hover:text-[var(--gold)] transition-colors"
-            >
-              Inspect &amp; Fund <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </a>
+          <div className="mt-5 pt-4 border-t border-[var(--rule)] flex items-center justify-between gap-3">
+            <span className="text-xs tabular text-[var(--ink-soft)]">
+              {c.status === "FUNDED"
+                ? "Goal funded"
+                : c.deadline
+                ? `Ends ${fmtDate(c.deadline)}`
+                : "Rolling deadline"}
+            </span>
+            <PillLink href={`#/funding/${c.id}`} variant="primary">
+              Review &amp; fund
+            </PillLink>
           </div>
         </div>
-      </div>
+      </BezelCard>
     </article>
   );
 }

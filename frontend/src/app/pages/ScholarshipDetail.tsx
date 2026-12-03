@@ -1,27 +1,46 @@
-import { HeroPlate } from "../components/HeroPlate";
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "../router";
-import { DetailShell, DataList, H2, Para } from "../components/DetailShell";
-import { ApplyFlow } from "../components/ApplyFlow";
+import { ArrowUpRight, Bookmark, Check } from "lucide-react";
 import { ApiError } from "../api/client";
-import { fmtDate, fmtMoney } from "../api/format";
-import { useSession } from "../providers/SessionProvider";
-import { useToast } from "../components/Toast";
 import {
-  scholarshipsGet,
-  scholarshipApply,
-  savedItemsList,
+  ScholarshipDto,
   savedItemsCreate,
   savedItemsDelete,
-  ScholarshipDto,
+  savedItemsList,
+  scholarshipApply,
+  scholarshipsGet,
 } from "../api/endpoints";
+import { fmtDate, fmtMoney } from "../api/format";
+import { ApplyFlow } from "../components/ApplyFlow";
+import {
+  BezelCard,
+  CleanEmptyState,
+  PillButton,
+  PillLink,
+} from "../components/DesignPrimitives";
+import { DetailShell, H2, Para } from "../components/DetailShell";
+import { HeroPlate } from "../components/HeroPlate";
+import { useToast } from "../components/Toast";
+import { useSession } from "../providers/SessionProvider";
+import { useRouter } from "../router";
 
 function Skeleton() {
   return (
-    <main className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-36 pb-32">
-      {Array.from({ length: 5 }).map((_, i) => (
-        <div key={i} className="my-4 h-4 rounded" style={{ background: "var(--rule-strong)", width: `${80 - i * 10}%`, opacity: 0.5 }} />
-      ))}
+    <main className="max-w-[1280px] mx-auto px-4 sm:px-6 md:px-10 pt-28 pb-24">
+      <div className="grid grid-cols-12 gap-6 md:gap-10 motion-safe:animate-pulse" role="status" aria-label="Loading scholarship">
+        <div className="col-span-12 md:col-span-8 space-y-5">
+          <div className="h-4 w-32 rounded-full bg-[var(--paper-deep)]" />
+          <div className="h-11 w-4/5 rounded-xl bg-[var(--paper-deep)]" />
+          <div className="h-56 w-full rounded-3xl bg-[var(--paper-deep)]" />
+          <div className="h-24 w-full rounded-2xl bg-[var(--paper-deep)]" />
+        </div>
+        <div className="col-span-12 md:col-span-4">
+          <BezelCard innerClassName="p-6 sm:p-7 space-y-4">
+            <div className="h-10 w-36 rounded-lg bg-[var(--paper-deep)]" />
+            <div className="h-24 w-full rounded-xl bg-[var(--paper-deep)]" />
+            <div className="h-11 w-full rounded-full bg-[var(--paper-deep)]" />
+          </BezelCard>
+        </div>
+      </div>
     </main>
   );
 }
@@ -43,7 +62,7 @@ export default function ScholarshipDetail() {
   const [savePending, setSavePending] = useState(false);
 
   const loadDetail = useCallback(async () => {
-    if (!id || isNaN(id)) {
+    if (!id || Number.isNaN(id)) {
       setError({ status: 404, message: "Invalid scholarship ID." });
       setLoading(false);
       return;
@@ -55,8 +74,10 @@ export default function ScholarshipDetail() {
       setS(data);
       if (session.signedIn) {
         const saved = await savedItemsList();
-        const found = saved.find(sv => sv.itemType === "SCHOLARSHIP" && sv.itemId === id);
+        const found = saved.find((sv) => sv.itemType === "SCHOLARSHIP" && sv.itemId === id);
         setSavedId(found?.id ?? null);
+      } else {
+        setSavedId(null);
       }
     } catch (e) {
       if (e instanceof ApiError) {
@@ -69,7 +90,9 @@ export default function ScholarshipDetail() {
     }
   }, [id, session.signedIn]);
 
-  useEffect(() => { loadDetail(); }, [loadDetail]);
+  useEffect(() => {
+    loadDetail();
+  }, [loadDetail]);
 
   const handleApplySubmit = async (answers: Record<string, string>) => {
     if (!s) return;
@@ -104,14 +127,14 @@ export default function ScholarshipDetail() {
       if (savedId != null) {
         await savedItemsDelete(savedId);
         setSavedId(null);
-        toast("Removed from folio", "info");
+        toast("Removed from shortlist", "info");
       } else {
         const saved = await savedItemsCreate({ itemType: "SCHOLARSHIP", itemId: s.id });
         setSavedId(saved.id);
-        toast("Saved to folio", "ok");
+        toast("Saved to shortlist", "ok");
       }
     } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Save failed.", "error" as any);
+      toast(e instanceof ApiError ? e.message : "Could not update saved state.", "err");
     } finally {
       setSavePending(false);
     }
@@ -121,23 +144,29 @@ export default function ScholarshipDetail() {
 
   if (error) {
     return (
-      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 pt-36 pb-32">
-        <a href="#/scholarships" className="mono inline-flex items-center gap-2" style={{ color: "var(--ink-soft)" }}>
-          <span style={{ color: "var(--gold)" }}>←</span> Scholarship ledger
+      <main className="max-w-[1280px] mx-auto px-4 sm:px-6 md:px-10 pt-28 pb-24">
+        <a
+          href="#/scholarships"
+          className="inline-flex items-center gap-2 text-sm font-medium text-[var(--ink-soft)] hover:text-[var(--oxford)] transition-colors"
+        >
+          <span aria-hidden="true">←</span> Scholarships
         </a>
-        <div className="mt-20 text-center">
-          {error.status === 404 ? (
-            <>
-              <div className="mono" style={{ color: "var(--gold)", fontSize: 11 }}>404 — NOT FOUND</div>
-              <h1 className="serif mt-6" style={{ fontSize: "clamp(2rem, 5vw, 4rem)", fontWeight: 300 }}>Scholarship not found.</h1>
-              <a href="#/scholarships" className="btn-ink mt-8 inline-flex"><span>Back to ledger</span></a>
-            </>
-          ) : (
-            <>
-              <div className="mono" style={{ color: "var(--oxblood)", fontSize: 11 }}>{error.message}</div>
-              <button onClick={loadDetail} className="btn-ink mt-6"><span>Retry</span></button>
-            </>
-          )}
+        <div className="mt-10">
+          <CleanEmptyState
+            title={error.status === 404 ? "Scholarship not found" : "Unable to load scholarship"}
+            description={error.message}
+            action={
+              error.status === 404 ? (
+                <PillLink href="#/scholarships" variant="accent">
+                  Back to scholarships
+                </PillLink>
+              ) : (
+                <PillButton onClick={loadDetail} withIcon={false}>
+                  Retry
+                </PillButton>
+              )
+            }
+          />
         </div>
       </main>
     );
@@ -145,129 +174,265 @@ export default function ScholarshipDetail() {
 
   if (!s) return null;
 
-  const deadlineYear = s.deadline ? parseInt(s.deadline.split("-")[0] || s.deadline.split(".")[0] || "2026") : 2026;
+  const refCode = `SC-${String(s.id).padStart(4, "0")}`;
+  const deadlineText = s.deadline ? fmtDate(s.deadline) : "Rolling";
+  const amountText = s.amount != null ? fmtMoney(s.amount, s.currency) : "Varies by candidate";
+  const funderText = s.funder ?? "Awarding Trust";
+  const regionText = s.region ?? "Worldwide";
+  const levelText = s.level ?? "All levels";
+  const parsedYear = s.deadline ? parseInt(s.deadline.split("-")[0] || s.deadline.split(".")[0] || "2026", 10) : 2026;
+  const deadlineYear = Number.isNaN(parsedYear) ? 2026 : parsedYear;
+
+  const eligibilityItems = [
+    `Be a national of an eligible country${s.region && s.region.toLowerCase() !== "worldwide" ? ` in ${s.region}` : ""}.`,
+    `Hold (or expect to hold) an honours undergraduate degree by 1 October ${deadlineYear + 1}.`,
+    "Meet the host institution's academic admission criteria for the target cohort.",
+    "Not have previously held a comparable award from the same funder.",
+  ];
+
+  const selectionStages = [
+    { step: "Stage 1", title: "Written application", detail: "Initial review of academic transcripts, research statement, and eligibility." },
+    { step: "Stage 2", title: "Shortlist assessment", detail: "Subject specialists evaluate research potential and methodological clarity." },
+    { step: "Stage 3", title: "Regional interview", detail: "Structured interview covering academic trajectory and proposed impact." },
+    { step: "Stage 4", title: "Final panel decision", detail: "Trust board confirms cohort allocations ahead of enrollment." },
+  ];
 
   return (
     <>
       <DetailShell
-        back={{ href: "#/scholarships", label: "Scholarship ledger" }}
-        kicker={`SCHOLARSHIP · SC-${String(s.id).padStart(4, "0")}`}
+        back={{ href: "#/scholarships", label: "Scholarships" }}
+        kicker={`Scholarship · ${refCode}`}
         title={s.title}
         hero={
-          <HeroPlate imageUrl={s.imageUrl} alt={s.title} caption={`PLATE · ${(s.funder ?? "SCHOLARSHIP").toUpperCase()}`} />
+          <BezelCard innerClassName="p-0 overflow-hidden">
+            <HeroPlate
+              imageUrl={s.imageUrl}
+              alt={s.title}
+              caption={`${funderText.toUpperCase()} · ${regionText.toUpperCase()}`}
+            />
+          </BezelCard>
         }
-        meta={`DEADLINE · ${fmtDate(s.deadline)}`}
-        lede={<>An award of {fmtMoney(s.amount, s.currency)} per year, offered by {s.funder ?? "—"} to {(s.level ?? "eligible").toLowerCase()} candidates {(s.region ?? "").toLowerCase() === "worldwide" ? "anywhere in the world" : s.region ? `from ${s.region.toLowerCase()}` : "globally"}.</>}
+        meta={`Deadline ${deadlineText}`}
+        lede={
+          <>
+            An award of {amountText} per year, offered by {funderText} to {levelText.toLowerCase()} candidates{" "}
+            {regionText.toLowerCase() === "worldwide" ? "worldwide" : `from ${regionText}`}.
+          </>
+        }
         body={
           <>
-            <H2 index="01">About the award</H2>
-            {s.description ? (
-              <Para>{s.description}</Para>
-            ) : (
+            <section className="space-y-4">
+              <H2>About the award</H2>
+              {s.description ? (
+                <Para>{s.description}</Para>
+              ) : (
+                <Para>
+                  The {s.title} is awarded annually by {funderText}. It supports tuition, a living stipend,
+                  return travel, and a settling allowance. Recipients participate in the trust&apos;s seminar
+                  programme throughout their tenure.
+                </Para>
+              )}
+            </section>
+
+            <section className="space-y-4">
+              <H2>Eligibility</H2>
+              {s.eligibility && <Para>{s.eligibility}</Para>}
+              <ul className="divide-y divide-[var(--rule)]">
+                {eligibilityItems.map((item, i) => (
+                  <li key={i} className="flex items-start gap-3.5 py-3.5 text-sm leading-relaxed text-[var(--ink)]">
+                    <span
+                      className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular"
+                      style={{
+                        background: "color-mix(in srgb, var(--oxford) 11%, transparent)",
+                        color: "var(--oxford)",
+                      }}
+                    >
+                      {i + 1}
+                    </span>
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <section className="space-y-4">
+              <H2>Selection stages</H2>
+              <ol className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {selectionStages.map((stage) => (
+                  <li key={stage.step} className="h-full">
+                    <BezelCard className="h-full" innerClassName="p-5 sm:p-6">
+                      <div className="text-xs font-semibold text-[var(--oxford)]">{stage.step}</div>
+                      <div className="mt-1.5 text-base font-bold tracking-tight text-[var(--ink)]">
+                        {stage.title}
+                      </div>
+                      <p className="mt-1.5 text-sm leading-relaxed text-[var(--ink-soft)]">
+                        {stage.detail}
+                      </p>
+                    </BezelCard>
+                  </li>
+                ))}
+              </ol>
+            </section>
+
+            <section className="space-y-4">
+              <H2>How to apply</H2>
               <Para>
-                The {s.title} has been awarded annually since the foundation of the {s.funder ?? "—"}. It covers full tuition,
-                an unrestricted living stipend, a return airfare, and a one-off settling allowance. Recipients are
-                expected to participate in the trust's standing programme of seminars during their tenure.
+                File a single online application before {deadlineText}. The awarding committee requests
+                supplementary materials if you progress to interview, and reference letters may follow up
+                to two weeks after the written round.
               </Para>
-            )}
-
-            <H2 index="02">Eligibility</H2>
-            {s.eligibility ? (
-              <Para>{s.eligibility}</Para>
-            ) : null}
-            <ul className="space-y-3">
-              {[
-                `Be a national of an eligible country${s.region ? ` in the ${s.region.toLowerCase()} region` : ""}.`,
-                `Hold (or expect to hold) an honours undergraduate degree by 1 October ${deadlineYear + 1}.`,
-                "Be 28 years of age or younger at the closing of the round.",
-                "Not have previously held a comparable award from the same funder.",
-              ].map((t, i) => (
-                <li key={i} className="grid grid-cols-12 gap-3 py-3 border-b border-[var(--rule)]">
-                  <span className="col-span-1 mono tabular" style={{ color: "var(--gold)" }}>{String(i+1).padStart(2,"0")}</span>
-                  <span className="col-span-11">{t}</span>
-                </li>
-              ))}
-            </ul>
-
-            <H2 index="03">Selection</H2>
-            <ol className="grid grid-cols-1 md:grid-cols-2 gap-px" style={{ background: "var(--rule)" }}>
-              {["Written round","Written examination","Regional interview","Final panel"].map((t, i) => (
-                <li key={t} className="p-6" style={{ background: "var(--paper-raised)" }}>
-                  <div className="mono" style={{ color: "var(--gold)", fontSize: 10 }}>{String(i+1).padStart(2,"0")}</div>
-                  <div className="serif mt-2" style={{ fontSize: "1.125rem" }}>{t}</div>
-                  <p className="mt-1" style={{ color: "var(--ink-soft)" }}>
-                    Conducted across {i+1} sittings between {fmtDate(s.deadline)} and the end of the panel round.
-                  </p>
-                </li>
-              ))}
-            </ol>
-
-            <H2 index="04">Apply</H2>
-            <Para>
-              File a single application; the trust will request supplementary materials should you progress
-              to interview. Letters of reference may be submitted up to two weeks after the written round.
-            </Para>
+            </section>
           </>
         }
         rail={
-          <>
-            <div className="border border-[var(--rule-strong)] p-6">
-              <div className="mono pb-3 border-b border-[var(--rule)]" style={{ color: "var(--gold)" }}>AWARD</div>
-              <div className="serif tabular mt-3" style={{ fontSize: "clamp(2rem, 3.5vw, 2.75rem)", fontWeight: 300, color: "var(--ink)" }}>
-                {fmtMoney(s.amount, s.currency)}
+          <BezelCard innerClassName="p-6 sm:p-7">
+            <div>
+              <div className="text-xs font-semibold text-[var(--oxford)]">Annual award</div>
+              <div className="mt-1.5 text-3xl sm:text-4xl font-bold tracking-tight tabular text-[var(--ink)]">
+                {amountText}
               </div>
-              <div className="mono mt-1" style={{ color: "var(--ink-soft)" }}>per annum, all costs included</div>
-              <div className="mt-6">
-                <DataList rows={[
-                  { k: "REF",      v: <span className="tabular">SC-{String(s.id).padStart(4,"0")}</span> },
-                  { k: "FUNDER",   v: s.funder ?? "—" },
-                  { k: "REGION",   v: s.region ?? "—" },
-                  { k: "LEVEL",    v: s.level ?? "—" },
-                  { k: "DEADLINE", v: <span className="mono" style={{ color: "var(--gold)" }}>{fmtDate(s.deadline)}</span> },
-                ]} />
+              <div className="mt-1 text-xs text-[var(--ink-soft)]">
+                Per annum, tuition &amp; stipend coverage
               </div>
             </div>
-            <div className="border border-[var(--rule-strong)] p-6">
-              <div className="mono pb-3 border-b border-[var(--rule)]" style={{ color: "var(--gold)" }}>ACTIONS</div>
-              <div className="space-y-3 mt-4">
-                {session.signedIn ? (
-                  <button
-                    onClick={() => { setApplyError(""); setApply(true); }}
-                    disabled={applyPending}
-                    className="btn-ink btn-gold w-full justify-center"
-                  >
-                    <span>{applyPending ? "Submitting…" : "Begin application"}</span>
-                  </button>
-                ) : (
-                  <a href={`#/login?next=/scholarships/${s.id}`} className="btn-ink btn-gold w-full justify-center"><span>Sign in to apply</span></a>
-                )}
-                <button
-                  onClick={handleSave}
-                  disabled={savePending}
-                  className="btn-ink w-full justify-center"
-                  style={{ opacity: savePending ? 0.65 : 1 }}
+
+            <dl className="mt-6 divide-y divide-[var(--rule)] text-sm">
+              <div className="flex items-center justify-between gap-4 py-2.5">
+                <dt className="text-[var(--ink-soft)] whitespace-nowrap">Reference</dt>
+                <dd className="font-semibold tabular text-[var(--ink)] whitespace-nowrap">{refCode}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 py-2.5">
+                <dt className="text-[var(--ink-soft)] whitespace-nowrap">Funder</dt>
+                <dd className="font-semibold text-[var(--ink)] text-right truncate">{funderText}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 py-2.5">
+                <dt className="text-[var(--ink-soft)] whitespace-nowrap">Region</dt>
+                <dd className="font-semibold text-[var(--ink)] whitespace-nowrap">{regionText}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 py-2.5">
+                <dt className="text-[var(--ink-soft)] whitespace-nowrap">Level</dt>
+                <dd className="font-semibold text-[var(--ink)] whitespace-nowrap">{levelText}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 py-2.5">
+                <dt className="text-[var(--ink-soft)] whitespace-nowrap">Deadline</dt>
+                <dd className="font-semibold tabular text-[var(--oxford)] whitespace-nowrap">{deadlineText}</dd>
+              </div>
+            </dl>
+
+            <div className="mt-6 pt-5 border-t border-[var(--rule)] space-y-2.5">
+              {session.signedIn ? (
+                <PillButton
+                  variant="accent"
+                  disabled={applyPending}
+                  onClick={() => {
+                    setApplyError("");
+                    setApply(true);
+                  }}
+                  className="w-full justify-between"
                 >
-                  <span>{savedId != null ? "Saved to folio ✓" : "Save to folio"}</span>
-                </button>
-                <a href="#/digest" className="btn-ink btn-ghost w-full justify-center"><span>Add to Sentinel</span></a>
-              </div>
+                  {applyPending ? "Submitting..." : "Begin application"}
+                </PillButton>
+              ) : (
+                <PillLink
+                  href={`#/login?next=/scholarships/${s.id}`}
+                  variant="accent"
+                  className="w-full justify-between"
+                >
+                  Sign in to apply
+                </PillLink>
+              )}
+
+              <PillButton
+                variant="ghost"
+                disabled={savePending}
+                onClick={handleSave}
+                className="w-full"
+              >
+                <span className="inline-flex items-center gap-2">
+                  {savedId != null ? (
+                    <>
+                      <Check className="h-4 w-4 text-[var(--oxford)]" strokeWidth={2} aria-hidden="true" />
+                      Saved to shortlist
+                    </>
+                  ) : (
+                    <>
+                      <Bookmark className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                      Save scholarship
+                    </>
+                  )}
+                </span>
+              </PillButton>
+
+              <a
+                href="#/digest"
+                className="flex items-center justify-center gap-1.5 pt-2 text-xs font-semibold text-[var(--ink-soft)] hover:text-[var(--oxford)] transition-colors"
+              >
+                Track deadline in Sentinel
+                <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </a>
             </div>
-          </>
+          </BezelCard>
         }
       />
+
       {apply && (
         <ApplyFlow
           title={s.title}
-          refCode={`SC-${String(s.id).padStart(4, "0")}`}
-          onClose={() => { setApply(false); setApplyError(""); }}
+          refCode={refCode}
+          onClose={() => {
+            setApply(false);
+            setApplyError("");
+          }}
           submitError={applyError}
           onSubmit={handleApplySubmit}
           steps={[
-            { title: "I — Particulars", fields: [{ key: "name", label: "Full name" }, { key: "dob", label: "Date of birth" }, { key: "nat", label: "Nationality" }] },
-            { title: "II — Eligibility", fields: [{ key: "deg", label: "Awarded degree" }, { key: "year", label: "Year of award" }, { key: "elig", label: "Confirm eligibility statement", type: "select", options: ["Yes", "Need clarification"] }] },
-            { title: "III — Written round", fields: [{ key: "stmt", label: "Personal statement (1,000 words)", type: "long" }, { key: "proj", label: "Proposed project (500 words)", type: "long" }] },
-            { title: "IV — References", fields: [{ key: "ref1", label: "Referee one (name & address)" }, { key: "ref2", label: "Referee two (name & address)" }] },
-            { title: "V — File & submit", fields: [{ key: "cv", label: "Curriculum vitae", type: "file" }, { key: "agree", label: "I confirm the above is accurate", type: "select", options: ["Yes", "No"] }] },
+            {
+              title: "Step 1: Particulars",
+              fields: [
+                { key: "name", label: "Full name" },
+                { key: "dob", label: "Date of birth" },
+                { key: "nat", label: "Nationality" },
+              ],
+            },
+            {
+              title: "Step 2: Eligibility",
+              fields: [
+                { key: "deg", label: "Awarded degree" },
+                { key: "year", label: "Year of award" },
+                {
+                  key: "elig",
+                  label: "Confirm eligibility statement",
+                  type: "select",
+                  options: ["Yes", "Need clarification"],
+                },
+              ],
+            },
+            {
+              title: "Step 3: Written round",
+              fields: [
+                { key: "stmt", label: "Personal statement (1,000 words)", type: "long" },
+                { key: "proj", label: "Proposed project (500 words)", type: "long" },
+              ],
+            },
+            {
+              title: "Step 4: References",
+              fields: [
+                { key: "ref1", label: "Referee one (name & address)" },
+                { key: "ref2", label: "Referee two (name & address)" },
+              ],
+            },
+            {
+              title: "Step 5: File & submit",
+              fields: [
+                { key: "cv", label: "Curriculum vitae", type: "file" },
+                {
+                  key: "agree",
+                  label: "I confirm the above is accurate",
+                  type: "select",
+                  options: ["Yes", "No"],
+                },
+              ],
+            },
           ]}
         />
       )}
