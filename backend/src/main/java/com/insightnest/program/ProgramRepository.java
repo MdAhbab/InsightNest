@@ -24,4 +24,7 @@ public interface ProgramRepository extends JpaRepository<Program, Long>, JpaSpec
 
     @Query("select distinct p.department from Program p where p.department is not null and p.archived = false order by p.department")
     List<String> findDistinctDepartments();
+
+    @Query("select distinct p.university.country from Program p where p.university is not null and p.university.country is not null and p.archived = false order by p.university.country")
+    List<String> findDistinctCountries();
 }

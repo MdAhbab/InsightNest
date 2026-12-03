@@ -4,5 +4,8 @@ public enum SubmissionPlanStatus {
     PLANNING,
     DRAFTING,
     INTERNAL_REVIEW,
-    SUBMITTED
+    SUBMITTED,
+    UNDER_REVIEW,
+    REVISION,
+    ACCEPTED
 }

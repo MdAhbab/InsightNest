@@ -65,8 +65,14 @@ public class SecurityConfig {
                                 "/api/v1/funding/campaigns/**",
                                 "/api/v1/blogs/**",
                                 "/api/v1/community/network",
+                                "/api/v1/community/users/*/network",
+                                "/api/v1/users/*/public",
                                 "/api/v1/publishing/venues/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/contact", "/api/v1/publishing/match").permitAll()
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/v1/contact",
+                                "/api/v1/publishing/match",
+                                "/api/v1/publishing/assist",
+                                "/api/v1/agent/counsellor").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(handling -> handling
                         .authenticationEntryPoint((request, response, ex) ->

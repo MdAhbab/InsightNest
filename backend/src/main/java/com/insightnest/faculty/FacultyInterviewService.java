@@ -343,7 +343,7 @@ public class FacultyInterviewService {
             for (FacultyMaterial m : ctx.materials) {
                 sb.append(idx++).append(". [").append(m.getMaterialType()).append("] \"")
                         .append(m.getTitle()).append("\"");
-                if (m.getVenue() != null && !m.getVenue().isBlank()) sb.append(" — ").append(m.getVenue());
+                if (m.getVenue() != null && !m.getVenue().isBlank()) sb.append(" (").append(m.getVenue()).append(")");
                 if (m.getPublicationYear() != null) sb.append(" (").append(m.getPublicationYear()).append(")");
                 sb.append("\n");
                 sb.append("   Summary: ").append(truncate(m.getSummary(), 450)).append("\n");
@@ -409,7 +409,7 @@ public class FacultyInterviewService {
 
         StringBuilder sb = new StringBuilder();
         sb.append("Welcome, ").append(firstName).append(". I'm ").append(ctx.faculty.getFullName())
-                .append("—glad we can have a focused research conversation")
+                .append(", and I am glad we can have a focused research conversation")
                 .append(topicFocus != null ? " centered on " + topicFocus : "").append(". ")
                 .append("Let's start with my ").append(formatType(primary.getMaterialType()))
                 .append(", \"").append(primary.getTitle()).append("\"").append(venueMeta).append(". ");
@@ -440,7 +440,7 @@ public class FacultyInterviewService {
             reaction.append("That's a concise starting point, though in a lab screening I look for deeper experimental specificity. ");
         } else if (!matchedDomainTerms.isEmpty()) {
             String highlighted = String.join(" and ", matchedDomainTerms.subList(0, Math.min(2, matchedDomainTerms.size())));
-            reaction.append("Good—connecting your answer directly to ").append(highlighted)
+            reaction.append("Good: connecting your answer directly to ").append(highlighted)
                     .append(" shows you engaged closely with our material. ");
         } else if (!matchedTechTerms.isEmpty()) {
             reaction.append("I appreciate the methodological framing around ")
@@ -686,8 +686,8 @@ public class FacultyInterviewService {
                 : "methodology, validation trade-offs, and open limitations");
 
         String readinessBrief = "Dear " + ctx.faculty.getFullName() + ",\n\n"
-                + "I have completed the prerequisite readings on your InsightNest Faculty Hub—particularly " + referencedWork
-                + "—and prepared around " + focusClause + ". "
+                + "I have completed the prerequisite readings on your InsightNest Faculty Hub, particularly " + referencedWork
+                + ", and prepared around " + focusClause + ". "
                 + "In reviewing your work, I am especially interested in investigating " + conceptClause
                 + " through a focused replication and ablation study. "
                 + "I would be grateful for a brief conversation on how my background could contribute to your group's active research.\n\n"

@@ -2,10 +2,13 @@ package com.insightnest.user;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.insightnest.common.BaseEntity;
+import com.insightnest.university.University;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.EnumType;
@@ -23,7 +26,7 @@ import java.util.stream.Collectors;
 // Entities are serialized when embedded in API responses (authors, hosts, applicants);
 // only id, fullName and roles may ever reach a client.
 @JsonIgnoreProperties({"password", "email", "username", "authorities", "enabled", "enabledFlag",
-        "suspended", "accountNonExpired", "accountNonLocked", "credentialsNonExpired"})
+        "suspended", "representedUniversity", "accountNonExpired", "accountNonLocked", "credentialsNonExpired"})
 public class User extends BaseEntity implements UserDetails {
     @Column(nullable = false)
     private String fullName;
@@ -40,6 +43,10 @@ public class User extends BaseEntity implements UserDetails {
 
     private boolean enabled = true;
     private boolean suspended = false;
+
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "represented_university_id")
+    private University representedUniversity;
 
     public String getFullName() {
         return fullName;
@@ -88,6 +95,14 @@ public class User extends BaseEntity implements UserDetails {
 
     public void setSuspended(boolean suspended) {
         this.suspended = suspended;
+    }
+
+    public University getRepresentedUniversity() {
+        return representedUniversity;
+    }
+
+    public void setRepresentedUniversity(University representedUniversity) {
+        this.representedUniversity = representedUniversity;
     }
 
     @Override

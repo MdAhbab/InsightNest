@@ -25,6 +25,8 @@ public class ResearchJoinRequest extends BaseEntity {
     @Enumerated(EnumType.STRING)
     private ResearchJoinStatus status = ResearchJoinStatus.PENDING;
 
+    private Long interviewSessionId;
+
     public ResearchProject getProject() {
         return project;
     }
@@ -63,5 +65,13 @@ public class ResearchJoinRequest extends BaseEntity {
 
     public void setStatus(ResearchJoinStatus status) {
         this.status = status;
+    }
+
+    public Long getInterviewSessionId() {
+        return interviewSessionId;
+    }
+
+    public void setInterviewSessionId(Long interviewSessionId) {
+        this.interviewSessionId = interviewSessionId;
     }
 }

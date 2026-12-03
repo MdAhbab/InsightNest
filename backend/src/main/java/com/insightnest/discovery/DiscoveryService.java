@@ -8,6 +8,9 @@ import com.insightnest.discovery.dto.RecommendedResearchDto;
 import com.insightnest.discovery.dto.RecommendedSubjectDto;
 import com.insightnest.discovery.dto.UniversityRecommendationsDto;
 import com.insightnest.exception.ApiException;
+import com.insightnest.funding.FundingCampaign;
+import com.insightnest.funding.FundingCampaignRepository;
+import com.insightnest.funding.FundingCampaignStatus;
 import com.insightnest.profile.FacultyProfile;
 import com.insightnest.profile.FacultyProfileRepository;
 import com.insightnest.profile.LearnerProfile;
@@ -20,12 +23,15 @@ import com.insightnest.research.ResearchProjectStatus;
 import com.insightnest.saved.SavedItem;
 import com.insightnest.saved.SavedItemRepository;
 import com.insightnest.saved.SavedItemType;
+import com.insightnest.scholarship.Scholarship;
+import com.insightnest.scholarship.ScholarshipRepository;
 import com.insightnest.university.University;
 import com.insightnest.university.UniversityRepository;
 import com.insightnest.user.Role;
 import com.insightnest.user.User;
 import com.insightnest.user.UserRepository;
 import com.insightnest.user.UserService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,6 +69,8 @@ public class DiscoveryService {
     private final LearnerProfileRepository learnerProfileRepository;
     private final SavedItemRepository savedItemRepository;
     private final UserService userService;
+    private final ScholarshipRepository scholarshipRepository;
+    private final FundingCampaignRepository fundingCampaignRepository;
 
     public DiscoveryService(
             ClassicalMlSearchEngine searchEngine,
@@ -75,6 +83,25 @@ public class DiscoveryService {
             SavedItemRepository savedItemRepository,
             UserService userService
     ) {
+        this(searchEngine, universityRepository, programRepository, researchProjectRepository,
+                userRepository, facultyProfileRepository, learnerProfileRepository,
+                savedItemRepository, userService, null, null);
+    }
+
+    @Autowired
+    public DiscoveryService(
+            ClassicalMlSearchEngine searchEngine,
+            UniversityRepository universityRepository,
+            ProgramRepository programRepository,
+            ResearchProjectRepository researchProjectRepository,
+            UserRepository userRepository,
+            FacultyProfileRepository facultyProfileRepository,
+            LearnerProfileRepository learnerProfileRepository,
+            SavedItemRepository savedItemRepository,
+            UserService userService,
+            ScholarshipRepository scholarshipRepository,
+            FundingCampaignRepository fundingCampaignRepository
+    ) {
         this.searchEngine = searchEngine;
         this.universityRepository = universityRepository;
         this.programRepository = programRepository;
@@ -84,13 +111,21 @@ public class DiscoveryService {
         this.learnerProfileRepository = learnerProfileRepository;
         this.savedItemRepository = savedItemRepository;
         this.userService = userService;
+        this.scholarshipRepository = scholarshipRepository;
+        this.fundingCampaignRepository = fundingCampaignRepository;
     }
 
     @Transactional(readOnly = true)
     public DiscoverySearchResponse search(String query, String typeParam, Integer limitParam) {
+        return search(query, typeParam, limitParam, 0);
+    }
+
+    @Transactional(readOnly = true)
+    public DiscoverySearchResponse search(String query, String typeParam, Integer limitParam, Integer offsetParam) {
         String safeQuery = query == null ? "" : query.trim();
         DiscoveryEntityType filterType = parseEntityTypeFilter(typeParam);
-        int limit = limitParam == null ? 30 : Math.max(1, Math.min(100, limitParam));
+        int limit = limitParam == null ? 36 : Math.max(1, Math.min(100, limitParam));
+        int offset = offsetParam == null ? 0 : Math.max(0, offsetParam);
 
         List<University> universities = universityRepository.findAll().stream()
                 .filter(u -> !u.isArchived())
@@ -387,13 +422,168 @@ public class DiscoveryService {
             ));
         }
 
+        // 5. Academic Programmes
+        for (Program p : programs) {
+            String key = "PROGRAM:" + p.getId();
+            University u = p.getUniversity();
+            String uniName = u != null ? u.getName() : null;
+            String location = u != null ? joinNonBlank(", ", u.getCity(), u.getCountry()) : null;
+            List<String> secondary = new ArrayList<>();
+            if (notBlank(uniName)) secondary.add(uniName);
+            if (notBlank(p.getDepartment())) secondary.add(p.getDepartment());
+            if (notBlank(p.getType())) secondary.add(p.getType());
+            if (u != null && notBlank(u.getCountry())) secondary.add(u.getCountry());
+
+            List<String> keywords = new ArrayList<>();
+            if (notBlank(p.getType())) keywords.add(p.getType().trim());
+            if (notBlank(p.getDepartment())) keywords.add(p.getDepartment().trim());
+            if (u != null && notBlank(u.getCountry())) keywords.add(u.getCountry().trim());
+            if (notBlank(p.getDuration())) keywords.add(p.getDuration().trim());
+
+            String subtitle = joinNonBlank(" · ",
+                    p.getType(),
+                    uniName,
+                    p.getDepartment(),
+                    p.getApplicationDeadline() != null ? "Deadline " + p.getApplicationDeadline() : null
+            );
+            double prior = p.getApplicationDeadline() != null
+                    && !p.getApplicationDeadline().isBefore(java.time.LocalDate.now()) ? 0.72 : 0.45;
+
+            documents.add(new ClassicalMlSearchEngine.IndexedDocument(
+                    key,
+                    p.getName(),
+                    secondary,
+                    dedupeLimit(keywords, 12),
+                    joinNonBlank(" ", p.getDescription(), p.getDepartment(), p.getType(), uniName, location, p.getTuition()),
+                    prior
+            ));
+            metadataByKey.put(key, new CandidateMetadata(
+                    DiscoveryEntityType.PROGRAM,
+                    p.getId(),
+                    p.getName(),
+                    subtitle.isBlank() ? "Academic Programme" : subtitle,
+                    truncate(notBlank(p.getDescription()) ? p.getDescription() : p.getName(), 240),
+                    blankToNull(uniName),
+                    blankToNull(location),
+                    dedupeLimit(keywords, 6),
+                    "#/programs/" + p.getId()
+            ));
+        }
+
+        // 6. Scholarships
+        if (scholarshipRepository != null) {
+            List<Scholarship> scholarships = scholarshipRepository.findAll().stream()
+                    .filter(sc -> !sc.isArchived())
+                    .toList();
+            for (Scholarship sc : scholarships) {
+                String key = "SCHOLARSHIP:" + sc.getId();
+                List<String> secondary = new ArrayList<>();
+                if (notBlank(sc.getFunder())) secondary.add(sc.getFunder());
+                if (notBlank(sc.getRegion())) secondary.add(sc.getRegion());
+                if (notBlank(sc.getLevel())) secondary.add(sc.getLevel());
+
+                List<String> keywords = new ArrayList<>();
+                if (notBlank(sc.getLevel())) keywords.add(sc.getLevel().trim());
+                if (notBlank(sc.getRegion())) keywords.add(sc.getRegion().trim());
+                if (notBlank(sc.getFunder())) keywords.add(sc.getFunder().trim());
+
+                String amountLabel = sc.getAmount() != null
+                        ? (notBlank(sc.getCurrency()) ? sc.getCurrency() + " " : "") + sc.getAmount().stripTrailingZeros().toPlainString()
+                        : null;
+                String subtitle = joinNonBlank(" · ",
+                        sc.getFunder(),
+                        amountLabel,
+                        sc.getLevel(),
+                        sc.getRegion()
+                );
+                double prior = sc.getDeadline() != null
+                        && !sc.getDeadline().isBefore(java.time.LocalDate.now()) ? 0.76 : 0.42;
+
+                documents.add(new ClassicalMlSearchEngine.IndexedDocument(
+                        key,
+                        sc.getTitle(),
+                        secondary,
+                        dedupeLimit(keywords, 12),
+                        joinNonBlank(" ", sc.getDescription(), sc.getEligibility(), sc.getFunder(), sc.getRegion(), sc.getLevel()),
+                        prior
+                ));
+                metadataByKey.put(key, new CandidateMetadata(
+                        DiscoveryEntityType.SCHOLARSHIP,
+                        sc.getId(),
+                        sc.getTitle(),
+                        subtitle.isBlank() ? "Scholarship" : subtitle,
+                        truncate(notBlank(sc.getDescription()) ? sc.getDescription() : sc.getTitle(), 240),
+                        blankToNull(sc.getFunder()),
+                        blankToNull(sc.getRegion()),
+                        dedupeLimit(keywords, 6),
+                        "#/scholarships/" + sc.getId()
+                ));
+            }
+        }
+
+        // 7. Research Funding Campaigns
+        if (fundingCampaignRepository != null) {
+            List<FundingCampaign> campaigns = fundingCampaignRepository.findAll().stream()
+                    .filter(c -> c.getStatus() != FundingCampaignStatus.PAUSED)
+                    .toList();
+            for (FundingCampaign c : campaigns) {
+                String key = "FUNDING:" + c.getId();
+                List<String> secondary = new ArrayList<>();
+                if (notBlank(c.getInstitution())) secondary.add(c.getInstitution());
+                if (notBlank(c.getLab())) secondary.add(c.getLab());
+                if (notBlank(c.getField())) secondary.add(c.getField());
+                if (c.getResearcher() != null && notBlank(c.getResearcher().getFullName())) {
+                    secondary.add(c.getResearcher().getFullName());
+                }
+
+                List<String> keywords = new ArrayList<>();
+                if (notBlank(c.getField())) keywords.add(c.getField().trim());
+                if (c.getDisclosureTier() != null) keywords.add(c.getDisclosureTier().name().replace('_', ' '));
+                if (notBlank(c.getInstitution())) keywords.add(c.getInstitution().trim());
+
+                String goalLabel = c.getGoalAmountUsd() != null
+                        ? "$" + c.getGoalAmountUsd().stripTrailingZeros().toPlainString() + " goal"
+                        : null;
+                String subtitle = joinNonBlank(" · ",
+                        c.getInstitution(),
+                        c.getField(),
+                        c.getDisclosureScore() + "% disclosure",
+                        goalLabel
+                );
+                double prior = Math.min(1.0, 0.5 + (c.getDisclosureScore() / 250.0));
+
+                documents.add(new ClassicalMlSearchEngine.IndexedDocument(
+                        key,
+                        c.getTitle(),
+                        secondary,
+                        dedupeLimit(keywords, 12),
+                        joinNonBlank(" ", c.getTagline(), c.getPublicSummary(), c.getField(), c.getInstitution(), c.getLab()),
+                        prior
+                ));
+                metadataByKey.put(key, new CandidateMetadata(
+                        DiscoveryEntityType.FUNDING,
+                        c.getId(),
+                        c.getTitle(),
+                        subtitle.isBlank() ? "Research Funding Proposal" : subtitle,
+                        truncate(notBlank(c.getTagline()) ? c.getTagline() : c.getPublicSummary(), 240),
+                        blankToNull(c.getInstitution()),
+                        blankToNull(c.getLab()),
+                        dedupeLimit(keywords, 6),
+                        "#/funding/" + c.getId()
+                ));
+            }
+        }
+
         List<ClassicalMlSearchEngine.ScoredMatch> ranked = searchEngine.rank(safeQuery, List.of(), documents, false);
 
         Map<String, Integer> countsByType = new LinkedHashMap<>();
         countsByType.put(DiscoveryEntityType.UNIVERSITY.name(), 0);
+        countsByType.put(DiscoveryEntityType.PROGRAM.name(), 0);
         countsByType.put(DiscoveryEntityType.LAB.name(), 0);
         countsByType.put(DiscoveryEntityType.PERSON.name(), 0);
         countsByType.put(DiscoveryEntityType.RESEARCH.name(), 0);
+        countsByType.put(DiscoveryEntityType.SCHOLARSHIP.name(), 0);
+        countsByType.put(DiscoveryEntityType.FUNDING.name(), 0);
 
         List<DiscoverySearchResultDto> filteredResults = new ArrayList<>();
         for (ClassicalMlSearchEngine.ScoredMatch match : ranked) {
@@ -422,9 +612,9 @@ public class DiscoveryService {
         }
 
         int totalResults = filteredResults.size();
-        List<DiscoverySearchResultDto> limited = filteredResults.size() > limit
-                ? filteredResults.subList(0, limit)
-                : filteredResults;
+        int fromIndex = Math.min(offset, totalResults);
+        int toIndex = Math.min(fromIndex + limit, totalResults);
+        List<DiscoverySearchResultDto> pageSlice = filteredResults.subList(fromIndex, toIndex);
 
         return new DiscoverySearchResponse(
                 safeQuery,
@@ -432,7 +622,7 @@ public class DiscoveryService {
                 ClassicalMlSearchEngine.ENGINE_LABEL,
                 totalResults,
                 countsByType,
-                limited
+                pageSlice
         );
     }
 
@@ -933,7 +1123,7 @@ public class DiscoveryService {
             return DiscoveryEntityType.valueOf(typeParam.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
             throw new ApiException(HttpStatus.BAD_REQUEST,
-                    "Invalid discovery type '" + typeParam + "'. Expected ALL, UNIVERSITY, LAB, PERSON, or RESEARCH.");
+                    "Invalid discovery type '" + typeParam + "'. Expected ALL, UNIVERSITY, PROGRAM, LAB, PERSON, RESEARCH, SCHOLARSHIP, or FUNDING.");
         }
     }
 

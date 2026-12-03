@@ -11,13 +11,17 @@ import com.insightnest.university.UniversityRepository;
 import com.insightnest.user.Role;
 import com.insightnest.user.User;
 import com.insightnest.user.UserService;
+import jakarta.persistence.criteria.Predicate;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -44,7 +48,7 @@ public class ProgramService {
         University university = universityRepository.findById(request.getUniversityId())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "University not found"));
         Program program = new Program();
-        applyProgram(program, request, university);
+        applyProgram(program, request, university, false);
         Program saved = programRepository.save(program);
         eventPublisher.publishEvent(new AuditEvent(userService.getCurrentUser(), "PROGRAM_CREATED",
                 "Program", saved.getId(), saved.getName()));
@@ -56,9 +60,21 @@ public class ProgramService {
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Program not found"));
         University university = universityRepository.findById(request.getUniversityId())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "University not found"));
-        applyProgram(program, request, university);
+        applyProgram(program, request, university, true);
         Program saved = programRepository.save(program);
         eventPublisher.publishEvent(new AuditEvent(userService.getCurrentUser(), "PROGRAM_UPDATED",
+                "Program", saved.getId(), saved.getName()));
+        return saved;
+    }
+
+    @Transactional
+    public Program setArchived(Long id, boolean archived) {
+        Program program = programRepository.findById(id)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Program not found"));
+        program.setArchived(archived);
+        Program saved = programRepository.save(program);
+        eventPublisher.publishEvent(new AuditEvent(userService.getCurrentUser(),
+                archived ? "PROGRAM_ARCHIVED" : "PROGRAM_PUBLISHED",
                 "Program", saved.getId(), saved.getName()));
         return saved;
     }
@@ -87,13 +103,63 @@ public class ProgramService {
         return programApplicationRepository.save(application);
     }
 
+    @Transactional
+    public ProgramApplication updateMyApplication(Long id, ProgramApplicationRequest request) {
+        User user = userService.getCurrentUser();
+        ProgramApplication application = programApplicationRepository.findById(id)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Application not found"));
+        if (!application.getLearner().getId().equals(user.getId())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "You can only update your own application");
+        }
+        if (application.getStatus() != ProgramApplicationStatus.PENDING
+                && application.getStatus() != ProgramApplicationStatus.NEEDS_INFO) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "Can only edit applications in PENDING or NEEDS_INFO status");
+        }
+        if (request.getEducationSummary() != null) {
+            application.setEducationSummary(request.getEducationSummary());
+        }
+        if (request.getStatementOfPurpose() != null) {
+            application.setStatementOfPurpose(request.getStatementOfPurpose());
+        }
+        if (request.getSupportingDocumentPath() != null) {
+            application.setSupportingDocumentPath(request.getSupportingDocumentPath());
+        }
+        boolean resubmitted = application.getStatus() == ProgramApplicationStatus.NEEDS_INFO;
+        if (resubmitted) {
+            application.setStatus(ProgramApplicationStatus.PENDING);
+        }
+        ProgramApplication saved = programApplicationRepository.save(application);
+        eventPublisher.publishEvent(new AuditEvent(user,
+                resubmitted ? "PROGRAM_APPLICATION_RESUBMITTED" : "PROGRAM_APPLICATION_UPDATED",
+                "ProgramApplication", saved.getId(), saved.getProgram().getName()));
+        return saved;
+    }
+
     public List<ProgramApplication> getMyApplications() {
         User user = userService.getCurrentUser();
         return programApplicationRepository.findByLearner(user);
     }
 
     public Page<ProgramApplication> getAllApplications(Pageable pageable) {
-        return programApplicationRepository.findAll(pageable);
+        return getAllApplications(null, null, pageable);
+    }
+
+    public Page<ProgramApplication> getAllApplications(Long universityId, ProgramApplicationStatus status, Pageable pageable) {
+        if (universityId == null && status == null) {
+            return programApplicationRepository.findAll(pageable);
+        }
+        Specification<ProgramApplication> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (universityId != null) {
+                predicates.add(cb.equal(root.get("program").get("university").get("id"), universityId));
+            }
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+        return programApplicationRepository.findAll(spec, pageable);
     }
 
     public ProgramApplication withdrawApplication(Long id) {
@@ -132,7 +198,7 @@ public class ProgramService {
         return saved;
     }
 
-    private void applyProgram(Program program, ProgramRequest request, University university) {
+    private void applyProgram(Program program, ProgramRequest request, University university, boolean preserveImageIfNull) {
         program.setName(request.getName());
         program.setType(request.getType());
         program.setDepartment(request.getDepartment());
@@ -140,7 +206,9 @@ public class ProgramService {
         program.setDescription(request.getDescription());
         program.setApplicationDeadline(request.getApplicationDeadline());
         program.setTuition(request.getTuition());
-        program.setImageUrl(request.getImageUrl());
+        if (!preserveImageIfNull || request.getImageUrl() != null) {
+            program.setImageUrl(request.getImageUrl());
+        }
         program.setUniversity(university);
         program.setArchived(request.isArchived());
     }

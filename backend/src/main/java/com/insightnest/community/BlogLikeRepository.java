@@ -12,4 +12,6 @@ public interface BlogLikeRepository extends JpaRepository<BlogLike, Long> {
     boolean existsByPostIdAndUserId(Long postId, Long userId);
 
     List<BlogLike> findByUserId(Long userId);
+
+    void deleteByPostId(Long postId);
 }

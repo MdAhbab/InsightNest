@@ -44,6 +44,27 @@ public class WebinarService {
         return webinarRepository.save(webinar);
     }
 
+    public Webinar update(Long id, WebinarRequest request) {
+        User user = userService.getCurrentUser();
+        Webinar webinar = webinarRepository.findById(id)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Webinar not found"));
+        boolean isHost = webinar.getHost() != null && webinar.getHost().getId().equals(user.getId());
+        boolean isPrivileged = user.getRoles().contains(Role.ADMIN) || user.getRoles().contains(Role.UNIVERSITY_REP);
+        if (!isHost && !isPrivileged) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only the webinar host, university rep, or admin can update this webinar");
+        }
+        webinar.setTitle(request.getTitle());
+        webinar.setDescription(request.getDescription());
+        webinar.setScheduledAt(request.getScheduledAt());
+        webinar.setMeetingLink(request.getMeetingLink());
+        if (request.getImageUrl() != null) {
+            webinar.setImageUrl(request.getImageUrl());
+        }
+        webinar.setDurationMinutes(request.getDurationMinutes());
+        webinar.setSpeakerAffiliation(request.getSpeakerAffiliation());
+        return webinarRepository.save(webinar);
+    }
+
     public WebinarRegistration register(Long webinarId) {
         User user = userService.getCurrentUser();
         Webinar webinar = webinarRepository.findById(webinarId)

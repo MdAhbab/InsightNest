@@ -3,11 +3,14 @@ package com.insightnest.agent;
 import com.insightnest.agent.dto.DigestItem;
 import com.insightnest.agent.dto.DigestResponse;
 import com.insightnest.notification.NotificationService;
+import com.insightnest.profile.ProfileService;
+import com.insightnest.profile.dto.UserPreferencesDto;
 import com.insightnest.user.User;
 import com.insightnest.user.UserRepository;
 import com.insightnest.user.UserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -16,9 +19,8 @@ import java.util.List;
 
 /**
  * Deadline Sentinel (agents.md §4). Turns a user's deadline digest into an in-app
- * notification. Idempotent per ISO week — the notification title carries the week, and
- * {@link NotificationService#notifyReplacingByTitle} deletes any existing same-title
- * notification first, so re-runs replace rather than duplicate (key SENTINEL-{user}-{isoWeek}).
+ * notification. Idempotent per ISO week and honors each user's sentinelEnabled &
+ * digestCadence preferences.
  */
 @Service
 public class SentinelService {
@@ -29,15 +31,26 @@ public class SentinelService {
     private final NotificationService notificationService;
     private final UserService userService;
     private final UserRepository userRepository;
+    private final ProfileService profileService;
 
     public SentinelService(AgentBrain brain,
                            NotificationService notificationService,
                            UserService userService,
                            UserRepository userRepository) {
+        this(brain, notificationService, userService, userRepository, null);
+    }
+
+    @Autowired
+    public SentinelService(AgentBrain brain,
+                           NotificationService notificationService,
+                           UserService userService,
+                           UserRepository userRepository,
+                           ProfileService profileService) {
         this.brain = brain;
         this.notificationService = notificationService;
         this.userService = userService;
         this.userRepository = userRepository;
+        this.profileService = profileService;
     }
 
     /** On-demand run for the signed-in user; also returns the digest for immediate display. */
@@ -47,7 +60,12 @@ public class SentinelService {
 
     public DigestResponse runForUser(User user) {
         DigestResponse digest = brain.digest(user);
-        notificationService.notifyReplacingByTitle(user, weeklyTitle(), compose(digest));
+        UserPreferencesDto prefs = profileService != null
+                ? profileService.getPreferences(user)
+                : UserPreferencesDto.defaults();
+        if (prefs.inAppNotifications() && prefs.sentinelEnabled() && !"OFF".equalsIgnoreCase(prefs.digestCadence())) {
+            notificationService.notifyReplacingByTitle(user, weeklyTitle(), compose(digest));
+        }
         return digest;
     }
 
@@ -57,6 +75,12 @@ public class SentinelService {
         int delivered = 0;
         for (User user : users) {
             try {
+                UserPreferencesDto prefs = profileService != null
+                        ? profileService.getPreferences(user)
+                        : UserPreferencesDto.defaults();
+                if (!prefs.inAppNotifications() || !prefs.sentinelEnabled() || "OFF".equalsIgnoreCase(prefs.digestCadence())) {
+                    continue;
+                }
                 runForUser(user);
                 delivered++;
             } catch (RuntimeException e) {
@@ -70,7 +94,7 @@ public class SentinelService {
         LocalDate today = LocalDate.now();
         int week = today.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR);
         int year = today.get(IsoFields.WEEK_BASED_YEAR);
-        return String.format("Deadline Sentinel — %d-W%02d", year, week);
+        return String.format("Deadline Sentinel (%d-W%02d)", year, week);
     }
 
     private static String compose(DigestResponse digest) {

@@ -220,7 +220,7 @@ class VenueMatcherServiceTest {
     void researcherAssistDeterministicFallbackSupportsAllFourModes() {
         User researcher = new User();
         researcher.setFullName("Dr. Maya Lin");
-        when(userService.getCurrentUser()).thenReturn(researcher);
+        when(userService.findCurrentUser()).thenReturn(Optional.of(researcher));
         when(geminiChatModel.isConfigured()).thenReturn(false);
 
         for (AssistMode mode : AssistMode.values()) {
@@ -237,5 +237,38 @@ class VenueMatcherServiceTest {
             assertFalse(res.checklistItems().isEmpty());
             assertFalse(res.suggestedKeywords().isEmpty());
         }
+    }
+
+    @Test
+    void guestAssistUsesDeterministicToolkitWithoutCallingGemini() {
+        when(userService.findCurrentUser()).thenReturn(Optional.empty());
+
+        ResearcherAssistResponse res = researcherAssistService.assist(new ResearcherAssistRequest(
+                AssistMode.ABSTRACT_AUDIT,
+                "Physics-Guided Flood Warning Networks",
+                "However, existing gauges drift during peak monsoon surges. We propose a calibrated LoRaWAN framework tested on 18 stations reducing error by 45%.",
+                "Environmental Research Letters",
+                null
+        ));
+
+        assertEquals("deterministic-academic-toolkit", res.provider());
+        assertFalse(res.outputMarkdown().isBlank());
+        assertFalse(res.suggestedKeywords().isEmpty());
+    }
+
+    @Test
+    void all32SeededVenuesHaveScholarlyMetadataAnd7StagePlanStatusesExist() {
+        for (AcademicVenue v : seededVenues) {
+            assertNotNull(v.getIssn(), "Missing ISSN for " + v.getShortName());
+            assertNotNull(v.getIndexing(), "Missing indexing for " + v.getShortName());
+            assertNotNull(v.getReviewModel(), "Missing reviewModel for " + v.getShortName());
+            assertNotNull(v.getPageOrWordLimit(), "Missing pageOrWordLimit for " + v.getShortName());
+            assertNotNull(v.getTemplateFormat(), "Missing templateFormat for " + v.getShortName());
+            assertNotNull(v.getWaiverSummary(), "Missing waiverSummary for " + v.getShortName());
+        }
+        assertEquals(7, SubmissionPlanStatus.values().length);
+        assertNotNull(SubmissionPlanStatus.valueOf("UNDER_REVIEW"));
+        assertNotNull(SubmissionPlanStatus.valueOf("REVISION"));
+        assertNotNull(SubmissionPlanStatus.valueOf("ACCEPTED"));
     }
 }

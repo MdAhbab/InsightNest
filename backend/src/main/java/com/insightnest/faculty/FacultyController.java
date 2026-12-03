@@ -9,6 +9,7 @@ import com.insightnest.faculty.dto.InterviewReplyRequest;
 import com.insightnest.faculty.dto.InterviewSessionResponse;
 import com.insightnest.faculty.dto.MarkMaterialReadRequest;
 import com.insightnest.faculty.dto.StartInterviewRequest;
+import com.insightnest.faculty.dto.UpdateFacultyMaterialRequest;
 import jakarta.validation.Valid;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ContentDisposition;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -77,6 +79,13 @@ public class FacultyController {
     @PreAuthorize("hasAnyRole('FACULTY','ADMIN')")
     public FacultyMaterialResponse createMaterial(@Valid @RequestBody CreateFacultyMaterialRequest request) {
         return materialService.createMaterial(request);
+    }
+
+    @PutMapping("/materials/{id}")
+    @PreAuthorize("hasAnyRole('FACULTY','ADMIN')")
+    public FacultyMaterialResponse updateMaterial(@PathVariable Long id,
+                                                  @RequestBody UpdateFacultyMaterialRequest request) {
+        return materialService.updateMaterial(id, request);
     }
 
     @PostMapping(value = "/materials/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

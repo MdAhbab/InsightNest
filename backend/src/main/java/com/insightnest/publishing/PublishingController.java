@@ -1,6 +1,7 @@
 package com.insightnest.publishing;
 
 import com.insightnest.publishing.dto.AcademicVenueDto;
+import com.insightnest.publishing.dto.AcademicVenueRequest;
 import com.insightnest.publishing.dto.CreateSubmissionPlanRequest;
 import com.insightnest.publishing.dto.ResearcherAssistRequest;
 import com.insightnest.publishing.dto.ResearcherAssistResponse;
@@ -8,13 +9,16 @@ import com.insightnest.publishing.dto.SubmissionPlanDto;
 import com.insightnest.publishing.dto.UpdateSubmissionPlanRequest;
 import com.insightnest.publishing.dto.VenueMatchRequest;
 import com.insightnest.publishing.dto.VenueMatchResponse;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -48,6 +52,28 @@ public class PublishingController {
             @RequestParam(name = "openAccessOnly", required = false) Boolean openAccessOnly
     ) {
         return venueMatcherService.listVenues(q, venueType, field, openAccessOnly);
+    }
+
+    @PostMapping("/venues")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<AcademicVenueDto> createVenue(@Valid @RequestBody AcademicVenueRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(venueMatcherService.createVenue(request));
+    }
+
+    @PutMapping("/venues/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public AcademicVenueDto updateVenue(
+            @PathVariable("id") Long id,
+            @Valid @RequestBody AcademicVenueRequest request
+    ) {
+        return venueMatcherService.updateVenue(id, request);
+    }
+
+    @DeleteMapping("/venues/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Void> deleteVenue(@PathVariable("id") Long id) {
+        venueMatcherService.deleteVenue(id);
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/match")

@@ -15,6 +15,8 @@ public interface ForumThreadUpvoteRepository extends JpaRepository<ForumThreadUp
 
     long countByThreadId(Long threadId);
 
+    void deleteByThreadId(Long threadId);
+
     @Query("select u.thread.id from ForumThreadUpvote u where u.user.id = :userId and u.thread.id in :threadIds")
     Set<Long> findUpvotedThreadIds(@Param("userId") Long userId, @Param("threadIds") Collection<Long> threadIds);
 }

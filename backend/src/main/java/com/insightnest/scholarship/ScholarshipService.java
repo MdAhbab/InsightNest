@@ -12,8 +12,10 @@ import com.insightnest.user.UserService;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -37,7 +39,7 @@ public class ScholarshipService {
 
     public Scholarship createScholarship(ScholarshipRequest request) {
         Scholarship scholarship = new Scholarship();
-        applyScholarship(scholarship, request);
+        applyScholarship(scholarship, request, false);
         Scholarship saved = scholarshipRepository.save(scholarship);
         eventPublisher.publishEvent(new AuditEvent(userService.getCurrentUser(), "SCHOLARSHIP_CREATED",
                 "Scholarship", saved.getId(), saved.getTitle()));
@@ -47,9 +49,21 @@ public class ScholarshipService {
     public Scholarship updateScholarship(Long id, ScholarshipRequest request) {
         Scholarship scholarship = scholarshipRepository.findById(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Scholarship not found"));
-        applyScholarship(scholarship, request);
+        applyScholarship(scholarship, request, true);
         Scholarship saved = scholarshipRepository.save(scholarship);
         eventPublisher.publishEvent(new AuditEvent(userService.getCurrentUser(), "SCHOLARSHIP_UPDATED",
+                "Scholarship", saved.getId(), saved.getTitle()));
+        return saved;
+    }
+
+    @Transactional
+    public Scholarship setArchived(Long id, boolean archived) {
+        Scholarship scholarship = scholarshipRepository.findById(id)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Scholarship not found"));
+        scholarship.setArchived(archived);
+        Scholarship saved = scholarshipRepository.save(scholarship);
+        eventPublisher.publishEvent(new AuditEvent(userService.getCurrentUser(),
+                archived ? "SCHOLARSHIP_ARCHIVED" : "SCHOLARSHIP_PUBLISHED",
                 "Scholarship", saved.getId(), saved.getTitle()));
         return saved;
     }
@@ -70,9 +84,44 @@ public class ScholarshipService {
         ScholarshipApplication application = new ScholarshipApplication();
         application.setScholarship(scholarship);
         application.setLearner(user);
+        application.setEducationSummary(request.getEducationSummary());
         application.setPersonalStatement(request.getPersonalStatement());
+        application.setSupportingDocumentPath(request.getSupportingDocumentPath());
         application.setNotes(request.getNotes());
         return scholarshipApplicationRepository.save(application);
+    }
+
+    @Transactional
+    public ScholarshipApplication updateMyApplication(Long id, ScholarshipApplicationRequest request) {
+        User user = userService.getCurrentUser();
+        ScholarshipApplication application = scholarshipApplicationRepository.findById(id)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Application not found"));
+        if (!application.getLearner().getId().equals(user.getId())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "You can only update your own application");
+        }
+        if (application.getStatus() != ScholarshipApplicationStatus.PENDING
+                && application.getStatus() != ScholarshipApplicationStatus.NEEDS_INFO) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "Can only edit applications in PENDING or NEEDS_INFO status");
+        }
+        if (request.getEducationSummary() != null) {
+            application.setEducationSummary(request.getEducationSummary());
+        }
+        if (request.getPersonalStatement() != null) {
+            application.setPersonalStatement(request.getPersonalStatement());
+        }
+        if (request.getSupportingDocumentPath() != null) {
+            application.setSupportingDocumentPath(request.getSupportingDocumentPath());
+        }
+        boolean resubmitted = application.getStatus() == ScholarshipApplicationStatus.NEEDS_INFO;
+        if (resubmitted) {
+            application.setStatus(ScholarshipApplicationStatus.PENDING);
+        }
+        ScholarshipApplication saved = scholarshipApplicationRepository.save(application);
+        eventPublisher.publishEvent(new AuditEvent(user,
+                resubmitted ? "SCHOLARSHIP_APPLICATION_RESUBMITTED" : "SCHOLARSHIP_APPLICATION_UPDATED",
+                "ScholarshipApplication", saved.getId(), saved.getScholarship().getTitle()));
+        return saved;
     }
 
     public List<ScholarshipApplication> getMyApplications() {
@@ -81,7 +130,15 @@ public class ScholarshipService {
     }
 
     public Page<ScholarshipApplication> getAllApplications(Pageable pageable) {
-        return scholarshipApplicationRepository.findAll(pageable);
+        return getAllApplications(null, pageable);
+    }
+
+    public Page<ScholarshipApplication> getAllApplications(ScholarshipApplicationStatus status, Pageable pageable) {
+        if (status == null) {
+            return scholarshipApplicationRepository.findAll(pageable);
+        }
+        Specification<ScholarshipApplication> spec = (root, query, cb) -> cb.equal(root.get("status"), status);
+        return scholarshipApplicationRepository.findAll(spec, pageable);
     }
 
     public ScholarshipApplication withdrawApplication(Long id) {
@@ -120,13 +177,15 @@ public class ScholarshipService {
         return saved;
     }
 
-    private void applyScholarship(Scholarship scholarship, ScholarshipRequest request) {
+    private void applyScholarship(Scholarship scholarship, ScholarshipRequest request, boolean preserveImageIfNull) {
         scholarship.setTitle(request.getTitle());
         scholarship.setDescription(request.getDescription());
         scholarship.setEligibility(request.getEligibility());
         scholarship.setDeadline(request.getDeadline());
         scholarship.setFunder(request.getFunder());
-        scholarship.setImageUrl(request.getImageUrl());
+        if (!preserveImageIfNull || request.getImageUrl() != null) {
+            scholarship.setImageUrl(request.getImageUrl());
+        }
         scholarship.setAmount(request.getAmount());
         scholarship.setCurrency(request.getCurrency());
         scholarship.setRegion(request.getRegion());

@@ -84,7 +84,10 @@ public class FacultyDataSeeder implements CommandLineRunner {
                         ? profile.getDepartment() + " Research Group"
                         : faculty.getFullName() + " Research Group");
 
-        if (containsAny(combinedContext, "climate", "earth", "remote sensing", "satellite", "urban heat", "gis", "hydrology", "water", "environment")) {
+        if (containsAny(combinedContext, "hydrology", "flood", "river", "watershed", "water", "arsenic", "groundwater", "delta")) {
+            return buildHydrologyMaterials(faculty, labName);
+        }
+        if (containsAny(combinedContext, "urban heat", "climate", "earth", "remote sensing", "satellite", "gis", "environment")) {
             return buildClimateMaterials(faculty, labName);
         }
         if (containsAny(combinedContext, "health", "clinical", "epidemiology", "medical", "public health", "biomedical", "genomic", "organoid", "neuro", "biology")) {
@@ -158,6 +161,67 @@ public class FacultyDataSeeder implements CommandLineRunner {
         return list;
     }
 
+    private List<FacultyMaterial> buildHydrologyMaterials(User faculty, String labName) {
+        List<FacultyMaterial> list = new ArrayList<>();
+
+        list.add(create(
+                faculty,
+                "Physics-Guided Ensemble River-Stage Forecasting with Low-Cost Ultrasonic Telemetry",
+                FacultyMaterialType.PAPER,
+                2025,
+                "Water Resources Research",
+                "Combines solar-powered LoRaWAN ultrasonic river gauges with Muskingum-Cunge routing and quantile gradient boosting to extend 72-hour monsoon flood warning lead times across data-sparse delta basins.",
+                "• Coupling physical channel routing with quantile trees cuts 48-hour river-stage MAE from 29.0 cm to 13.4 cm under extreme monsoon inflow.\n"
+                        + "• Burst-median filtering rejects floating-debris spikes without inflating microcontroller power draw.\n"
+                        + "• Rolling monsoon-year forward splits prevent seasonal leakage across upstream-downstream gauges.",
+                "Riverine floods along dynamic alluvial corridors frequently outpace manual staff-gauge reporting, leaving downstream districts with minimal warning before embankments overtop. In this study from the " + labName + ", we deploy an array of solar-powered ultrasonic stage nodes across tributary junctions and integrate live water-level telemetry with ERA5 precipitation, GPM IMERG rainfall estimates, and satellite discharge priors.\n\n"
+                        + "Purely empirical sequence models extrapolate poorly during unprecedented monsoon surges when rating curves shift due to sediment scouring. Our hybrid pipeline embeds a differentiable Muskingum-Cunge hydrodynamic backbone whose residuals are modeled by quantile gradient-boosted trees calibrated via Continuous Ranked Probability Score (CRPS). All evaluations strictly enforce rolling flood-year holdouts so future storm trajectories never leak into training folds.\n\n"
+                        + "Across a 90-day pre-monsoon and peak-monsoon field deployment, the sensor fleet sustained 98.4% telemetry uptime while cutting 48-hour water-level error by 53% relative to persistence baselines and extending danger-level crossing lead times by 14 hours on average.\n\n"
+                        + "Key open challenges for incoming researchers include compensating for bank erosion around bridge-pier mounts, assimilating synthetic aperture radar inundation extents under thick monsoon cloud cover, and quantifying false-alarm trade-offs in community alert dissemination.",
+                true,
+                9,
+                0
+        ));
+
+        list.add(create(
+                faculty,
+                labName + " Field Hydrology, Sensor Calibration & Reproducibility Protocol",
+                FacultyMaterialType.LAB_GUIDE,
+                2025,
+                labName + " Research Protocol",
+                "Core lab standards covering forward-chaining hydrological splits, ultrasonic and water-quality probe calibration, QA/QC anomaly flagging, and open watershed datasets.",
+                "• Always evaluate hydrological models with forward-chaining flood-year splits rather than random timestamps.\n"
+                        + "• Every field sensor requires pre-deployment tank calibration and post-season drift verification.\n"
+                        + "• Prospective collaborators should identify one physical failure mode in basin telemetry or routing.",
+                "Hydrological forecasting and water-engineering studies fail quietly when generic machine learning splits ignore river-network autocorrelation and non-stationary monsoon regimes. At the " + labName + ", every predictive model must pass strict forward-chaining validation across held-out hydrological seasons and verify mass-balance plausibility against physical routing baselines.\n\n"
+                        + "For hardware-in-the-loop river-level or groundwater-quality sensing, our protocol mandates a 72-hour laboratory tank stress test and co-location benchmark against reference transducers before field installation. Raw sensor telemetry is archived alongside voltage, temperature, and biofouling QA/QC flags so downstream studies can audit drift and debris artifacts transparently.\n\n"
+                        + "All basin datasets and analysis notebooks are published under open licenses with explicit coordinate systems, rating-curve uncertainty bounds, and reproducible Python/xarray workflows.\n\n"
+                        + "Before contacting the lab about open positions, review our river-stage forecasting paper and prepare to discuss one concrete field or modeling limitation, such as rating-curve shift, debris outliers, or gauge dropout, and how you would test a mitigation.",
+                true,
+                6,
+                1
+        ));
+
+        list.add(create(
+                faculty,
+                "Drift-Resilient Community Water Quality Sensing with Bayesian Calibration Transfer",
+                FacultyMaterialType.PREPRINT,
+                2026,
+                "Environmental Science & Technology (Preprint)",
+                "Evaluates hierarchical Bayesian calibration transfer for low-cost turbidity and dissolved-oxygen sensors deployed across community-managed watersheds.",
+                "• Biofouling introduces nonlinear baseline drift within 14 to 21 days in warm surface waters.\n"
+                        + "• Sparse reference grab samples combined with hierarchical calibration keep error below 9% over 90-day deployments.\n"
+                        + "• Open-source firmware enables anomaly alerts directly on solar microcontrollers.",
+                "Community-led environmental monitoring holds enormous promise for closing freshwater quality data gaps, yet low-cost optical turbidity and electrochemical dissolved-oxygen probes suffer severe calibration drift when left unattended in nutrient-rich rivers. Without systematic recalibration, citizen-science datasets are frequently rejected by regulatory agencies.\n\n"
+                        + "We present a lightweight hierarchical Bayesian calibration transfer model that couples fleet-wide drift priors with bi-weekly low-cost reference checks. Deployed across 28 community river stations over two hydrological seasons, the approach reduces post-deployment drift error by 62% compared to static factory calibration and automatically flags biofouling onset for targeted maintenance.",
+                false,
+                6,
+                2
+        ));
+
+        return list;
+    }
+
     private List<FacultyMaterial> buildClimateMaterials(User faculty, String labName) {
         List<FacultyMaterial> list = new ArrayList<>();
 
@@ -173,7 +237,7 @@ public class FacultyDataSeeder implements CommandLineRunner {
                         + "• Spatial cross-validation across unseen cities prevents inflated accuracy caused by spatial autocorrelation.",
                 "Extreme urban heat is one of the fastest-growing climate hazards globally, yet municipal adaptation plans routinely rely on coarse 1-kilometer thermal satellite products or sparse airport weather stations that obscure block-level disparities. In this paper from the " + labName + ", we integrate Sentinel-2 multispectral surface reflectance, LiDAR-derived sky-view factors, and crowdsourced micro-climate loggers across fourteen metropolitan regions spanning temperate, arid, and tropical climates.\n\n"
                         + "Purely statistical downscaling models frequently violate physical thermodynamics when extrapolated to heatwaves outside their training temperature distribution. We construct a physics-guided hybrid model that predicts radiative and sensible heat flux residuals constrained by surface energy balance equations, pairing satellite land-surface temperature with empirical aerodynamic roughness estimates. Crucially, all evaluations use strict leave-one-city-out spatial cross-validation rather than random pixel holdouts, which we show overestimate generalization by up to 48% due to spatial autocorrelation.\n\n"
-                        + "Across held-out heatwave episodes, our fusion framework achieves 1.12°C street-level RMSE at 10-meter spatial resolution—improving on kriging and unconstrained tree ensembles by 34%—and accurately pinpoints nocturnal heat traps in dense informal settlements with minimal tree canopy. Field deployment with municipal planners demonstrated that targeted cool-roof and shade-corridor prioritization guided by 10m maps shifts cooling benefits substantially toward high-vulnerability blocks.\n\n"
+                        + "Across held-out heatwave episodes, our fusion framework achieves 1.12°C street-level RMSE at 10-meter spatial resolution, improving on kriging and unconstrained tree ensembles by 34%, and accurately pinpoints nocturnal heat traps in dense informal settlements with minimal tree canopy. Field deployment with municipal planners demonstrated that targeted cool-roof and shade-corridor prioritization guided by 10m maps shifts cooling benefits substantially toward high-vulnerability blocks.\n\n"
                         + "Key open research problems include compensating for persistent cloud cover during monsoon seasons via synthetic aperture radar (SAR) moisture proxies, correcting sensor drift in low-cost IoT temperature nodes, and propagating land-surface-to-air-temperature conversion uncertainty into actionable municipal heat alerts.",
                 true,
                 9,
@@ -193,7 +257,7 @@ public class FacultyDataSeeder implements CommandLineRunner {
                 "Environmental data science fails silently when generic machine learning practices are applied without geospatial and physical rigor. At the " + labName + ", every spatial model must be evaluated using spatial block or leave-one-region-out validation, and every time-series forecasting pipeline must enforce strict forward-chaining temporal splits to prevent future weather regimes from leaking into historical baselines.\n\n"
                         + "For students working on hardware-in-the-loop water quality or micro-climate sensing, our protocol mandates a two-week reference co-location period against laboratory-grade probes before field installation, followed by periodic drift checks. Raw voltage and uncalibrated readings are archived alongside QA/QC flags so downstream researchers can audit anomalies caused by biofouling, battery brownouts, or solar radiation shielding failures.\n\n"
                         + "All geospatial outputs must be published with explicit coordinate reference metadata, uncertainty rasters, and reproducible Python/GDAL/xarray notebooks. We place particular emphasis on participatory validation with local municipalities and community monitoring groups so technical accuracy translates into equitable climate resilience.\n\n"
-                        + "Before contacting the lab about research openings, review our downscaling paper and prepare to discuss one concrete bias or measurement challenge—such as cloud occlusion, spatial autocorrelation, or sensor drift—and how you would quantify its impact.",
+                        + "Before contacting the lab about research openings, review our downscaling paper and prepare to discuss one concrete bias or measurement challenge, such as cloud occlusion, spatial autocorrelation, or sensor drift, and how you would quantify its impact.",
                 true,
                 6,
                 1

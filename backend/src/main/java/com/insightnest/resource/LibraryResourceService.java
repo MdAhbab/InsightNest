@@ -1,8 +1,10 @@
 package com.insightnest.resource;
 
+import com.insightnest.common.Specs;
 import com.insightnest.common.events.AuditEvent;
 import com.insightnest.config.StorageProperties;
 import com.insightnest.exception.ApiException;
+import com.insightnest.user.Role;
 import com.insightnest.user.User;
 import com.insightnest.user.UserService;
 import org.springframework.context.ApplicationEventPublisher;
@@ -10,10 +12,12 @@ import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -21,13 +25,16 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class LibraryResourceService {
-    private static final Set<String> ALLOWED_EXTENSIONS = Set.of("pdf", "doc", "docx", "ppt", "pptx");
+    private static final Set<String> ALLOWED_EXTENSIONS = Set.of(
+            "pdf", "doc", "docx", "ppt", "pptx", "csv", "json", "zip", "txt", "md"
+    );
     private static final long MAX_FILE_SIZE_BYTES = 20L * 1024 * 1024;
 
     private final LibraryResourceRepository resourceRepository;
@@ -46,7 +53,28 @@ public class LibraryResourceService {
     }
 
     public Page<LibraryResource> list(Pageable pageable) {
-        return resourceRepository.findAll(pageable);
+        return list(null, null, null, pageable);
+    }
+
+    public Page<LibraryResource> list(String q, String field, String resourceType, Pageable pageable) {
+        boolean hasFilter = (q != null && !q.isBlank())
+                || (field != null && !field.isBlank())
+                || (resourceType != null && !resourceType.isBlank() && !"ALL".equalsIgnoreCase(resourceType.trim()));
+        if (!hasFilter) {
+            return resourceRepository.findAll(pageable);
+        }
+        Specification<LibraryResource> fieldSpec = (field == null || field.isBlank()) ? null
+                : (root, query, cb) -> cb.like(cb.lower(root.get("field")),
+                "%" + field.trim().toLowerCase(Locale.ROOT) + "%");
+        String normalizedType = (resourceType != null && "ALL".equalsIgnoreCase(resourceType.trim()))
+                ? null : resourceType;
+
+        Specification<LibraryResource> spec = Specification.allOf(Arrays.asList(
+                Specs.containsAny(q, "title", "description", "author", "field"),
+                fieldSpec,
+                Specs.equalsIgnoreCase("resourceType", normalizedType)
+        ));
+        return resourceRepository.findAll(spec, pageable);
     }
 
     public LibraryResource getById(Long id) {
@@ -57,6 +85,12 @@ public class LibraryResourceService {
     public LibraryResource upload(String title, String description, boolean publicAccess,
                                   String author, Integer year, Integer pages, String field,
                                   MultipartFile file) {
+        return upload(title, description, publicAccess, author, year, pages, field, null, file);
+    }
+
+    public LibraryResource upload(String title, String description, boolean publicAccess,
+                                  String author, Integer year, Integer pages, String field,
+                                  String resourceType, MultipartFile file) {
         User user = userService.getCurrentUser();
         if (file == null || file.isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "File is required");
@@ -68,7 +102,8 @@ public class LibraryResourceService {
         String originalName = StringUtils.cleanPath(file.getOriginalFilename() == null ? "resource" : file.getOriginalFilename());
         String extension = StringUtils.getFilenameExtension(originalName);
         if (extension == null || !ALLOWED_EXTENSIONS.contains(extension.toLowerCase(Locale.ROOT))) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "Allowed file types: PDF, DOC, DOCX, PPT, PPTX");
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "Allowed file types: PDF, DOC, DOCX, PPT, PPTX, CSV, JSON, ZIP, TXT, MD");
         }
 
         String storedName = UUID.randomUUID() + "-" + originalName;
@@ -92,9 +127,10 @@ public class LibraryResourceService {
             resource.setYear(year);
             resource.setPages(pages);
             resource.setField(field);
-            // Derive resourceType from extension when not explicitly provided
-            String derivedType = deriveResourceType(extension);
-            resource.setResourceType(derivedType);
+            String resolvedType = (resourceType != null && !resourceType.isBlank())
+                    ? resourceType.trim().toUpperCase(Locale.ROOT)
+                    : deriveResourceType(extension);
+            resource.setResourceType(resolvedType);
             resource.setUploader(user);
             LibraryResource saved = resourceRepository.save(resource);
             eventPublisher.publishEvent(new AuditEvent(user, "RESOURCE_UPLOADED", "Resource",
@@ -103,6 +139,27 @@ public class LibraryResourceService {
         } catch (IOException ex) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "File upload failed");
         }
+    }
+
+    @Transactional
+    public void delete(Long id) {
+        User me = userService.getCurrentUser();
+        LibraryResource resource = resourceRepository.findById(id)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Resource not found"));
+        boolean isOwner = resource.getUploader() != null && resource.getUploader().getId().equals(me.getId());
+        boolean isAdmin = me.getRoles() != null && me.getRoles().contains(Role.ADMIN);
+        if (!isOwner && !isAdmin) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only the uploader or an admin can delete this resource");
+        }
+        if (resource.getFilePath() != null && !resource.getFilePath().isBlank()) {
+            try {
+                Files.deleteIfExists(Paths.get(resource.getFilePath()));
+            } catch (IOException ignored) {
+                // Best-effort cleanup
+            }
+        }
+        resourceRepository.delete(resource);
+        eventPublisher.publishEvent(new AuditEvent(me, "RESOURCE_DELETED", "Resource", id, resource.getTitle()));
     }
 
     public LibraryResource getDownloadable(Long id) {
@@ -129,12 +186,13 @@ public class LibraryResourceService {
         }
     }
 
-    private String deriveResourceType(String extension) {
+    public String deriveResourceType(String extension) {
         if (extension == null) return "PDF";
         return switch (extension.toLowerCase(Locale.ROOT)) {
             case "pdf" -> "PDF";
-            case "ppt", "pptx" -> "VIDEO";
-            case "doc", "docx" -> "PAPER";
+            case "ppt", "pptx" -> "SLIDES";
+            case "csv", "json", "zip" -> "DATASET";
+            case "doc", "docx", "txt", "md" -> "PAPER";
             default -> "PDF";
         };
     }

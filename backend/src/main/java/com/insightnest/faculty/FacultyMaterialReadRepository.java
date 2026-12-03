@@ -13,5 +13,7 @@ public interface FacultyMaterialReadRepository extends JpaRepository<FacultyMate
 
     List<FacultyMaterialRead> findByReader(User reader);
 
+    long countByMaterial(FacultyMaterial material);
+
     void deleteByMaterial(FacultyMaterial material);
 }

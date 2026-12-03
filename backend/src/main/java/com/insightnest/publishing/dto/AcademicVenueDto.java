@@ -25,7 +25,14 @@ public record AcademicVenueDto(
         Double acceptanceRatePct,
         LocalDate nextDeadline,
         String submissionUrl,
-        String formattingNotes
+        String formattingNotes,
+        String issn,
+        String indexing,
+        String reviewModel,
+        String pageOrWordLimit,
+        String templateFormat,
+        LocalDate abstractDeadline,
+        String waiverSummary
 ) {
     public static AcademicVenueDto from(AcademicVenue v) {
         List<String> kw = v.getKeywords() == null || v.getKeywords().isBlank()
@@ -52,7 +59,14 @@ public record AcademicVenueDto(
                 v.getAcceptanceRatePct(),
                 v.getNextDeadline(),
                 v.getSubmissionUrl(),
-                v.getFormattingNotes()
+                v.getFormattingNotes(),
+                v.getIssn(),
+                v.getIndexing(),
+                v.getReviewModel(),
+                v.getPageOrWordLimit(),
+                v.getTemplateFormat(),
+                v.getAbstractDeadline(),
+                v.getWaiverSummary()
         );
     }
 }

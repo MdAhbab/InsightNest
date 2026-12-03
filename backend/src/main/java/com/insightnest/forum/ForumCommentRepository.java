@@ -14,6 +14,8 @@ public interface ForumCommentRepository extends JpaRepository<ForumComment, Long
 
     long countByThreadId(Long threadId);
 
+    void deleteByThreadId(Long threadId);
+
     @Query("select max(c.createdAt) from ForumComment c where c.thread.id = :threadId")
     Instant findLastReplyAt(@Param("threadId") Long threadId);
 }

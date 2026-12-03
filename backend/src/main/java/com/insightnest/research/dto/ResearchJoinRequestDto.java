@@ -6,6 +6,7 @@ public class ResearchJoinRequestDto {
     @NotBlank
     private String message;
     private String skills;
+    private Long interviewSessionId;
 
     public String getMessage() {
         return message;
@@ -21,5 +22,13 @@ public class ResearchJoinRequestDto {
 
     public void setSkills(String skills) {
         this.skills = skills;
+    }
+
+    public Long getInterviewSessionId() {
+        return interviewSessionId;
+    }
+
+    public void setInterviewSessionId(Long interviewSessionId) {
+        this.interviewSessionId = interviewSessionId;
     }
 }

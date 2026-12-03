@@ -2,18 +2,24 @@ package com.insightnest.messaging;
 
 import com.insightnest.common.events.AuditEvent;
 import com.insightnest.common.events.NewMessageEvent;
+import com.insightnest.community.UserFollowRepository;
 import com.insightnest.exception.ApiException;
 import com.insightnest.faculty.FacultyGateService;
+import com.insightnest.faculty.dto.CandidateReadinessDto;
 import com.insightnest.faculty.dto.GateStatusResponse;
 import com.insightnest.messaging.dto.ConversationSummaryResponse;
 import com.insightnest.messaging.dto.ConversationThreadResponse;
 import com.insightnest.messaging.dto.MessageResponse;
 import com.insightnest.messaging.dto.NewConversationRequest;
 import com.insightnest.messaging.dto.ReplyRequest;
+import com.insightnest.profile.ProfileService;
+import com.insightnest.profile.dto.UserPreferencesDto;
 import com.insightnest.user.Role;
 import com.insightnest.user.User;
 import com.insightnest.user.UserRepository;
 import com.insightnest.user.UserService;
+import com.insightnest.user.dto.UserSummary;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -34,6 +40,8 @@ public class MessagingService {
     private final UserService userService;
     private final ApplicationEventPublisher eventPublisher;
     private final FacultyGateService facultyGateService;
+    private final ProfileService profileService;
+    private final UserFollowRepository userFollowRepository;
 
     public MessagingService(ConversationRepository conversationRepository,
                             ConversationMessageRepository messageRepository,
@@ -41,12 +49,27 @@ public class MessagingService {
                             UserService userService,
                             ApplicationEventPublisher eventPublisher,
                             FacultyGateService facultyGateService) {
+        this(conversationRepository, messageRepository, userRepository, userService,
+                eventPublisher, facultyGateService, null, null);
+    }
+
+    @Autowired
+    public MessagingService(ConversationRepository conversationRepository,
+                            ConversationMessageRepository messageRepository,
+                            UserRepository userRepository,
+                            UserService userService,
+                            ApplicationEventPublisher eventPublisher,
+                            FacultyGateService facultyGateService,
+                            ProfileService profileService,
+                            UserFollowRepository userFollowRepository) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
         this.userRepository = userRepository;
         this.userService = userService;
         this.eventPublisher = eventPublisher;
         this.facultyGateService = facultyGateService;
+        this.profileService = profileService;
+        this.userFollowRepository = userFollowRepository;
     }
 
     public Page<ConversationSummaryResponse> listMyConversations(Pageable pageable) {
@@ -61,10 +84,16 @@ public class MessagingService {
         });
     }
 
+    @Transactional(readOnly = true)
+    public long getUnreadCount() {
+        User me = userService.getCurrentUser();
+        return messageRepository.countTotalUnreadForUser(me);
+    }
+
     @Transactional
     public ConversationSummaryResponse startConversation(NewConversationRequest request) {
         User me = userService.getCurrentUser();
-        // Resolve recipient — exactly one of recipientId / recipientEmail must be provided
+        // Resolve recipient: exactly one of recipientId / recipientEmail must be provided
         if (request.getRecipientId() == null && (request.getRecipientEmail() == null || request.getRecipientEmail().isBlank())) {
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "Provide either recipientId or recipientEmail");
         }
@@ -81,10 +110,21 @@ public class MessagingService {
                     .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Recipient not found"));
         }
 
-        // Prerequisite reading gate: non-faculty/non-admin senders must read a professor's required works first.
+        // Enforce recipient's direct message privacy preference
+        boolean senderIsAdmin = me.getRoles() != null && me.getRoles().contains(Role.ADMIN);
+        if (!senderIsAdmin && profileService != null && userFollowRepository != null
+                && recipient.getId() != null && me.getId() != null && !recipient.getId().equals(me.getId())) {
+            UserPreferencesDto recipientPrefs = profileService.getPreferences(recipient);
+            if ("FOLLOWING_ONLY".equalsIgnoreCase(recipientPrefs.allowDirectMessages())
+                    && !userFollowRepository.existsByFollowerIdAndTargetId(recipient.getId(), me.getId())) {
+                throw new ApiException(HttpStatus.FORBIDDEN,
+                        recipient.getFullName() + " only accepts direct messages from scholars they follow.");
+            }
+        }
+
+        // Prerequisite reading gate: ADMIN, FACULTY, FUNDER, and UNIVERSITY_REP bypass undergraduate reading gates.
         boolean recipientIsFaculty = recipient.getRoles() != null && recipient.getRoles().contains(Role.FACULTY);
-        boolean senderExempt = me.getRoles() != null
-                && (me.getRoles().contains(Role.ADMIN) || me.getRoles().contains(Role.FACULTY));
+        boolean senderExempt = facultyGateService.isExemptFromGate(me);
         if (recipientIsFaculty && !senderExempt) {
             GateStatusResponse gate = facultyGateService.checkGate(me, recipient);
             if (!gate.dmUnlocked()) {
@@ -107,6 +147,7 @@ public class MessagingService {
         conv.setInitiator(me);
         conv.setRecipient(recipient);
         conv.setLastMessageAt(Instant.now());
+        conv.setInterviewSessionId(request.getInterviewSessionId());
         conv = conversationRepository.save(conv);
 
         ConversationMessage msg = new ConversationMessage();
@@ -136,7 +177,30 @@ public class MessagingService {
 
         List<MessageResponse> messages = messageRepository.findByConversationOrderBySentAtAsc(conv)
                 .stream().map(MessageResponse::from).toList();
-        return ConversationThreadResponse.from(conv, messages);
+        User otherParty = conv.getInitiator().getId().equals(me.getId()) ? conv.getRecipient() : conv.getInitiator();
+
+        CandidateReadinessDto readiness = resolveThreadReadiness(conv);
+        return ConversationThreadResponse.from(conv, messages, UserSummary.from(otherParty), readiness);
+    }
+
+    private CandidateReadinessDto resolveThreadReadiness(Conversation conv) {
+        User init = conv.getInitiator();
+        User rec = conv.getRecipient();
+        if (init == null || rec == null) {
+            return null;
+        }
+        boolean initFaculty = init.getRoles() != null && init.getRoles().contains(Role.FACULTY);
+        boolean recFaculty = rec.getRoles() != null && rec.getRoles().contains(Role.FACULTY);
+        boolean initLearner = init.getRoles() != null && init.getRoles().contains(Role.LEARNER);
+        boolean recLearner = rec.getRoles() != null && rec.getRoles().contains(Role.LEARNER);
+
+        if (recFaculty && initLearner) {
+            return facultyGateService.buildCandidateReadiness(init, rec, conv.getInterviewSessionId());
+        }
+        if (initFaculty && recLearner) {
+            return facultyGateService.buildCandidateReadiness(rec, init, conv.getInterviewSessionId());
+        }
+        return null;
     }
 
     @Transactional

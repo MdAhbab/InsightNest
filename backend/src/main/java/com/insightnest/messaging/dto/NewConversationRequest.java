@@ -14,6 +14,8 @@ public class NewConversationRequest {
     @NotBlank
     private String body;
 
+    private Long interviewSessionId;
+
     public Long getRecipientId() {
         return recipientId;
     }
@@ -44,5 +46,13 @@ public class NewConversationRequest {
 
     public void setBody(String body) {
         this.body = body;
+    }
+
+    public Long getInterviewSessionId() {
+        return interviewSessionId;
+    }
+
+    public void setInterviewSessionId(Long interviewSessionId) {
+        this.interviewSessionId = interviewSessionId;
     }
 }

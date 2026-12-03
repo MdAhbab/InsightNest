@@ -307,6 +307,73 @@ class FacultyGateAndInterviewServiceTest {
                 .findByFacultyAndRequiredForContactTrueOrderByDisplayOrderAscCreatedAtAsc(any());
     }
 
+    @Test
+    void funderAndUniversityRepBypassUndergraduateReadingGate() {
+        User funder = makeUser(50L, "Dr. Arif Chowdhury", "funder@example.test", Set.of(Role.FUNDER));
+        User rep = makeUser(51L, "Tanvir Ahmed", "rep@example.test", Set.of(Role.UNIVERSITY_REP));
+
+        when(materialRepository.findByFacultyAndRequiredForContactTrueOrderByDisplayOrderAscCreatedAtAsc(faculty))
+                .thenReturn(List.of(paper1, labGuide));
+
+        assertTrue(gateService.checkGate(funder, faculty).dmUnlocked());
+        assertTrue(gateService.checkGate(rep, faculty).dmUnlocked());
+
+        when(userRepository.findById(faculty.getId())).thenReturn(Optional.of(faculty));
+        when(conversationRepository.save(any(Conversation.class))).thenAnswer(inv -> {
+            Conversation c = inv.getArgument(0);
+            ReflectionTestUtils.setField(c, "id", 905L);
+            return c;
+        });
+        when(conversationMessageRepository.save(any(ConversationMessage.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        when(userService.getCurrentUser()).thenReturn(funder);
+        NewConversationRequest funderMsg = new NewConversationRequest();
+        funderMsg.setRecipientId(faculty.getId());
+        funderMsg.setSubject("Milestone grant due diligence");
+        funderMsg.setBody("Hello Dr. Ahmed, discussing phase 2 instrumentation funding.");
+        assertNotNull(messagingService.startConversation(funderMsg));
+
+        when(userService.getCurrentUser()).thenReturn(rep);
+        NewConversationRequest repMsg = new NewConversationRequest();
+        repMsg.setRecipientId(faculty.getId());
+        repMsg.setSubject("Graduate admissions coordination");
+        repMsg.setBody("Confirming Fall 2027 fellowship nominations.");
+        assertNotNull(messagingService.startConversation(repMsg));
+    }
+
+    @Test
+    void facultySeederBucketsHydrologySeparatelyFromUrbanHeatWithZeroEmDashes() {
+        FacultyDataSeeder seeder = new FacultyDataSeeder(
+                materialRepository,
+                userRepository,
+                facultyProfileRepository,
+                researchProjectRepository
+        );
+
+        User hydroFaculty = makeUser(88L, "Dr. Farhan Rahman", "farhan@example.test", Set.of(Role.FACULTY));
+        FacultyProfile hydroProfile = new FacultyProfile();
+        hydroProfile.setUser(hydroFaculty);
+        hydroProfile.setExpertise("Hydrological Modeling & Flood Telemetry");
+        hydroProfile.setDepartment("Civil & Water Engineering");
+
+        when(materialRepository.count()).thenReturn(0L);
+        when(userRepository.findActiveUsers()).thenReturn(List.of(hydroFaculty));
+        when(facultyProfileRepository.findByUser(hydroFaculty)).thenReturn(Optional.of(hydroProfile));
+        when(researchProjectRepository.findByCreatedBy(hydroFaculty)).thenReturn(List.of());
+
+        seeder.run();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<FacultyMaterial>> savedCaptor = ArgumentCaptor.forClass(List.class);
+        verify(materialRepository, times(1)).saveAll(savedCaptor.capture());
+        List<FacultyMaterial> seeded = savedCaptor.getValue();
+        assertTrue(seeded.get(0).getTitle().toLowerCase().contains("river-stage"),
+                "Hydrology faculty should receive river-stage paper, got: " + seeded.get(0).getTitle());
+        assertTrue(seeded.stream().noneMatch(m ->
+                (m.getSummary() != null && m.getSummary().contains("—"))
+                        || (m.getContentText() != null && m.getContentText().contains("—"))));
+    }
+
     // ─── AI Faculty Interview Simulator Tests ──────────────────────────────────
 
     @Test

@@ -16,5 +16,8 @@ public interface BlogPostRepository extends JpaRepository<BlogPost, Long> {
     @EntityGraph(attributePaths = {"author"}, type = EntityGraph.EntityGraphType.LOAD)
     Optional<BlogPost> findById(Long id);
 
+    @EntityGraph(attributePaths = {"author"}, type = EntityGraph.EntityGraphType.LOAD)
+    List<BlogPost> findByAuthorIdOrderByCreatedAtDesc(Long authorId);
+
     long countByAuthorId(Long authorId);
 }

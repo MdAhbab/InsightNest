@@ -45,6 +45,7 @@ public record FundingCampaignDetailResponse(
         List<FundingPledgeResponse> recentPledges,
         List<FundingLabUpdateResponse> labUpdates,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        Instant ndaAcceptedAt
 ) {
 }

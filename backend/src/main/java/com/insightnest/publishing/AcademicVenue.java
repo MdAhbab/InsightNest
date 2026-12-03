@@ -57,6 +57,26 @@ public class AcademicVenue extends BaseEntity {
     @Column(columnDefinition = "TEXT")
     private String formattingNotes;
 
+    @Column(length = 40)
+    private String issn;
+
+    @Column(length = 255)
+    private String indexing;
+
+    @Column(length = 80)
+    private String reviewModel;
+
+    @Column(length = 120)
+    private String pageOrWordLimit;
+
+    @Column(length = 120)
+    private String templateFormat;
+
+    private LocalDate abstractDeadline;
+
+    @Column(length = 300)
+    private String waiverSummary;
+
     public String getName() {
         return name;
     }
@@ -191,5 +211,61 @@ public class AcademicVenue extends BaseEntity {
 
     public void setFormattingNotes(String formattingNotes) {
         this.formattingNotes = formattingNotes;
+    }
+
+    public String getIssn() {
+        return issn;
+    }
+
+    public void setIssn(String issn) {
+        this.issn = issn;
+    }
+
+    public String getIndexing() {
+        return indexing;
+    }
+
+    public void setIndexing(String indexing) {
+        this.indexing = indexing;
+    }
+
+    public String getReviewModel() {
+        return reviewModel;
+    }
+
+    public void setReviewModel(String reviewModel) {
+        this.reviewModel = reviewModel;
+    }
+
+    public String getPageOrWordLimit() {
+        return pageOrWordLimit;
+    }
+
+    public void setPageOrWordLimit(String pageOrWordLimit) {
+        this.pageOrWordLimit = pageOrWordLimit;
+    }
+
+    public String getTemplateFormat() {
+        return templateFormat;
+    }
+
+    public void setTemplateFormat(String templateFormat) {
+        this.templateFormat = templateFormat;
+    }
+
+    public LocalDate getAbstractDeadline() {
+        return abstractDeadline;
+    }
+
+    public void setAbstractDeadline(LocalDate abstractDeadline) {
+        this.abstractDeadline = abstractDeadline;
+    }
+
+    public String getWaiverSummary() {
+        return waiverSummary;
+    }
+
+    public void setWaiverSummary(String waiverSummary) {
+        this.waiverSummary = waiverSummary;
     }
 }

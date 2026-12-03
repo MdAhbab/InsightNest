@@ -22,9 +22,10 @@ public class DiscoveryController {
     public DiscoverySearchResponse search(
             @RequestParam(name = "q", required = false, defaultValue = "") String q,
             @RequestParam(name = "type", required = false, defaultValue = "ALL") String type,
-            @RequestParam(name = "limit", required = false, defaultValue = "30") Integer limit
+            @RequestParam(name = "limit", required = false, defaultValue = "36") Integer limit,
+            @RequestParam(name = "offset", required = false, defaultValue = "0") Integer offset
     ) {
-        return discoveryService.search(q, type, limit);
+        return discoveryService.search(q, type, limit, offset);
     }
 
     @GetMapping("/universities/{id}/recommendations")

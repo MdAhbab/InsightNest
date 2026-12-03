@@ -1,20 +1,27 @@
 package com.insightnest.forum;
 
+import com.insightnest.common.Specs;
 import com.insightnest.exception.ApiException;
 import com.insightnest.forum.dto.CommentRequest;
 import com.insightnest.forum.dto.CommentResponse;
 import com.insightnest.forum.dto.ThreadRequest;
 import com.insightnest.forum.dto.ThreadResponse;
 import com.insightnest.forum.dto.UpvoteResponse;
+import com.insightnest.notification.NotificationService;
 import com.insightnest.user.Role;
 import com.insightnest.user.User;
 import com.insightnest.user.UserService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,20 +38,74 @@ public class ForumQaService {
     private final ForumCommentRepository commentRepository;
     private final ForumThreadUpvoteRepository upvoteRepository;
     private final UserService userService;
+    private final NotificationService notificationService;
 
     public ForumQaService(ForumThreadRepository threadRepository,
                           ForumCommentRepository commentRepository,
                           ForumThreadUpvoteRepository upvoteRepository,
                           UserService userService) {
+        this(threadRepository, commentRepository, upvoteRepository, userService, null);
+    }
+
+    @Autowired
+    public ForumQaService(ForumThreadRepository threadRepository,
+                          ForumCommentRepository commentRepository,
+                          ForumThreadUpvoteRepository upvoteRepository,
+                          UserService userService,
+                          NotificationService notificationService) {
         this.threadRepository = threadRepository;
         this.commentRepository = commentRepository;
         this.upvoteRepository = upvoteRepository;
         this.userService = userService;
+        this.notificationService = notificationService;
     }
 
     @Transactional(readOnly = true)
     public Page<ThreadResponse> listThreads(Pageable pageable) {
-        Page<ForumThread> threads = threadRepository.findAll(pageable);
+        return listThreads(null, null, null, null, null, pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ThreadResponse> listThreads(
+            String q,
+            String category,
+            String tag,
+            String status,
+            String sortParam,
+            Pageable pageable
+    ) {
+        Pageable effectivePageable = resolveSort(sortParam, pageable);
+        String cleanCategory = (category != null && "ALL".equalsIgnoreCase(category.trim())) ? null : category;
+        String cleanStatus = status != null ? status.trim().toUpperCase(Locale.ROOT) : "";
+
+        Specification<ForumThread> tagSpec = (tag == null || tag.isBlank()) ? null
+                : (root, query, cb) -> cb.like(cb.lower(root.get("tags")),
+                "%" + tag.trim().toLowerCase(Locale.ROOT) + "%");
+
+        Specification<ForumThread> statusSpec = switch (cleanStatus) {
+            case "SOLVED", "ANSWERED" -> (root, query, cb) -> cb.isNotNull(root.get("acceptedCommentId"));
+            case "OPEN", "UNANSWERED" -> (root, query, cb) -> cb.isNull(root.get("acceptedCommentId"));
+            default -> null;
+        };
+
+        boolean hasFilter = (q != null && !q.isBlank())
+                || (cleanCategory != null && !cleanCategory.isBlank())
+                || tagSpec != null
+                || statusSpec != null;
+
+        Page<ForumThread> threads;
+        if (!hasFilter) {
+            threads = threadRepository.findAll(effectivePageable);
+        } else {
+            Specification<ForumThread> spec = Specification.allOf(Arrays.asList(
+                    Specs.containsAny(q, "title", "body", "tags", "category"),
+                    Specs.equalsIgnoreCase("category", cleanCategory),
+                    tagSpec,
+                    statusSpec
+            ));
+            threads = threadRepository.findAll(spec, effectivePageable);
+        }
+
         Optional<User> currentUser = userService.findCurrentUser();
         Set<Long> upvotedIds = Collections.emptySet();
         if (currentUser.isPresent() && currentUser.get().getId() != null && !threads.isEmpty()) {
@@ -63,6 +124,23 @@ public class ForumQaService {
                 commentRepository.findLastReplyAt(t.getId()),
                 t.getId() != null && finalUpvotedIds.contains(t.getId())
         ));
+    }
+
+    private Pageable resolveSort(String sortParam, Pageable pageable) {
+        if (sortParam == null || sortParam.isBlank()) {
+            return pageable;
+        }
+        String key = sortParam.trim().toLowerCase(Locale.ROOT);
+        Sort customSort = switch (key) {
+            case "upvotes", "popular", "top" -> Sort.by(Sort.Order.desc("upvoteCount"), Sort.Order.desc("createdAt"));
+            case "oldest" -> Sort.by(Sort.Order.asc("createdAt"));
+            case "newest", "recent" -> Sort.by(Sort.Order.desc("createdAt"));
+            default -> null;
+        };
+        if (customSort == null) {
+            return pageable;
+        }
+        return PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), customSort);
     }
 
     @Transactional(readOnly = true)
@@ -97,6 +175,49 @@ public class ForumQaService {
         return ThreadResponse.from(threadRepository.save(thread));
     }
 
+    @Transactional
+    public ThreadResponse updateThread(Long id, ThreadRequest request) {
+        User user = userService.getCurrentUser();
+        ForumThread thread = threadRepository.findById(id)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Thread not found"));
+        boolean isAuthor = thread.getAuthor() != null && thread.getAuthor().getId().equals(user.getId());
+        boolean isAdmin = user.getRoles() != null && user.getRoles().contains(Role.ADMIN);
+        if (!isAuthor && !isAdmin) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only the thread author or an admin can edit this thread");
+        }
+        thread.setTitle(request.getTitle().trim());
+        thread.setBody(request.getBody().trim());
+        thread.setCategory(request.getCategory() != null && !request.getCategory().isBlank()
+                ? request.getCategory().trim()
+                : null);
+        thread.setTags(normalizeTags(request.getTags()));
+        ForumThread saved = threadRepository.save(thread);
+        boolean upvotedByMe = user.getId() != null && upvoteRepository.existsByThreadIdAndUserId(id, user.getId());
+        return ThreadResponse.from(
+                saved,
+                commentRepository.countByThreadId(id),
+                commentRepository.findLastReplyAt(id),
+                upvotedByMe
+        );
+    }
+
+    @Transactional
+    public void deleteThread(Long id) {
+        User user = userService.getCurrentUser();
+        ForumThread thread = threadRepository.findById(id)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Thread not found"));
+        boolean isAuthor = thread.getAuthor() != null && thread.getAuthor().getId().equals(user.getId());
+        boolean isAdmin = user.getRoles() != null && user.getRoles().contains(Role.ADMIN);
+        if (!isAuthor && !isAdmin) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only the thread author or an admin can delete this thread");
+        }
+        thread.setAcceptedCommentId(null);
+        threadRepository.save(thread);
+        upvoteRepository.deleteByThreadId(id);
+        commentRepository.deleteByThreadId(id);
+        threadRepository.delete(thread);
+    }
+
     @Transactional(readOnly = true)
     public List<CommentResponse> listComments(Long threadId) {
         return commentRepository.findByThreadIdOrderByCreatedAtAsc(threadId).stream()
@@ -113,7 +234,42 @@ public class ForumQaService {
         comment.setThread(thread);
         comment.setBody(request.getBody().trim());
         comment.setAuthor(user);
-        return CommentResponse.from(commentRepository.save(comment));
+        ForumComment saved = commentRepository.save(comment);
+
+        if (notificationService != null
+                && thread.getAuthor() != null
+                && thread.getAuthor().getId() != null
+                && !thread.getAuthor().getId().equals(user.getId())) {
+            notificationService.notify(
+                    thread.getAuthor(),
+                    "New reply on your forum thread",
+                    user.getFullName() + " replied to \"" + thread.getTitle() + "\"."
+            );
+        }
+        return CommentResponse.from(saved);
+    }
+
+    @Transactional
+    public void deleteComment(Long threadId, Long commentId) {
+        User user = userService.getCurrentUser();
+        ForumThread thread = threadRepository.findById(threadId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Thread not found"));
+        ForumComment comment = commentRepository.findById(commentId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Comment not found"));
+        if (comment.getThread() == null || !threadId.equals(comment.getThread().getId())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Comment does not belong to this thread");
+        }
+        boolean isCommentAuthor = comment.getAuthor() != null && comment.getAuthor().getId().equals(user.getId());
+        boolean isThreadAuthor = thread.getAuthor() != null && thread.getAuthor().getId().equals(user.getId());
+        boolean isAdmin = user.getRoles() != null && user.getRoles().contains(Role.ADMIN);
+        if (!isCommentAuthor && !isThreadAuthor && !isAdmin) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Not allowed to delete this comment");
+        }
+        if (commentId.equals(thread.getAcceptedCommentId())) {
+            thread.setAcceptedCommentId(null);
+            threadRepository.save(thread);
+        }
+        commentRepository.delete(comment);
     }
 
     @Transactional
@@ -154,12 +310,26 @@ public class ForumQaService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Comment does not belong to this thread");
         }
 
+        boolean newlyAccepted = false;
         if (commentId.equals(thread.getAcceptedCommentId())) {
             thread.setAcceptedCommentId(null);
         } else {
             thread.setAcceptedCommentId(commentId);
+            newlyAccepted = true;
         }
         ForumThread saved = threadRepository.save(thread);
+
+        if (newlyAccepted
+                && notificationService != null
+                && comment.getAuthor() != null
+                && comment.getAuthor().getId() != null
+                && !comment.getAuthor().getId().equals(user.getId())) {
+            notificationService.notify(
+                    comment.getAuthor(),
+                    "Your reply was marked as the accepted answer",
+                    "Your answer on \"" + thread.getTitle() + "\" was accepted as the solution."
+            );
+        }
 
         Long resolvedThreadId = saved.getId() != null ? saved.getId() : threadId;
         boolean upvotedByMe = user.getId() != null

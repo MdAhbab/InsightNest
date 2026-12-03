@@ -31,7 +31,11 @@ public record MyFundingPortfolioResponse(
             String milestoneLabel,
             boolean anonymous,
             String note,
-            Instant createdAt
+            Instant createdAt,
+            String grantRef,
+            String labName,
+            Long researcherId,
+            boolean ndaUnlocked
     ) {
     }
 }

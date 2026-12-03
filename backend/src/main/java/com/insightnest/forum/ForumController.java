@@ -10,6 +10,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -26,8 +27,13 @@ public class ForumController {
 
     @GetMapping("/threads")
     public Page<ThreadResponse> listThreads(
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) String tag,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String sort,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return forumQaService.listThreads(pageable);
+        return forumQaService.listThreads(q, category, tag, status, sort, pageable);
     }
 
     @GetMapping("/threads/{id}")
@@ -41,6 +47,19 @@ public class ForumController {
         return forumQaService.createThread(request);
     }
 
+    @PutMapping("/threads/{id}")
+    @PreAuthorize("isAuthenticated()")
+    public ThreadResponse updateThread(@PathVariable Long id, @Valid @RequestBody ThreadRequest request) {
+        return forumQaService.updateThread(id, request);
+    }
+
+    @DeleteMapping("/threads/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("isAuthenticated()")
+    public void deleteThread(@PathVariable Long id) {
+        forumQaService.deleteThread(id);
+    }
+
     @GetMapping("/threads/{id}/comments")
     public List<CommentResponse> listComments(@PathVariable Long id) {
         return forumQaService.listComments(id);
@@ -50,6 +69,13 @@ public class ForumController {
     @PreAuthorize("isAuthenticated()")
     public CommentResponse addComment(@PathVariable Long id, @Valid @RequestBody CommentRequest request) {
         return forumQaService.addComment(id, request);
+    }
+
+    @DeleteMapping("/threads/{threadId}/comments/{commentId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("isAuthenticated()")
+    public void deleteComment(@PathVariable Long threadId, @PathVariable Long commentId) {
+        forumQaService.deleteComment(threadId, commentId);
     }
 
     @PostMapping("/threads/{id}/upvote")

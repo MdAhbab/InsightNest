@@ -191,7 +191,7 @@ public class GemmaBrain implements AgentBrain {
 
     private String currentProfileSummary() {
         try {
-            return profileSummary(userService.getCurrentUser());
+            return userService.findCurrentUser().map(this::profileSummary).orElse("");
         } catch (RuntimeException e) {
             return "";
         }

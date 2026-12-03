@@ -23,6 +23,8 @@ public class Conversation extends BaseEntity {
 
     private Instant lastMessageAt;
 
+    private Long interviewSessionId;
+
     public String getSubject() {
         return subject;
     }
@@ -53,5 +55,13 @@ public class Conversation extends BaseEntity {
 
     public void setLastMessageAt(Instant lastMessageAt) {
         this.lastMessageAt = lastMessageAt;
+    }
+
+    public Long getInterviewSessionId() {
+        return interviewSessionId;
+    }
+
+    public void setInterviewSessionId(Long interviewSessionId) {
+        this.interviewSessionId = interviewSessionId;
     }
 }

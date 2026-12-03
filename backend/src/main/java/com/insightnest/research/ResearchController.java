@@ -47,13 +47,20 @@ public class ResearchController {
     }
 
     @PostMapping("/projects")
-    @PreAuthorize("hasAnyRole('LEARNER','FACULTY')")
+    @PreAuthorize("hasAnyRole('LEARNER','FACULTY','ADMIN')")
     public ResearchProjectResponse createProject(@Valid @RequestBody ResearchProjectRequest request) {
         return ResearchProjectResponse.from(researchService.createProject(request));
     }
 
+    @PutMapping("/projects/{id}")
+    @PreAuthorize("hasAnyRole('LEARNER','FACULTY','ADMIN')")
+    public ResearchProjectResponse updateProject(@PathVariable Long id,
+                                                 @Valid @RequestBody ResearchProjectRequest request) {
+        return ResearchProjectResponse.from(researchService.updateProject(id, request));
+    }
+
     @PatchMapping("/projects/{id}/status")
-    @PreAuthorize("hasAnyRole('LEARNER','FACULTY')")
+    @PreAuthorize("hasAnyRole('LEARNER','FACULTY','ADMIN')")
     public ResearchProjectResponse updateProjectStatus(@PathVariable Long id,
                                                        @Valid @RequestBody ResearchProjectStatusRequest request) {
         return ResearchProjectResponse.from(researchService.updateStatus(id, request));
@@ -63,19 +70,19 @@ public class ResearchController {
     @PreAuthorize("hasRole('LEARNER')")
     public ResearchJoinRequestResponse requestToJoin(@PathVariable Long id,
                                                      @Valid @RequestBody ResearchJoinRequestDto request) {
-        return ResearchJoinRequestResponse.from(researchService.requestToJoin(id, request));
+        return researchService.toJoinResponse(researchService.requestToJoin(id, request));
     }
 
     @GetMapping("/requests/owned")
-    @PreAuthorize("hasAnyRole('LEARNER','FACULTY')")
+    @PreAuthorize("hasAnyRole('LEARNER','FACULTY','ADMIN')")
     public List<ResearchJoinRequestResponse> getOwnedRequests() {
-        return researchService.getOwnedRequests().stream().map(ResearchJoinRequestResponse::from).toList();
+        return researchService.getOwnedRequests().stream().map(researchService::toJoinResponse).toList();
     }
 
     @PatchMapping("/requests/{id}")
-    @PreAuthorize("hasAnyRole('LEARNER','FACULTY')")
+    @PreAuthorize("hasAnyRole('LEARNER','FACULTY','ADMIN')")
     public ResearchJoinRequestResponse updateJoinRequest(@PathVariable Long id,
                                                          @Valid @RequestBody ResearchJoinStatusRequest request) {
-        return ResearchJoinRequestResponse.from(researchService.updateJoinRequest(id, request));
+        return researchService.toJoinResponse(researchService.updateJoinRequest(id, request));
     }
 }

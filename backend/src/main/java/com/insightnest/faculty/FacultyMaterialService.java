@@ -9,9 +9,13 @@ import com.insightnest.faculty.dto.FacultyDirectoryItemResponse;
 import com.insightnest.faculty.dto.FacultyHubResponse;
 import com.insightnest.faculty.dto.FacultyMaterialResponse;
 import com.insightnest.faculty.dto.GateStatusResponse;
+import com.insightnest.faculty.dto.UpdateFacultyMaterialRequest;
 import com.insightnest.profile.FacultyProfile;
 import com.insightnest.profile.FacultyProfileRepository;
+import com.insightnest.profile.UserProfile;
+import com.insightnest.profile.UserProfileRepository;
 import com.insightnest.profile.dto.FacultyProfileResponse;
+import com.insightnest.profile.dto.ScholarlyProfileDto;
 import com.insightnest.research.ResearchProject;
 import com.insightnest.research.ResearchProjectRepository;
 import com.insightnest.research.ResearchProjectStatus;
@@ -20,6 +24,7 @@ import com.insightnest.user.Role;
 import com.insightnest.user.User;
 import com.insightnest.user.UserRepository;
 import com.insightnest.user.UserService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
@@ -62,6 +67,7 @@ public class FacultyMaterialService {
     private final StorageProperties storageProperties;
     private final GeminiChatModel geminiChatModel;
     private final ApplicationEventPublisher eventPublisher;
+    private final UserProfileRepository userProfileRepository;
 
     public FacultyMaterialService(FacultyMaterialRepository materialRepository,
                                   FacultyMaterialReadRepository readRepository,
@@ -73,6 +79,23 @@ public class FacultyMaterialService {
                                   StorageProperties storageProperties,
                                   GeminiChatModel geminiChatModel,
                                   ApplicationEventPublisher eventPublisher) {
+        this(materialRepository, readRepository, gateService, userRepository, userService,
+                facultyProfileRepository, researchProjectRepository, storageProperties,
+                geminiChatModel, eventPublisher, null);
+    }
+
+    @Autowired
+    public FacultyMaterialService(FacultyMaterialRepository materialRepository,
+                                  FacultyMaterialReadRepository readRepository,
+                                  FacultyGateService gateService,
+                                  UserRepository userRepository,
+                                  UserService userService,
+                                  FacultyProfileRepository facultyProfileRepository,
+                                  ResearchProjectRepository researchProjectRepository,
+                                  StorageProperties storageProperties,
+                                  GeminiChatModel geminiChatModel,
+                                  ApplicationEventPublisher eventPublisher,
+                                  UserProfileRepository userProfileRepository) {
         this.materialRepository = materialRepository;
         this.readRepository = readRepository;
         this.gateService = gateService;
@@ -83,6 +106,7 @@ public class FacultyMaterialService {
         this.storageProperties = storageProperties;
         this.geminiChatModel = geminiChatModel;
         this.eventPublisher = eventPublisher;
+        this.userProfileRepository = userProfileRepository;
     }
 
     @Transactional(readOnly = true)
@@ -112,15 +136,30 @@ public class FacultyMaterialService {
 
         String normalizedQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         List<FacultyDirectoryItemResponse> items = new ArrayList<>();
+        boolean viewerExempt = currentUser.isPresent() && gateService.isExemptFromGate(currentUser.get());
+
+        Map<Long, UserProfile> userProfilesById = new HashMap<>();
+        if (userProfileRepository != null) {
+            List<Long> facultyIds = faculties.stream().map(User::getId).toList();
+            for (UserProfile up : userProfileRepository.findByUserIdIn(facultyIds)) {
+                if (up.getUser() != null && up.getUser().getId() != null) {
+                    userProfilesById.put(up.getUser().getId(), up);
+                }
+            }
+        }
 
         for (User faculty : faculties) {
             FacultyProfile profile = facultyProfileRepository.findByUser(faculty).orElse(null);
+            UserProfile userProfile = userProfilesById.get(faculty.getId());
             List<ResearchProject> activeProjects = researchProjectRepository.findByCreatedBy(faculty).stream()
                     .filter(p -> p.getStatus() != ResearchProjectStatus.ARCHIVED)
                     .toList();
             List<FacultyMaterial> materials = materialsByFaculty.getOrDefault(faculty.getId(), List.of());
 
             String institution = deriveInstitution(activeProjects);
+            if ((institution == null || institution.isBlank()) && userProfile != null && userProfile.getInstitution() != null) {
+                institution = userProfile.getInstitution();
+            }
             List<String> labs = deriveLabs(activeProjects);
 
             if (!normalizedQuery.isEmpty() && !matchesQuery(normalizedQuery, faculty, profile, institution, labs, activeProjects, materials)) {
@@ -134,7 +173,7 @@ public class FacultyMaterialService {
             int readRequiredCount = currentUser.isPresent()
                     ? (int) requiredMaterials.stream().filter(m -> myReadMaterialIds.contains(m.getId())).count()
                     : 0;
-            boolean dmUnlocked = requiredCount == 0 || (currentUser.isPresent() && readRequiredCount >= requiredCount);
+            boolean dmUnlocked = requiredCount == 0 || viewerExempt || (currentUser.isPresent() && readRequiredCount >= requiredCount);
 
             items.add(new FacultyDirectoryItemResponse(
                     faculty.getId(),
@@ -147,7 +186,8 @@ public class FacultyMaterialService {
                     requiredCount,
                     readRequiredCount,
                     dmUnlocked,
-                    currentUser.isPresent()
+                    currentUser.isPresent(),
+                    ScholarlyProfileDto.from(userProfile)
             ));
         }
 
@@ -158,6 +198,9 @@ public class FacultyMaterialService {
     public FacultyHubResponse getFacultyHub(Long facultyId) {
         User faculty = gateService.resolveActiveFaculty(facultyId);
         FacultyProfile profile = facultyProfileRepository.findByUser(faculty).orElse(null);
+        UserProfile userProfile = userProfileRepository != null
+                ? userProfileRepository.findByUser(faculty).orElse(null)
+                : null;
         List<ResearchProject> activeProjects = researchProjectRepository.findByCreatedBy(faculty).stream()
                 .filter(p -> p.getStatus() != ResearchProjectStatus.ARCHIVED)
                 .toList();
@@ -170,21 +213,26 @@ public class FacultyMaterialService {
                 .orElse(Map.of());
 
         List<FacultyMaterialResponse> materialResponses = materials.stream()
-                .map(m -> FacultyMaterialResponse.from(m, readByMaterialId.get(m.getId())))
+                .map(m -> FacultyMaterialResponse.from(m, readByMaterialId.get(m.getId()), readRepository.countByMaterial(m)))
                 .toList();
 
         GateStatusResponse gateStatus = gateService.checkGate(currentUser.orElse(null), faculty);
+        String institution = deriveInstitution(activeProjects);
+        if ((institution == null || institution.isBlank()) && userProfile != null && userProfile.getInstitution() != null) {
+            institution = userProfile.getInstitution();
+        }
 
         return new FacultyHubResponse(
                 faculty.getId(),
                 faculty.getFullName(),
-                deriveInstitution(activeProjects),
+                institution,
                 deriveLabs(activeProjects),
                 FacultyProfileResponse.from(profile),
                 activeProjects.stream().map(ResearchProjectResponse::from).toList(),
                 materialResponses,
                 gateStatus,
-                geminiChatModel.isConfigured()
+                geminiChatModel.isConfigured(),
+                ScholarlyProfileDto.from(userProfile)
         );
     }
 
@@ -192,8 +240,64 @@ public class FacultyMaterialService {
     public List<FacultyMaterialResponse> listMyMaterials() {
         User me = userService.getCurrentUser();
         return materialRepository.findByFacultyOrderByDisplayOrderAscCreatedAtAsc(me).stream()
-                .map(m -> FacultyMaterialResponse.from(m, null))
+                .map(m -> FacultyMaterialResponse.from(m, null, readRepository.countByMaterial(m)))
                 .toList();
+    }
+
+    @Transactional
+    public FacultyMaterialResponse updateMaterial(Long id, UpdateFacultyMaterialRequest request) {
+        User me = userService.getCurrentUser();
+        FacultyMaterial material = materialRepository.findById(id)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Faculty material not found"));
+        boolean isOwner = material.getFaculty() != null && material.getFaculty().getId().equals(me.getId());
+        boolean isAdmin = me.getRoles().contains(Role.ADMIN);
+        if (!isOwner && !isAdmin) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "You can only update your own uploaded materials");
+        }
+        if (request != null) {
+            if (request.getTitle() != null && !request.getTitle().isBlank()) {
+                material.setTitle(request.getTitle().trim());
+            }
+            if (request.getMaterialType() != null) {
+                material.setMaterialType(request.getMaterialType());
+            }
+            if (request.getPublicationYear() != null) {
+                material.setPublicationYear(request.getPublicationYear());
+            }
+            if (request.getVenue() != null) {
+                material.setVenue(trimToNull(request.getVenue()));
+            }
+            if (request.getSummary() != null && !request.getSummary().isBlank()) {
+                material.setSummary(request.getSummary().trim());
+            }
+            if (request.getKeyTakeaways() != null) {
+                material.setKeyTakeaways(trimToNull(request.getKeyTakeaways()));
+            }
+            if (request.getContentText() != null && !request.getContentText().isBlank()) {
+                material.setContentText(request.getContentText().trim());
+            }
+            if (request.getExternalUrl() != null) {
+                material.setExternalUrl(trimToNull(request.getExternalUrl()));
+            }
+            if (request.getRequiredForContact() != null) {
+                material.setRequiredForContact(request.getRequiredForContact());
+            }
+            if (request.getEstimatedReadMinutes() != null) {
+                material.setEstimatedReadMinutes(request.getEstimatedReadMinutes());
+            }
+            if (request.getDisplayOrder() != null) {
+                material.setDisplayOrder(request.getDisplayOrder());
+            }
+        }
+        FacultyMaterial saved = materialRepository.save(material);
+        eventPublisher.publishEvent(new AuditEvent(
+                me,
+                "FACULTY_MATERIAL_UPDATED",
+                "FacultyMaterial",
+                saved.getId(),
+                saved.getTitle()
+        ));
+        return FacultyMaterialResponse.from(saved, null, readRepository.countByMaterial(saved));
     }
 
     @Transactional

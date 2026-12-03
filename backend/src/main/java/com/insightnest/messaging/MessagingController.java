@@ -12,6 +12,8 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Map;
+
 @RestController
 @RequestMapping("/api/v1/messages")
 public class MessagingController {
@@ -25,6 +27,11 @@ public class MessagingController {
     public Page<ConversationSummaryResponse> listConversations(
             @PageableDefault(size = 20, sort = "lastMessageAt", direction = Sort.Direction.DESC) Pageable pageable) {
         return messagingService.listMyConversations(pageable);
+    }
+
+    @GetMapping("/unread-count")
+    public Map<String, Long> unreadCount() {
+        return Map.of("unreadCount", messagingService.getUnreadCount());
     }
 
     @PostMapping

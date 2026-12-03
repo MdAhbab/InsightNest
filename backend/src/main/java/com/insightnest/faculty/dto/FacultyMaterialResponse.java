@@ -27,9 +27,14 @@ public record FacultyMaterialResponse(
         Instant readAt,
         String myReflectionNote,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        long readerCount
 ) {
     public static FacultyMaterialResponse from(FacultyMaterial material, FacultyMaterialRead readRecord) {
+        return from(material, readRecord, 0L);
+    }
+
+    public static FacultyMaterialResponse from(FacultyMaterial material, FacultyMaterialRead readRecord, long readerCount) {
         return new FacultyMaterialResponse(
                 material.getId(),
                 material.getFaculty() != null ? material.getFaculty().getId() : null,
@@ -51,7 +56,8 @@ public record FacultyMaterialResponse(
                 readRecord != null ? readRecord.getReadAt() : null,
                 readRecord != null ? readRecord.getReflectionNote() : null,
                 material.getCreatedAt(),
-                material.getUpdatedAt()
+                material.getUpdatedAt(),
+                readerCount
         );
     }
 }

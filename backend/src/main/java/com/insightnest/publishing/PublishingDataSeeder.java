@@ -1,20 +1,30 @@
 package com.insightnest.publishing;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * Idempotent seeder populating 32 curated academic journals and conferences
  * across AI/ML, Systems/SE, Climate & Earth Science, Public Health & Biomedicine,
  * Engineering/IoT/Robotics/Energy, and Economics/Policy/Education/HCI.
+ * Also backfills scholarly metadata (ISSN, indexing, review model, limits, template,
+ * abstract deadline, waiver summary) onto pre-existing rows when issn is null.
  */
 @Component
 @Order(50)
 public class PublishingDataSeeder implements CommandLineRunner {
+
+    private static final Logger log = LoggerFactory.getLogger(PublishingDataSeeder.class);
 
     private final AcademicVenueRepository venueRepository;
 
@@ -23,11 +33,49 @@ public class PublishingDataSeeder implements CommandLineRunner {
     }
 
     @Override
+    @Transactional
     public void run(String... args) {
-        if (venueRepository.count() > 0) {
+        List<AcademicVenue> seedVenues = buildSeedVenues();
+        if (venueRepository.count() == 0) {
+            venueRepository.saveAll(seedVenues);
             return;
         }
-        venueRepository.saveAll(buildSeedVenues());
+        Map<String, AcademicVenue> seedByShort = new HashMap<>();
+        Map<String, AcademicVenue> seedByName = new HashMap<>();
+        for (AcademicVenue s : seedVenues) {
+            if (s.getShortName() != null) {
+                seedByShort.put(s.getShortName().toLowerCase(Locale.ROOT), s);
+            }
+            if (s.getName() != null) {
+                seedByName.put(s.getName().toLowerCase(Locale.ROOT), s);
+            }
+        }
+        int backfilled = 0;
+        for (AcademicVenue existing : venueRepository.findAll()) {
+            if (existing.getIssn() != null && !existing.getIssn().isBlank()) {
+                continue;
+            }
+            AcademicVenue match = existing.getShortName() != null
+                    ? seedByShort.get(existing.getShortName().toLowerCase(Locale.ROOT))
+                    : null;
+            if (match == null && existing.getName() != null) {
+                match = seedByName.get(existing.getName().toLowerCase(Locale.ROOT));
+            }
+            if (match != null) {
+                existing.setIssn(match.getIssn());
+                existing.setIndexing(match.getIndexing());
+                existing.setReviewModel(match.getReviewModel());
+                existing.setPageOrWordLimit(match.getPageOrWordLimit());
+                existing.setTemplateFormat(match.getTemplateFormat());
+                existing.setAbstractDeadline(match.getAbstractDeadline());
+                existing.setWaiverSummary(match.getWaiverSummary());
+                venueRepository.save(existing);
+                backfilled++;
+            }
+        }
+        if (backfilled > 0) {
+            log.info("PublishingDataSeeder backfilled scholarly metadata on {} existing venue(s).", backfilled);
+        }
     }
 
     public static List<AcademicVenue> buildSeedVenues() {
@@ -691,6 +739,69 @@ public class PublishingDataSeeder implements CommandLineRunner {
         v.setNextDeadline(nextDeadline);
         v.setSubmissionUrl(submissionUrl);
         v.setFormattingNotes(formattingNotes);
+        ScholarlyMeta meta = SCHOLARLY_METADATA.get(shortName);
+        if (meta != null) {
+            v.setIssn(meta.issn());
+            v.setIndexing(meta.indexing());
+            v.setReviewModel(meta.reviewModel());
+            v.setPageOrWordLimit(meta.pageOrWordLimit());
+            v.setTemplateFormat(meta.templateFormat());
+            v.setAbstractDeadline(nextDeadline != null && meta.abstractLeadDays() > 0
+                    ? nextDeadline.minusDays(meta.abstractLeadDays())
+                    : null);
+            v.setWaiverSummary(meta.waiverSummary());
+        }
         return v;
     }
+
+    private record ScholarlyMeta(
+            String issn,
+            String indexing,
+            String reviewModel,
+            String pageOrWordLimit,
+            String templateFormat,
+            int abstractLeadDays,
+            String waiverSummary
+    ) {}
+
+    private static final Map<String, ScholarlyMeta> SCHOLARLY_METADATA = Map.ofEntries(
+            // AI & Machine Learning (7)
+            Map.entry("NeurIPS", new ScholarlyMeta("1049-5258", "CORE A* · DBLP · Scopus", "OpenReview (Double-blind)", "9 pages + refs", "neurips_2027 (LaTeX)", 7, "Diamond OA proceedings ($0 APC); student travel grants available")),
+            Map.entry("ICML", new ScholarlyMeta("2640-3498", "CORE A* · PMLR · DBLP", "OpenReview (Double-blind)", "8 pages + refs", "icml2027 (LaTeX)", 7, "Diamond OA via PMLR ($0 APC); LMIC registration waivers")),
+            Map.entry("ACL", new ScholarlyMeta("0736-587X", "CORE A* · ACL Anthology · DBLP", "Double-blind (ARR)", "8 pages (long) / 4 (short)", "acl_latex", 0, "Diamond OA via ACL Anthology ($0 APC); D&I fee waivers")),
+            Map.entry("JMLR", new ScholarlyMeta("1533-7928", "SCIE · Scopus · DOAJ · DBLP", "Single-blind (Open Action Editor)", "No strict page cap", "jmlr2e (LaTeX)", 0, "Diamond Open Access ($0 APC for all authors worldwide)")),
+            Map.entry("Nat. Mach. Intell.", new ScholarlyMeta("2522-5839", "SCIE · Scopus · DBLP", "Single-blind / Optional Double-blind", "3,500-4,500 words + Methods", "sn-jnl (Nature LaTeX / Word)", 0, "Free subscription track; Transformative Agreements & Research4Life waivers")),
+            Map.entry("IEEE TPAMI", new ScholarlyMeta("0162-8828", "SCIE · Scopus · IEEE Xplore · DBLP", "Single-blind", "14 pages (2-col)", "IEEEtran (LaTeX)", 0, "Free subscription track ($0); optional hybrid OA ($2,495)")),
+            Map.entry("AAAI", new ScholarlyMeta("2374-3468", "CORE A* · DBLP · Scopus", "Double-blind (2-phase)", "7 pages + 2 refs", "aaai27 (LaTeX)", 7, "Diamond OA proceedings ($0 APC); student scholarship program")),
+            // Systems & Software Engineering (5)
+            Map.entry("IEEE TSE", new ScholarlyMeta("0098-5589", "SCIE · Scopus · IEEE Xplore · DBLP", "Double-anonymous", "18 pages (2-col)", "IEEEtran (LaTeX)", 0, "Free subscription track ($0); optional hybrid OA ($2,495)")),
+            Map.entry("ICSE", new ScholarlyMeta("0270-5257", "CORE A* · ACM DL · IEEE Xplore", "Double-anonymous", "10 pages + 2 refs", "IEEEtran conference", 7, "Free publication via ACM/IEEE; ACM Open institutional coverage")),
+            Map.entry("ACM TOSEM", new ScholarlyMeta("1049-331X", "SCIE · Scopus · ACM DL · DBLP", "Single-blind", "35 pages (1-col)", "acmart (acmsmall)", 0, "Free subscription track; ACM Open & LMIC waiver eligible")),
+            Map.entry("SOSP", new ScholarlyMeta("0163-5980", "CORE A* · ACM DL · DBLP", "Double-blind", "12 pages + refs", "acmart (sigplan)", 7, "Open proceedings via ACM SIGOPS ($0 APC)")),
+            Map.entry("USENIX OSDI", new ScholarlyMeta("1991-1912", "CORE A* · USENIX · DBLP", "Double-blind", "12 pages + refs", "usenix2027 (LaTeX)", 7, "Diamond Open Access proceedings ($0 APC)")),
+            // Climate & Earth Science (5)
+            Map.entry("Nat. Clim. Chang.", new ScholarlyMeta("1758-678X", "SCIE · Scopus · Web of Science", "Single-blind / Optional Double-blind", "3,500 words + Methods", "sn-jnl (Nature LaTeX / Word)", 0, "Free subscription track ($0); Research4Life Group A/B OA waivers")),
+            Map.entry("ERL", new ScholarlyMeta("1748-9326", "SCIE · Scopus · DOAJ", "Double-anonymous option", "4,000-6,000 words", "iopart (LaTeX / Word)", 0, "Gold OA; 100% LMIC waiver for Research4Life Group A/B countries")),
+            Map.entry("RSE", new ScholarlyMeta("0034-4257", "SCIE · Scopus · GEOBASE", "Single-blind", "8,000 words", "elsarticle (LaTeX / Word)", 0, "Free subscription track ($0); optional hybrid OA ($4,410)")),
+            Map.entry("AGU Fall Meeting", new ScholarlyMeta("2169-897X", "AGU Archive · ESS Open Archive", "Editor-screened abstract", "2,000 characters (abstract)", "AGU Portal Abstract", 0, "Reduced student & LMIC presenter registration waivers")),
+            Map.entry("GCB", new ScholarlyMeta("1354-1013", "SCIE · Scopus · BIOSIS", "Single-blind", "8,000 words", "Wiley Manuscript Template", 0, "Free subscription track ($0); Research4Life OA waivers available")),
+            // Public Health & Biomedicine (5)
+            Map.entry("Lancet Digit. Health", new ScholarlyMeta("2589-7500", "SCIE · PubMed · Scopus · DOAJ", "Single-blind", "3,500-4,500 words", "Lancet Article Template", 0, "Gold OA; Research4Life Group A full waiver & Group B 50% discount")),
+            Map.entry("Nat. Med.", new ScholarlyMeta("1078-8956", "SCIE · PubMed · Scopus", "Single-blind / Optional Double-blind", "4,000 words + Methods", "sn-jnl (Nature Template)", 0, "Free subscription track ($0); Springer Nature LMIC waiver policy")),
+            Map.entry("JAMIA", new ScholarlyMeta("1527-974X", "SCIE · PubMed · Scopus", "Single-blind", "4,000 words", "OUP Manuscript Template", 0, "Free subscription track ($0); OUP Developing Countries OA waiver")),
+            Map.entry("PLOS Digit. Health", new ScholarlyMeta("2767-3170", "PubMed · Scopus · DOAJ", "Single-blind / Open Peer Review option", "No strict word limit", "PLOS LaTeX / Word", 0, "PLOS Global Equity & Research4Life full/partial APC waivers")),
+            Map.entry("BMC Public Health", new ScholarlyMeta("1471-2458", "SCIE · PubMed · Scopus · DOAJ", "Open Peer Review", "No strict word limit", "BMC LaTeX / Word", 0, "Gold OA; automatic APC waiver for World Bank low-income economies")),
+            // Engineering, IoT & Robotics (5)
+            Map.entry("IEEE IoT J.", new ScholarlyMeta("2327-4662", "SCIE · Scopus · IEEE Xplore", "Single-blind", "12 pages (2-col)", "IEEEtran (LaTeX)", 0, "Free subscription track ($0); optional hybrid OA ($2,495)")),
+            Map.entry("ICRA", new ScholarlyMeta("1050-4729", "CORE A* · IEEE Xplore · DBLP", "Single-blind", "6 pages + refs", "IEEEconf (LaTeX)", 0, "Standard IEEE registration; RAS developing-nation travel support")),
+            Map.entry("Nat. Energy", new ScholarlyMeta("2058-7546", "SCIE · Scopus · Ei Compendex", "Single-blind / Optional Double-blind", "3,500 words + Methods", "sn-jnl (Nature Template)", 0, "Free subscription track ($0); Research4Life Group A/B OA waivers")),
+            Map.entry("Renew. Energy", new ScholarlyMeta("0960-1481", "SCIE · Scopus · Ei Compendex", "Single-blind", "8,000 words", "elsarticle (LaTeX / Word)", 0, "Free subscription track ($0); optional hybrid OA ($4,120)")),
+            Map.entry("IEEE T-RO", new ScholarlyMeta("1552-3098", "SCIE · Scopus · IEEE Xplore · DBLP", "Single-blind", "16 pages (2-col)", "IEEEtran (LaTeX)", 0, "Free subscription track ($0); optional hybrid OA ($2,495)")),
+            // Education, Policy & HCI (5)
+            Map.entry("Comput. Educ.", new ScholarlyMeta("0360-1315", "SSCI · SCIE · Scopus · ERIC", "Double-anonymous", "8,000 words", "elsarticle (LaTeX / Word)", 0, "Free subscription track ($0); optional hybrid OA ($4,390)")),
+            Map.entry("Res. Policy", new ScholarlyMeta("0048-7333", "SSCI · Scopus · EconLit", "Double-anonymous", "10,000 words", "elsarticle (LaTeX / Word)", 0, "Free subscription track ($0); optional hybrid OA ($3,950)")),
+            Map.entry("World Dev.", new ScholarlyMeta("0305-750X", "SSCI · Scopus · EconLit", "Double-anonymous", "9,000 words", "elsarticle (LaTeX / Word)", 0, "Free subscription track ($0); optional hybrid OA ($4,010)")),
+            Map.entry("ACM CHI", new ScholarlyMeta("2470-6272", "CORE A* · ACM DL · DBLP", "Double-anonymous", "7,000-10,000 words", "acmart (manuscript TAPS)", 7, "ACM Open institutional agreements & SIGCHI Gary Marsden travel fund")),
+            Map.entry("ACM CSCW", new ScholarlyMeta("2573-0142", "CORE A · PACM HCI · ACM DL · DBLP", "Double-anonymous", "8,000-12,000 words", "acmart (acmsmall)", 0, "ACM Open coverage & SIGCHI LMIC author waivers"))
+    );
 }

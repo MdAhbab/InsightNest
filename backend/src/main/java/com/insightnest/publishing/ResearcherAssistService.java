@@ -46,7 +46,9 @@ public class ResearcherAssistService {
     }
 
     public ResearcherAssistResponse assist(ResearcherAssistRequest req) {
-        User user = userService.getCurrentUser();
+        var currentUserOpt = userService.findCurrentUser();
+        boolean authenticated = currentUserOpt.isPresent();
+        String authorName = currentUserOpt.map(User::getFullName).filter(n -> !n.isBlank()).orElse("Corresponding Author");
         if (req == null || req.mode() == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Assist mode is required");
         }
@@ -63,10 +65,10 @@ public class ResearcherAssistService {
         List<String> suggestedKeywords = formatKeywords(extractedKeywords);
         List<String> defaultChecklist = buildChecklistForMode(req.mode(), venueName);
 
-        if (geminiChatModel != null && geminiChatModel.isConfigured()) {
+        if (authenticated && geminiChatModel != null && geminiChatModel.isConfigured()) {
             try {
                 String systemPrompt = buildSystemPrompt(req.mode());
-                String userPrompt = buildUserPrompt(req.mode(), title, abstractText, venueName, notes, user.getFullName());
+                String userPrompt = buildUserPrompt(req.mode(), title, abstractText, venueName, notes, authorName);
                 String completion = geminiChatModel.complete(systemPrompt, userPrompt);
                 if (completion != null && !completion.isBlank()) {
                     return new ResearcherAssistResponse(
@@ -85,7 +87,7 @@ public class ResearcherAssistService {
 
         String deterministicMarkdown = switch (req.mode()) {
             case ABSTRACT_AUDIT -> buildAbstractAudit(title, abstractText, venueName, suggestedKeywords);
-            case COVER_LETTER -> buildCoverLetter(title, abstractText, venueName, notes, user.getFullName(), suggestedKeywords);
+            case COVER_LETTER -> buildCoverLetter(title, abstractText, venueName, notes, authorName, suggestedKeywords);
             case REVIEWER_CRITIQUE -> buildReviewerCritique(title, abstractText, venueName, notes, suggestedKeywords);
             case KEYWORDS_AND_TITLES -> buildKeywordsAndTitles(title, abstractText, venueName, suggestedKeywords);
         };

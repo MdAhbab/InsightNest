@@ -3,9 +3,11 @@ package com.insightnest.publishing;
 import com.insightnest.discovery.ClassicalMlSearchEngine;
 import com.insightnest.exception.ApiException;
 import com.insightnest.publishing.dto.AcademicVenueDto;
+import com.insightnest.publishing.dto.AcademicVenueRequest;
 import com.insightnest.publishing.dto.VenueMatchRequest;
 import com.insightnest.publishing.dto.VenueMatchResponse;
 import com.insightnest.publishing.dto.VenueMatchResultDto;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,10 +30,77 @@ public class VenueMatcherService {
 
     private final AcademicVenueRepository venueRepository;
     private final ClassicalMlSearchEngine searchEngine;
+    private final SubmissionPlanRepository submissionPlanRepository;
 
     public VenueMatcherService(AcademicVenueRepository venueRepository, ClassicalMlSearchEngine searchEngine) {
+        this(venueRepository, searchEngine, null);
+    }
+
+    @Autowired
+    public VenueMatcherService(AcademicVenueRepository venueRepository,
+                               ClassicalMlSearchEngine searchEngine,
+                               SubmissionPlanRepository submissionPlanRepository) {
         this.venueRepository = venueRepository;
         this.searchEngine = searchEngine;
+        this.submissionPlanRepository = submissionPlanRepository;
+    }
+
+    @Transactional
+    public AcademicVenueDto createVenue(AcademicVenueRequest req) {
+        AcademicVenue v = new AcademicVenue();
+        applyVenueRequest(v, req);
+        return AcademicVenueDto.from(venueRepository.save(v));
+    }
+
+    @Transactional
+    public AcademicVenueDto updateVenue(Long id, AcademicVenueRequest req) {
+        AcademicVenue v = venueRepository.findById(id)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Academic venue not found"));
+        applyVenueRequest(v, req);
+        return AcademicVenueDto.from(venueRepository.save(v));
+    }
+
+    @Transactional
+    public void deleteVenue(Long id) {
+        AcademicVenue v = venueRepository.findById(id)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Academic venue not found"));
+        if (submissionPlanRepository != null) {
+            submissionPlanRepository.clearVenueReference(id);
+        }
+        venueRepository.delete(v);
+    }
+
+    private void applyVenueRequest(AcademicVenue v, AcademicVenueRequest req) {
+        v.setName(req.getName().trim());
+        v.setShortName(req.getShortName().trim());
+        v.setVenueType(req.getVenueType());
+        v.setPublisher(trimToNull(req.getPublisher()));
+        v.setField(trimToNull(req.getField()));
+        v.setSubfields(trimToNull(req.getSubfields()));
+        v.setAimsAndScope(trimToNull(req.getAimsAndScope()));
+        v.setKeywords(trimToNull(req.getKeywords()));
+        v.setQuartileOrTier(trimToNull(req.getQuartileOrTier()));
+        v.setImpactMetric(trimToNull(req.getImpactMetric()));
+        v.setOpenAccess(req.isOpenAccess());
+        v.setApcUsd(req.getApcUsd());
+        v.setAvgReviewWeeks(req.getAvgReviewWeeks());
+        v.setAcceptanceRatePct(req.getAcceptanceRatePct());
+        v.setNextDeadline(req.getNextDeadline());
+        v.setSubmissionUrl(trimToNull(req.getSubmissionUrl()));
+        v.setFormattingNotes(trimToNull(req.getFormattingNotes()));
+        v.setIssn(trimToNull(req.getIssn()));
+        v.setIndexing(trimToNull(req.getIndexing()));
+        v.setReviewModel(trimToNull(req.getReviewModel()));
+        v.setPageOrWordLimit(trimToNull(req.getPageOrWordLimit()));
+        v.setTemplateFormat(trimToNull(req.getTemplateFormat()));
+        v.setAbstractDeadline(req.getAbstractDeadline());
+        v.setWaiverSummary(trimToNull(req.getWaiverSummary()));
+    }
+
+    private static String trimToNull(String s) {
+        if (s == null) return null;
+        String t = s.trim();
+        return t.isEmpty() ? null : t;
     }
 
     @Transactional(readOnly = true)

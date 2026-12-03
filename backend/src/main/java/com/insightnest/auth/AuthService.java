@@ -158,13 +158,6 @@ public class AuthService {
     }
 
     private UserResponse toResponse(User user) {
-        UserResponse response = new UserResponse();
-        response.setId(user.getId());
-        response.setFullName(user.getFullName());
-        response.setEmail(user.getEmail());
-        response.setRoles(user.getRoles());
-        response.setEnabled(user.isEnabled());
-        response.setSuspended(user.isSuspended());
-        return response;
+        return UserResponse.from(user);
     }
 }

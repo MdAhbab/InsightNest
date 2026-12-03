@@ -80,6 +80,11 @@ public class SubmissionPlanService {
         plan.setStatus(SubmissionPlanStatus.PLANNING);
         plan.setMilestonesJson(writeJson(milestones));
         plan.setChecklistJson(writeJson(checklist));
+        plan.setFallbackVenueName(blankToNull(req.fallbackVenueName()));
+        plan.setCoAuthors(blankToNull(req.coAuthors()));
+        plan.setManuscriptUrl(blankToNull(req.manuscriptUrl()));
+        plan.setRepositoryUrl(blankToNull(req.repositoryUrl()));
+        plan.setNotes(blankToNull(req.notes()));
 
         SubmissionPlan saved = planRepository.save(plan);
         return toDto(saved);
@@ -118,6 +123,21 @@ public class SubmissionPlanService {
         }
         if (req.checklist() != null) {
             plan.setChecklistJson(writeJson(req.checklist()));
+        }
+        if (req.fallbackVenueName() != null) {
+            plan.setFallbackVenueName(blankToNull(req.fallbackVenueName()));
+        }
+        if (req.coAuthors() != null) {
+            plan.setCoAuthors(blankToNull(req.coAuthors()));
+        }
+        if (req.manuscriptUrl() != null) {
+            plan.setManuscriptUrl(blankToNull(req.manuscriptUrl()));
+        }
+        if (req.repositoryUrl() != null) {
+            plan.setRepositoryUrl(blankToNull(req.repositoryUrl()));
+        }
+        if (req.notes() != null) {
+            plan.setNotes(blankToNull(req.notes()));
         }
 
         SubmissionPlan saved = planRepository.save(plan);
@@ -240,8 +260,19 @@ public class SubmissionPlanService {
                 milestones,
                 checklist,
                 plan.getCreatedAt(),
-                plan.getUpdatedAt()
+                plan.getUpdatedAt(),
+                plan.getFallbackVenueName(),
+                plan.getCoAuthors(),
+                plan.getManuscriptUrl(),
+                plan.getRepositoryUrl(),
+                plan.getNotes()
         );
+    }
+
+    private static String blankToNull(String value) {
+        if (value == null) return null;
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private String writeJson(Object value) {

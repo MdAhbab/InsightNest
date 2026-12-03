@@ -8,6 +8,7 @@ import com.insightnest.community.dto.BlogPostRequest;
 import com.insightnest.community.dto.BlogPostResponse;
 import com.insightnest.community.dto.CommunityNetworkResponse;
 import com.insightnest.community.dto.FollowStatusResponse;
+import com.insightnest.community.dto.UserNetworkResponse;
 import com.insightnest.exception.ApiException;
 import com.insightnest.funding.FundingCampaign;
 import com.insightnest.funding.FundingCampaignRepository;
@@ -16,6 +17,8 @@ import com.insightnest.profile.FacultyProfile;
 import com.insightnest.profile.FacultyProfileRepository;
 import com.insightnest.profile.LearnerProfile;
 import com.insightnest.profile.LearnerProfileRepository;
+import com.insightnest.profile.ProfileService;
+import com.insightnest.profile.dto.UserPreferencesDto;
 import com.insightnest.research.ResearchProject;
 import com.insightnest.research.ResearchProjectRepository;
 import com.insightnest.research.ResearchProjectStatus;
@@ -24,6 +27,7 @@ import com.insightnest.user.User;
 import com.insightnest.user.UserRepository;
 import com.insightnest.user.UserService;
 import com.insightnest.user.dto.UserSummary;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -56,6 +60,7 @@ public class CommunityService {
     private final UserService userService;
     private final NotificationService notificationService;
     private final ApplicationEventPublisher eventPublisher;
+    private final ProfileService profileService;
 
     public CommunityService(
             BlogPostRepository blogPostRepository,
@@ -71,6 +76,28 @@ public class CommunityService {
             NotificationService notificationService,
             ApplicationEventPublisher eventPublisher
     ) {
+        this(blogPostRepository, blogCommentRepository, blogLikeRepository, userFollowRepository,
+                userRepository, facultyProfileRepository, learnerProfileRepository,
+                researchProjectRepository, fundingCampaignRepository, userService,
+                notificationService, eventPublisher, null);
+    }
+
+    @Autowired
+    public CommunityService(
+            BlogPostRepository blogPostRepository,
+            BlogCommentRepository blogCommentRepository,
+            BlogLikeRepository blogLikeRepository,
+            UserFollowRepository userFollowRepository,
+            UserRepository userRepository,
+            FacultyProfileRepository facultyProfileRepository,
+            LearnerProfileRepository learnerProfileRepository,
+            ResearchProjectRepository researchProjectRepository,
+            FundingCampaignRepository fundingCampaignRepository,
+            UserService userService,
+            NotificationService notificationService,
+            ApplicationEventPublisher eventPublisher,
+            ProfileService profileService
+    ) {
         this.blogPostRepository = blogPostRepository;
         this.blogCommentRepository = blogCommentRepository;
         this.blogLikeRepository = blogLikeRepository;
@@ -83,6 +110,7 @@ public class CommunityService {
         this.userService = userService;
         this.notificationService = notificationService;
         this.eventPublisher = eventPublisher;
+        this.profileService = profileService;
     }
 
     public int computeReadMinutes(String bodyMarkdown) {
@@ -95,6 +123,11 @@ public class CommunityService {
 
     @Transactional(readOnly = true)
     public List<BlogPostResponse> listBlogs(String q, String category, String tag) {
+        return listBlogs(q, category, tag, null, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<BlogPostResponse> listBlogs(String q, String category, String tag, Long authorId, Boolean followingOnly, String sort) {
         Optional<User> currentUser = userService.findCurrentUser();
         Set<Long> likedPostIds = new HashSet<>();
         Set<Long> followedUserIds = new HashSet<>();
@@ -116,26 +149,39 @@ public class CommunityService {
         String qLower = q != null ? q.trim().toLowerCase(Locale.ROOT) : "";
         String tagLower = tag != null ? tag.trim().toLowerCase(Locale.ROOT) : "";
         BlogCategory parsedCategory = parseCategory(category);
+        String sortKey = sort != null ? sort.trim().toLowerCase(Locale.ROOT) : "newest";
+
+        Comparator<BlogPost> comparator = switch (sortKey) {
+            case "popular", "likes", "top" -> Comparator.comparingInt(BlogPost::getLikesCount).reversed()
+                    .thenComparing(BlogPost::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder()));
+            case "discussed", "comments" -> Comparator.comparingInt(BlogPost::getCommentsCount).reversed()
+                    .thenComparing(BlogPost::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder()));
+            case "oldest" -> Comparator.comparing(BlogPost::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder()));
+            default -> Comparator.comparing(BlogPost::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder()))
+                    .thenComparing(BlogPost::getId, Comparator.nullsLast(Comparator.reverseOrder()));
+        };
 
         List<BlogPost> filtered = blogPostRepository.findAll().stream()
                 .filter(p -> parsedCategory == null || p.getCategory() == parsedCategory)
+                .filter(p -> authorId == null || (p.getAuthor() != null && authorId.equals(p.getAuthor().getId())))
+                .filter(p -> !Boolean.TRUE.equals(followingOnly)
+                        || (p.getAuthor() != null && p.getAuthor().getId() != null && followedUserIds.contains(p.getAuthor().getId())))
                 .filter(p -> tagLower.isEmpty() || parseTags(p.getTags()).stream()
                         .anyMatch(t -> t.toLowerCase(Locale.ROOT).equals(tagLower)
                                 || t.toLowerCase(Locale.ROOT).contains(tagLower)))
                 .filter(p -> qLower.isEmpty() || matchesBlogQuery(p, qLower))
-                .sorted(Comparator.comparing(BlogPost::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder()))
-                        .thenComparing(BlogPost::getId, Comparator.nullsLast(Comparator.reverseOrder())))
+                .sorted(comparator)
                 .toList();
 
         Map<Long, Long> followerCountCache = new HashMap<>();
         return filtered.stream()
                 .map(post -> {
-                    Long authorId = post.getAuthor() != null ? post.getAuthor().getId() : null;
-                    long authorFollowers = authorId != null
-                            ? followerCountCache.computeIfAbsent(authorId, userFollowRepository::countByTargetId)
+                    Long postAuthorId = post.getAuthor() != null ? post.getAuthor().getId() : null;
+                    long authorFollowers = postAuthorId != null
+                            ? followerCountCache.computeIfAbsent(postAuthorId, userFollowRepository::countByTargetId)
                             : 0L;
                     boolean liked = post.getId() != null && likedPostIds.contains(post.getId());
-                    boolean following = authorId != null && followedUserIds.contains(authorId);
+                    boolean following = postAuthorId != null && followedUserIds.contains(postAuthorId);
                     return toPostResponse(post, authorFollowers, liked, following, false);
                 })
                 .toList();
@@ -191,6 +237,92 @@ public class CommunityService {
 
         long followerCount = author.getId() != null ? userFollowRepository.countByTargetId(author.getId()) : 0L;
         return toPostResponse(saved, followerCount, false, false, true);
+    }
+
+    @Transactional
+    public BlogPostResponse updateBlog(Long postId, BlogPostRequest request) {
+        User currentUser = userService.getCurrentUser();
+        BlogPost post = blogPostRepository.findById(postId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Blog post not found"));
+        boolean isAuthor = post.getAuthor() != null && post.getAuthor().getId().equals(currentUser.getId());
+        boolean isAdmin = currentUser.getRoles() != null && currentUser.getRoles().contains(Role.ADMIN);
+        if (!isAuthor && !isAdmin) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only the author or an admin can edit this post");
+        }
+        post.setTitle(request.getTitle().trim());
+        post.setSummary(request.getSummary().trim());
+        post.setBodyMarkdown(request.getBodyMarkdown().trim());
+        if (request.getCategory() != null) {
+            post.setCategory(request.getCategory());
+        }
+        post.setTags(normalizeTags(request.getTags()));
+        post.setReadMinutes(computeReadMinutes(request.getBodyMarkdown()));
+        if (request.getInstitution() != null) {
+            post.setInstitution(trimOrNull(request.getInstitution()));
+        }
+        post.setLinkedProjectId(request.getLinkedProjectId());
+        post.setLinkedCampaignId(request.getLinkedCampaignId());
+        BlogPost saved = blogPostRepository.save(post);
+        eventPublisher.publishEvent(new AuditEvent(currentUser, "BLOG_POST_UPDATED", "BlogPost", saved.getId(), saved.getTitle()));
+        Long authorId = saved.getAuthor() != null ? saved.getAuthor().getId() : null;
+        long followers = authorId != null ? userFollowRepository.countByTargetId(authorId) : 0L;
+        boolean liked = currentUser.getId() != null && blogLikeRepository.existsByPostIdAndUserId(saved.getId(), currentUser.getId());
+        return toPostResponse(saved, followers, liked, false, true);
+    }
+
+    @Transactional
+    public void deleteBlog(Long postId) {
+        User currentUser = userService.getCurrentUser();
+        BlogPost post = blogPostRepository.findById(postId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Blog post not found"));
+        boolean isAuthor = post.getAuthor() != null && post.getAuthor().getId().equals(currentUser.getId());
+        boolean isAdmin = currentUser.getRoles() != null && currentUser.getRoles().contains(Role.ADMIN);
+        if (!isAuthor && !isAdmin) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only the author or an admin can delete this post");
+        }
+        blogCommentRepository.deleteByPostId(postId);
+        blogLikeRepository.deleteByPostId(postId);
+        blogPostRepository.delete(post);
+        eventPublisher.publishEvent(new AuditEvent(currentUser, "BLOG_POST_DELETED", "BlogPost", postId, post.getTitle()));
+    }
+
+    @Transactional
+    public void deleteComment(Long postId, Long commentId) {
+        User currentUser = userService.getCurrentUser();
+        BlogPost post = blogPostRepository.findById(postId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Blog post not found"));
+        BlogComment comment = blogCommentRepository.findById(commentId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Comment not found"));
+        if (comment.getPost() == null || !postId.equals(comment.getPost().getId())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Comment does not belong to this post");
+        }
+        boolean isCommentAuthor = comment.getAuthor() != null && comment.getAuthor().getId().equals(currentUser.getId());
+        boolean isPostAuthor = post.getAuthor() != null && post.getAuthor().getId().equals(currentUser.getId());
+        boolean isAdmin = currentUser.getRoles() != null && currentUser.getRoles().contains(Role.ADMIN);
+        if (!isCommentAuthor && !isPostAuthor && !isAdmin) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Not allowed to delete this comment");
+        }
+        blogCommentRepository.delete(comment);
+        post.setCommentsCount(Math.max(0, post.getCommentsCount() - 1));
+        blogPostRepository.save(post);
+    }
+
+    @Transactional(readOnly = true)
+    public UserNetworkResponse getUserNetwork(Long userId) {
+        if (!userRepository.existsById(userId)) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "User not found");
+        }
+        List<UserSummary> followers = userFollowRepository.findByTargetId(userId).stream()
+                .map(UserFollow::getFollower)
+                .filter(u -> u != null && u.isEnabled() && !u.isSuspended())
+                .map(UserSummary::from)
+                .toList();
+        List<UserSummary> following = userFollowRepository.findByFollowerId(userId).stream()
+                .map(UserFollow::getTarget)
+                .filter(u -> u != null && u.isEnabled() && !u.isSuspended())
+                .map(UserSummary::from)
+                .toList();
+        return new UserNetworkResponse(followers, following);
     }
 
     @Transactional
@@ -365,6 +497,15 @@ public class CommunityService {
             Set<Role> roles = u.getRoles() != null ? u.getRoles() : Set.of();
             if (roles.contains(Role.ADMIN) && roles.size() == 1) {
                 continue;
+            }
+            if (profileService != null) {
+                UserPreferencesDto userPrefs = profileService.getPreferences(u);
+                if (!userPrefs.showInCommunityDirectory()) {
+                    continue;
+                }
+                if (viewerId == null && "MEMBERS_ONLY".equalsIgnoreCase(userPrefs.profileVisibility())) {
+                    continue;
+                }
             }
 
             FacultyProfile fp = facultyProfiles.get(u.getId());

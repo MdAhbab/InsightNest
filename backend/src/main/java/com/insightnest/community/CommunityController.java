@@ -2,6 +2,7 @@ package com.insightnest.community;
 
 import com.insightnest.community.dto.CommunityNetworkResponse;
 import com.insightnest.community.dto.FollowStatusResponse;
+import com.insightnest.community.dto.UserNetworkResponse;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,5 +36,10 @@ public class CommunityController {
     @GetMapping("/network")
     public CommunityNetworkResponse getNetwork() {
         return communityService.getNetwork();
+    }
+
+    @GetMapping("/users/{id}/network")
+    public UserNetworkResponse getUserNetwork(@PathVariable Long id) {
+        return communityService.getUserNetwork(id);
     }
 }

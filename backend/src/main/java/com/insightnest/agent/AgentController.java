@@ -29,7 +29,7 @@ public class AgentController {
     }
 
     @GetMapping("/matchmaker")
-    @PreAuthorize("hasRole('LEARNER')")
+    @PreAuthorize("isAuthenticated()")
     public List<MatchmakerItem> matchmaker() {
         return agentService.matchmaker();
     }

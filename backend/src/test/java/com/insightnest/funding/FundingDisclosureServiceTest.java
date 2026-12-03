@@ -3,6 +3,7 @@ package com.insightnest.funding;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.insightnest.common.events.AuditEvent;
 import com.insightnest.exception.ApiException;
+import com.insightnest.funding.dto.FunderWorkspaceResponse;
 import com.insightnest.funding.dto.FundingCampaignDetailResponse;
 import com.insightnest.funding.dto.FundingLabUpdateRequest;
 import com.insightnest.funding.dto.FundingPledgeRequest;
@@ -10,6 +11,9 @@ import com.insightnest.funding.dto.FundingPledgeResponse;
 import com.insightnest.funding.dto.MyFundingPortfolioResponse;
 import com.insightnest.notification.NotificationService;
 import com.insightnest.research.ResearchProjectRepository;
+import com.insightnest.saved.SavedItem;
+import com.insightnest.saved.SavedItemRepository;
+import com.insightnest.saved.SavedItemType;
 import com.insightnest.user.Role;
 import com.insightnest.user.User;
 import com.insightnest.user.UserService;
@@ -304,5 +308,79 @@ class FundingDisclosureServiceTest {
         assertEquals(3, portfolio.pledgesCount());
         assertEquals(2, portfolio.campaignsSupportedCount());
         assertEquals(3, portfolio.pledges().size());
+        assertEquals("IN-GR-2026-0101", portfolio.pledges().get(0).grantRef());
+    }
+
+    @Test
+    void ndaGatedCampaignCapsTierAtVerifiedAndWorkspaceAggregatesGrantsNdaAndReports() {
+        SavedItemRepository savedItemRepo = org.mockito.Mockito.mock(SavedItemRepository.class);
+        FundingDisclosureService workspaceService = new FundingDisclosureService(
+                campaignRepository,
+                pledgeRepository,
+                labUpdateRepository,
+                ndaAccessRepository,
+                researchProjectRepository,
+                userService,
+                notificationService,
+                eventPublisher,
+                new ObjectMapper(),
+                savedItemRepo
+        );
+
+        User researcher = makeUser(10L, "Dr. Anisur", Role.FACULTY);
+        User funder = makeUser(25L, "Dr. Arif Chowdhury", Role.FUNDER);
+
+        FundingCampaign ndaCampaign = makeFullCampaign(2L, researcher, true);
+        assertEquals(100, ndaCampaign.getDisclosureScore());
+        assertEquals(DisclosureTier.VERIFIED, ndaCampaign.getDisclosureTier());
+
+        FundingCampaign shortlisted = makeFullCampaign(4L, researcher, false);
+        shortlisted.setTitle("Urban Heat Registry");
+
+        FundingPledge p1 = new FundingPledge();
+        ReflectionTestUtils.setField(p1, "id", 7L);
+        p1.setCampaign(ndaCampaign);
+        p1.setFunder(funder);
+        p1.setAmountUsd(new BigDecimal("8500.00"));
+        p1.setFundingType(FundingType.MILESTONE_TRANCHE);
+
+        FundingNdaAccess access = new FundingNdaAccess();
+        access.setCampaign(ndaCampaign);
+        access.setUser(funder);
+        access.setAcceptedAt(java.time.Instant.now());
+
+        SavedItem bookmark = new SavedItem();
+        bookmark.setUser(funder);
+        bookmark.setItemType(SavedItemType.FUNDING_CAMPAIGN);
+        bookmark.setItemId(4L);
+
+        FundingLabUpdate update = new FundingLabUpdate();
+        ReflectionTestUtils.setField(update, "id", 50L);
+        update.setCampaign(ndaCampaign);
+        update.setAuthor(researcher);
+        update.setTitle("ICP-MS validation complete");
+        update.setWhatWeDid("Validated effluent below 6 ppb.");
+
+        when(userService.getCurrentUser()).thenReturn(funder);
+        when(pledgeRepository.findByFunderIdOrderByCreatedAtDesc(25L)).thenReturn(List.of(p1));
+        when(ndaAccessRepository.findByUserIdOrderByAcceptedAtDesc(25L)).thenReturn(List.of(access));
+        when(savedItemRepo.findByUserOrderByCreatedAtDesc(funder)).thenReturn(List.of(bookmark));
+        when(campaignRepository.findById(4L)).thenReturn(Optional.of(shortlisted));
+        when(labUpdateRepository.countByCampaignId(4L)).thenReturn(0L);
+        when(labUpdateRepository.findByCampaignIdOrderByCreatedAtDesc(2L)).thenReturn(List.of(update));
+        when(labUpdateRepository.findByCampaignIdOrderByCreatedAtDesc(4L)).thenReturn(List.of());
+
+        FunderWorkspaceResponse ws = workspaceService.getMyWorkspace();
+        assertEquals(new BigDecimal("8500.00"), ws.totalCommittedUsd());
+        assertEquals(1, ws.activeGrantsCount());
+        assertEquals(1, ws.pledgesCount());
+        assertEquals(1, ws.completedMilestonesFundedCount());
+        assertEquals(100, ws.weightedDisclosureAvg());
+        assertEquals(1, ws.unlockedNdaCount());
+        assertEquals(1, ws.shortlistedCount());
+        assertEquals("IN-GR-2026-0007", ws.pledges().get(0).grantRef());
+        assertTrue(ws.pledges().get(0).ndaUnlocked());
+        assertEquals(1, ws.labReportsFeed().size());
+        assertEquals("BACKED", ws.labReportsFeed().get(0).relation());
     }
 }

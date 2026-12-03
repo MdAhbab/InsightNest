@@ -11,5 +11,22 @@ public record UpdateSubmissionPlanRequest(
         String abstractText,
         LocalDate targetDeadline,
         List<PlanMilestoneDto> milestones,
-        List<PlanChecklistItemDto> checklist
-) {}
+        List<PlanChecklistItemDto> checklist,
+        String fallbackVenueName,
+        String coAuthors,
+        String manuscriptUrl,
+        String repositoryUrl,
+        String notes
+) {
+    public UpdateSubmissionPlanRequest(
+            SubmissionPlanStatus status,
+            String manuscriptTitle,
+            String abstractText,
+            LocalDate targetDeadline,
+            List<PlanMilestoneDto> milestones,
+            List<PlanChecklistItemDto> checklist
+    ) {
+        this(status, manuscriptTitle, abstractText, targetDeadline, milestones, checklist,
+                null, null, null, null, null);
+    }
+}

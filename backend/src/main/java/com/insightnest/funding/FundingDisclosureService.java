@@ -7,6 +7,7 @@ import com.insightnest.common.events.AuditEvent;
 import com.insightnest.exception.ApiException;
 import com.insightnest.funding.dto.BudgetItemDto;
 import com.insightnest.funding.dto.DisclosurePillarDto;
+import com.insightnest.funding.dto.FunderWorkspaceResponse;
 import com.insightnest.funding.dto.FundingCampaignDetailResponse;
 import com.insightnest.funding.dto.FundingCampaignRequest;
 import com.insightnest.funding.dto.FundingCampaignSummaryResponse;
@@ -19,10 +20,14 @@ import com.insightnest.funding.dto.MyFundingPortfolioResponse;
 import com.insightnest.notification.NotificationService;
 import com.insightnest.research.ResearchProject;
 import com.insightnest.research.ResearchProjectRepository;
+import com.insightnest.saved.SavedItem;
+import com.insightnest.saved.SavedItemRepository;
+import com.insightnest.saved.SavedItemType;
 import com.insightnest.user.Role;
 import com.insightnest.user.User;
 import com.insightnest.user.UserService;
 import com.insightnest.user.dto.UserSummary;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -34,9 +39,13 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -44,7 +53,7 @@ import java.util.Set;
 public class FundingDisclosureService {
 
     private static final String PRIVATE_DOSSIER_NOTICE =
-            "Private Technical Dossier — Full experimental methodology, preliminary findings, and repository links are available after 1-click confidentiality acknowledgment.";
+            "Private Technical Dossier: full experimental methodology, preliminary findings, and repository links are available after 1-click confidentiality acknowledgment.";
 
     private final FundingCampaignRepository campaignRepository;
     private final FundingPledgeRepository pledgeRepository;
@@ -55,6 +64,7 @@ public class FundingDisclosureService {
     private final NotificationService notificationService;
     private final ApplicationEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
+    private final SavedItemRepository savedItemRepository;
 
     public FundingDisclosureService(
             FundingCampaignRepository campaignRepository,
@@ -67,6 +77,24 @@ public class FundingDisclosureService {
             ApplicationEventPublisher eventPublisher,
             ObjectMapper objectMapper
     ) {
+        this(campaignRepository, pledgeRepository, labUpdateRepository, ndaAccessRepository,
+                researchProjectRepository, userService, notificationService, eventPublisher,
+                objectMapper, null);
+    }
+
+    @Autowired
+    public FundingDisclosureService(
+            FundingCampaignRepository campaignRepository,
+            FundingPledgeRepository pledgeRepository,
+            FundingLabUpdateRepository labUpdateRepository,
+            FundingNdaAccessRepository ndaAccessRepository,
+            ResearchProjectRepository researchProjectRepository,
+            UserService userService,
+            NotificationService notificationService,
+            ApplicationEventPublisher eventPublisher,
+            ObjectMapper objectMapper,
+            SavedItemRepository savedItemRepository
+    ) {
         this.campaignRepository = campaignRepository;
         this.pledgeRepository = pledgeRepository;
         this.labUpdateRepository = labUpdateRepository;
@@ -76,6 +104,7 @@ public class FundingDisclosureService {
         this.notificationService = notificationService;
         this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+        this.savedItemRepository = savedItemRepository;
     }
 
     public record DisclosureEvaluation(
@@ -198,6 +227,9 @@ public class FundingDisclosureService {
         ));
 
         DisclosureTier tier = DisclosureTier.fromScore(score);
+        if (ndaDeep && tier == DisclosureTier.OPEN_SCIENCE) {
+            tier = DisclosureTier.VERIFIED;
+        }
         return new DisclosureEvaluation(score, tier, pillars);
     }
 
@@ -408,10 +440,31 @@ public class FundingDisclosureService {
         return FundingLabUpdateResponse.from(saved);
     }
 
+    @Transactional
+    public FundingCampaignDetailResponse updateCampaignStatus(Long campaignId, FundingCampaignStatus status) {
+        User currentUser = userService.getCurrentUser();
+        FundingCampaign campaign = campaignRepository.findById(campaignId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Funding campaign not found"));
+        if (!isOwnerOrAdmin(campaign, currentUser)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only the campaign researcher or an admin can update campaign status");
+        }
+        campaign.setStatus(status);
+        FundingCampaign saved = campaignRepository.save(campaign);
+        eventPublisher.publishEvent(new AuditEvent(
+                currentUser,
+                "FUNDING_CAMPAIGN_STATUS_UPDATED",
+                "FundingCampaign",
+                saved.getId(),
+                "status=" + status
+        ));
+        return toDetail(saved, currentUser);
+    }
+
     @Transactional(readOnly = true)
     public MyFundingPortfolioResponse getMyPortfolio() {
         User currentUser = userService.getCurrentUser();
         List<FundingPledge> pledges = pledgeRepository.findByFunderIdOrderByCreatedAtDesc(currentUser.getId());
+        Set<Long> ndaCampaignIds = loadUnlockedNdaCampaignIds(currentUser);
 
         BigDecimal total = BigDecimal.ZERO;
         Set<Long> uniqueCampaignIds = new LinkedHashSet<>();
@@ -425,25 +478,7 @@ public class FundingDisclosureService {
             if (c != null && c.getId() != null) {
                 uniqueCampaignIds.add(c.getId());
             }
-            items.add(new MyFundingPortfolioResponse.MyPledgeItem(
-                    p.getId(),
-                    c != null ? c.getId() : null,
-                    c != null ? c.getTitle() : "Research Campaign",
-                    c != null ? c.getInstitution() : null,
-                    c != null ? c.getField() : null,
-                    c != null && c.getResearcher() != null ? c.getResearcher().getFullName() : null,
-                    c != null ? c.getStatus() : null,
-                    c != null ? c.getDisclosureScore() : 0,
-                    c != null ? c.getDisclosureTier() : DisclosureTier.BASIC,
-                    c != null ? c.getGoalAmountUsd() : BigDecimal.ZERO,
-                    c != null ? c.getRaisedAmountUsd() : BigDecimal.ZERO,
-                    p.getAmountUsd(),
-                    p.getFundingType(),
-                    p.getMilestoneLabel(),
-                    p.isAnonymous(),
-                    p.getNote(),
-                    p.getCreatedAt()
-            ));
+            items.add(toMyPledgeItem(p, currentUser, ndaCampaignIds));
         }
 
         return new MyFundingPortfolioResponse(
@@ -451,6 +486,183 @@ public class FundingDisclosureService {
                 pledges.size(),
                 uniqueCampaignIds.size(),
                 items
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public FunderWorkspaceResponse getMyWorkspace() {
+        User currentUser = userService.getCurrentUser();
+        List<FundingPledge> pledges = pledgeRepository.findByFunderIdOrderByCreatedAtDesc(currentUser.getId());
+        List<FundingNdaAccess> ndaAccesses = currentUser.getId() != null
+                ? ndaAccessRepository.findByUserIdOrderByAcceptedAtDesc(currentUser.getId())
+                : List.of();
+        Set<Long> ndaCampaignIds = new HashSet<>();
+        List<FunderWorkspaceResponse.NdaVaultItem> ndaVault = new ArrayList<>();
+        for (FundingNdaAccess access : ndaAccesses) {
+            FundingCampaign c = access.getCampaign();
+            if (c != null && c.getId() != null) {
+                ndaCampaignIds.add(c.getId());
+                ndaVault.add(new FunderWorkspaceResponse.NdaVaultItem(
+                        c.getId(),
+                        c.getTitle(),
+                        c.getInstitution(),
+                        c.getLab(),
+                        c.getResearcher() != null ? c.getResearcher().getFullName() : null,
+                        c.getResearcher() != null ? c.getResearcher().getId() : null,
+                        c.getDisclosureScore(),
+                        access.getAcceptedAt()
+                ));
+            }
+        }
+
+        BigDecimal totalCommitted = BigDecimal.ZERO;
+        BigDecimal weightedScoreNumerator = BigDecimal.ZERO;
+        Map<Long, FundingCampaign> backedCampaignsById = new LinkedHashMap<>();
+        List<MyFundingPortfolioResponse.MyPledgeItem> pledgeItems = new ArrayList<>();
+
+        for (FundingPledge p : pledges) {
+            FundingCampaign c = p.getCampaign();
+            if (p.getAmountUsd() != null) {
+                totalCommitted = totalCommitted.add(p.getAmountUsd());
+                int score = c != null ? c.getDisclosureScore() : 0;
+                weightedScoreNumerator = weightedScoreNumerator.add(p.getAmountUsd().multiply(BigDecimal.valueOf(score)));
+            }
+            if (c != null && c.getId() != null) {
+                backedCampaignsById.putIfAbsent(c.getId(), c);
+            }
+            pledgeItems.add(toMyPledgeItem(p, currentUser, ndaCampaignIds));
+        }
+
+        int weightedDisclosureAvg = totalCommitted.compareTo(BigDecimal.ZERO) > 0
+                ? weightedScoreNumerator.divide(totalCommitted, 0, RoundingMode.HALF_UP).intValue()
+                : 0;
+
+        int completedMilestonesFundedCount = 0;
+        for (FundingCampaign backed : backedCampaignsById.values()) {
+            completedMilestonesFundedCount += (int) parseMilestones(backed.getMilestonesJson()).stream()
+                    .filter(MilestoneItemDto::completed)
+                    .count();
+        }
+
+        Map<Long, FundingCampaign> shortlistedById = new LinkedHashMap<>();
+        List<FundingCampaignSummaryResponse> shortlistedSummaries = new ArrayList<>();
+        if (savedItemRepository != null) {
+            List<SavedItem> savedItems = savedItemRepository.findByUserOrderByCreatedAtDesc(currentUser);
+            for (SavedItem item : savedItems) {
+                if (item.getItemType() == SavedItemType.FUNDING_CAMPAIGN && item.getItemId() != null) {
+                    campaignRepository.findById(item.getItemId()).ifPresent(c -> {
+                        if (shortlistedById.putIfAbsent(c.getId(), c) == null) {
+                            shortlistedSummaries.add(toSummary(c));
+                        }
+                    });
+                }
+            }
+        }
+
+        Map<Long, String> relationByCampaignId = new HashMap<>();
+        for (Long id : shortlistedById.keySet()) {
+            relationByCampaignId.put(id, "SHORTLISTED");
+        }
+        for (Long id : backedCampaignsById.keySet()) {
+            relationByCampaignId.put(id, "BACKED");
+        }
+
+        List<FunderWorkspaceResponse.LabReportFeedItem> labReportsFeed = new ArrayList<>();
+        Map<Long, FundingCampaign> feedCampaigns = new LinkedHashMap<>();
+        feedCampaigns.putAll(backedCampaignsById);
+        feedCampaigns.putAll(shortlistedById);
+        for (FundingCampaign c : feedCampaigns.values()) {
+            String relation = relationByCampaignId.getOrDefault(c.getId(), "BACKED");
+            List<FundingLabUpdate> updates = labUpdateRepository.findByCampaignIdOrderByCreatedAtDesc(c.getId());
+            for (FundingLabUpdate u : updates) {
+                labReportsFeed.add(new FunderWorkspaceResponse.LabReportFeedItem(
+                        u.getId(),
+                        c.getId(),
+                        c.getTitle(),
+                        c.getInstitution(),
+                        u.getAuthor() != null ? u.getAuthor().getFullName() : null,
+                        u.getTitle(),
+                        u.getWhatWeDid(),
+                        u.getFindings(),
+                        u.getSpendSummary(),
+                        u.getNextMilestone(),
+                        relation,
+                        u.getCreatedAt()
+                ));
+            }
+        }
+        labReportsFeed.sort(Comparator.comparing(
+                FunderWorkspaceResponse.LabReportFeedItem::createdAt,
+                Comparator.nullsLast(Comparator.reverseOrder())
+        ));
+
+        return new FunderWorkspaceResponse(
+                totalCommitted.setScale(2, RoundingMode.HALF_UP),
+                backedCampaignsById.size(),
+                pledges.size(),
+                completedMilestonesFundedCount,
+                weightedDisclosureAvg,
+                ndaVault.size(),
+                shortlistedSummaries.size(),
+                pledgeItems,
+                ndaVault,
+                labReportsFeed,
+                shortlistedSummaries
+        );
+    }
+
+    private Set<Long> loadUnlockedNdaCampaignIds(User user) {
+        if (user == null || user.getId() == null) {
+            return Set.of();
+        }
+        List<FundingNdaAccess> list = ndaAccessRepository.findByUserIdOrderByAcceptedAtDesc(user.getId());
+        if (list == null || list.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> ids = new HashSet<>();
+        for (FundingNdaAccess a : list) {
+            if (a.getCampaign() != null && a.getCampaign().getId() != null) {
+                ids.add(a.getCampaign().getId());
+            }
+        }
+        return ids;
+    }
+
+    private MyFundingPortfolioResponse.MyPledgeItem toMyPledgeItem(
+            FundingPledge p,
+            User viewer,
+            Set<Long> unlockedNdaIds
+    ) {
+        FundingCampaign c = p.getCampaign();
+        Long campaignId = c != null ? c.getId() : null;
+        boolean ndaUnlocked = c == null
+                || !c.isNdaRequiredForDeepDetails()
+                || isOwnerOrAdmin(c, viewer)
+                || (campaignId != null && unlockedNdaIds.contains(campaignId));
+        String grantRef = String.format("IN-GR-2026-%04d", p.getId() != null ? p.getId() : 0L);
+
+        return new MyFundingPortfolioResponse.MyPledgeItem(
+                p.getId(),
+                campaignId,
+                c != null ? c.getTitle() : "Research Campaign",
+                c != null ? c.getInstitution() : null,
+                c != null ? c.getField() : null,
+                c != null && c.getResearcher() != null ? c.getResearcher().getFullName() : null,
+                c != null ? c.getStatus() : null,
+                c != null ? c.getDisclosureScore() : 0,
+                c != null ? c.getDisclosureTier() : DisclosureTier.BASIC,
+                c != null ? c.getGoalAmountUsd() : BigDecimal.ZERO,
+                c != null ? c.getRaisedAmountUsd() : BigDecimal.ZERO,
+                p.getAmountUsd(),
+                p.getFundingType(),
+                p.getMilestoneLabel(),
+                p.isAnonymous(),
+                p.getNote(),
+                p.getCreatedAt(),
+                grantRef,
+                c != null ? c.getLab() : null,
+                c != null && c.getResearcher() != null ? c.getResearcher().getId() : null,
+                ndaUnlocked
         );
     }
 
@@ -488,10 +700,15 @@ public class FundingDisclosureService {
 
     private FundingCampaignDetailResponse toDetail(FundingCampaign c, User viewer) {
         boolean isOwner = isOwnerOrAdmin(c, viewer);
+        FundingNdaAccess ndaRecord = (viewer != null && viewer.getId() != null && c.getId() != null)
+                ? ndaAccessRepository.findByCampaignIdAndUserId(c.getId(), viewer.getId()).orElse(null)
+                : null;
         boolean ndaUnlocked = !c.isNdaRequiredForDeepDetails()
                 || isOwner
-                || (viewer != null && viewer.getId() != null
+                || ndaRecord != null
+                || (viewer != null && viewer.getId() != null && c.getId() != null
                 && ndaAccessRepository.existsByCampaignIdAndUserId(c.getId(), viewer.getId()));
+        Instant ndaAcceptedAt = ndaRecord != null ? ndaRecord.getAcceptedAt() : null;
 
         boolean maskDeep = c.isNdaRequiredForDeepDetails() && !ndaUnlocked && !isOwner;
         DisclosureEvaluation eval = evaluateDisclosure(c);
@@ -544,7 +761,8 @@ public class FundingDisclosureService {
                 recentPledges,
                 labUpdates,
                 c.getCreatedAt(),
-                c.getUpdatedAt()
+                c.getUpdatedAt(),
+                ndaAcceptedAt
         );
     }
 

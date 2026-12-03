@@ -13,20 +13,20 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashSet;
+import java.util.Optional;
 import java.util.Set;
 
 /**
- * Ensures a seeded demo FUNDER account exists for exploring disclosure-driven
- * research funding workflows without manual registration.
- * Runs after schema evolution runners and is strictly idempotent.
+ * Ensures a seeded demo FUNDER account exists before FundingDataSeeder (@Order(20)) runs
+ * so the demo funder portfolio, NDA vault, and bookmarks are populated cleanly.
  */
 @Component
-@Order(100)
+@Order(5)
 public class DemoFunderSeeder implements CommandLineRunner {
     private static final Logger log = LoggerFactory.getLogger(DemoFunderSeeder.class);
 
     public static final String DEMO_FUNDER_EMAIL = "funder.demo@insightnest.com";
-    public static final String DEMO_FUNDER_NAME = "Dr. Arif Chowdhury · Science Funder";
+    public static final String DEMO_FUNDER_NAME = "Dr. Arif Chowdhury";
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
@@ -44,7 +44,26 @@ public class DemoFunderSeeder implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
-        if (userRepository.existsByEmail(DEMO_FUNDER_EMAIL)) {
+        Optional<User> existingOpt = userRepository.findByEmail(DEMO_FUNDER_EMAIL);
+        if (existingOpt.isPresent()) {
+            User existing = existingOpt.get();
+            boolean changed = false;
+            if (existing.getFullName() == null
+                    || existing.getFullName().contains("· Science Funder")
+                    || existing.getFullName().isBlank()) {
+                existing.setFullName(DEMO_FUNDER_NAME);
+                changed = true;
+            }
+            if (existing.getRoles() == null || !existing.getRoles().contains(Role.FUNDER)) {
+                Set<Role> roles = existing.getRoles() != null ? new HashSet<>(existing.getRoles()) : new HashSet<>();
+                roles.add(Role.FUNDER);
+                existing.setRoles(roles);
+                changed = true;
+            }
+            if (changed) {
+                userRepository.save(existing);
+                log.info("Normalized demo FUNDER account ({})", DEMO_FUNDER_EMAIL);
+            }
             return;
         }
         User funder = new User();

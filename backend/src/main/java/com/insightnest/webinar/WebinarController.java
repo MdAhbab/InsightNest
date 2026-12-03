@@ -45,6 +45,12 @@ public class WebinarController {
         return WebinarResponse.from(webinarService.create(request));
     }
 
+    @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('FACULTY','ADMIN','UNIVERSITY_REP')")
+    public WebinarResponse update(@PathVariable Long id, @Valid @RequestBody WebinarRequest request) {
+        return WebinarResponse.from(webinarService.update(id, request));
+    }
+
     @PostMapping("/{id}/register")
     @PreAuthorize("hasRole('LEARNER')")
     public WebinarRegistrationResponse register(@PathVariable Long id) {

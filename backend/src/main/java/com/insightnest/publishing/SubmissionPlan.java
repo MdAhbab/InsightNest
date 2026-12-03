@@ -46,6 +46,21 @@ public class SubmissionPlan extends BaseEntity {
     @Column(columnDefinition = "TEXT")
     private String checklistJson;
 
+    @Column(length = 255)
+    private String fallbackVenueName;
+
+    @Column(columnDefinition = "TEXT")
+    private String coAuthors;
+
+    @Column(length = 1000)
+    private String manuscriptUrl;
+
+    @Column(length = 1000)
+    private String repositoryUrl;
+
+    @Column(columnDefinition = "TEXT")
+    private String notes;
+
     public User getUser() {
         return user;
     }
@@ -124,5 +139,45 @@ public class SubmissionPlan extends BaseEntity {
 
     public void setChecklistJson(String checklistJson) {
         this.checklistJson = checklistJson;
+    }
+
+    public String getFallbackVenueName() {
+        return fallbackVenueName;
+    }
+
+    public void setFallbackVenueName(String fallbackVenueName) {
+        this.fallbackVenueName = fallbackVenueName;
+    }
+
+    public String getCoAuthors() {
+        return coAuthors;
+    }
+
+    public void setCoAuthors(String coAuthors) {
+        this.coAuthors = coAuthors;
+    }
+
+    public String getManuscriptUrl() {
+        return manuscriptUrl;
+    }
+
+    public void setManuscriptUrl(String manuscriptUrl) {
+        this.manuscriptUrl = manuscriptUrl;
+    }
+
+    public String getRepositoryUrl() {
+        return repositoryUrl;
+    }
+
+    public void setRepositoryUrl(String repositoryUrl) {
+        this.repositoryUrl = repositoryUrl;
+    }
+
+    public String getNotes() {
+        return notes;
+    }
+
+    public void setNotes(String notes) {
+        this.notes = notes;
     }
 }

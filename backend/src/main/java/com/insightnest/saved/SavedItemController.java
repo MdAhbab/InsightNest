@@ -18,12 +18,12 @@ public class SavedItemController {
 
     @GetMapping
     public List<SavedItemResponse> list() {
-        return savedItemService.listMine().stream().map(SavedItemResponse::from).toList();
+        return savedItemService.listMineEnriched();
     }
 
     @PostMapping
     public SavedItemResponse create(@Valid @RequestBody SavedItemRequest request) {
-        return SavedItemResponse.from(savedItemService.save(request));
+        return savedItemService.saveEnriched(request);
     }
 
     @DeleteMapping("/{id}")

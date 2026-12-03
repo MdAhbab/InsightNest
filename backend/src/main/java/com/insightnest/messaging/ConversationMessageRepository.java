@@ -15,6 +15,9 @@ public interface ConversationMessageRepository extends JpaRepository<Conversatio
     @Query("select count(m) from ConversationMessage m where m.conversation = :conv and m.sender <> :user and m.readByRecipient = false")
     long countUnreadForUser(@Param("conv") Conversation conversation, @Param("user") User user);
 
+    @Query("select count(m) from ConversationMessage m where (m.conversation.initiator = :user or m.conversation.recipient = :user) and m.sender <> :user and m.readByRecipient = false")
+    long countTotalUnreadForUser(@Param("user") User user);
+
     @Modifying
     @Transactional
     @Query("update ConversationMessage m set m.readByRecipient = true where m.conversation = :conv and m.sender <> :user and m.readByRecipient = false")

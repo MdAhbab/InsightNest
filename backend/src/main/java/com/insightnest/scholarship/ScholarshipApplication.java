@@ -4,10 +4,10 @@ import com.insightnest.common.BaseEntity;
 import com.insightnest.user.User;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.ManyToOne;
-import jakarta.persistence.Table;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
 
 @Entity
 @Table(name = "scholarship_applications")
@@ -22,7 +22,13 @@ public class ScholarshipApplication extends BaseEntity {
     private ScholarshipApplicationStatus status = ScholarshipApplicationStatus.PENDING;
 
     @Column(columnDefinition = "TEXT")
+    private String educationSummary;
+
+    @Column(columnDefinition = "TEXT")
     private String personalStatement;
+
+    @Column(length = 500)
+    private String supportingDocumentPath;
 
     @Column(columnDefinition = "TEXT")
     private String notes;
@@ -51,12 +57,28 @@ public class ScholarshipApplication extends BaseEntity {
         this.status = status;
     }
 
+    public String getEducationSummary() {
+        return educationSummary;
+    }
+
+    public void setEducationSummary(String educationSummary) {
+        this.educationSummary = educationSummary;
+    }
+
     public String getPersonalStatement() {
         return personalStatement;
     }
 
     public void setPersonalStatement(String personalStatement) {
         this.personalStatement = personalStatement;
+    }
+
+    public String getSupportingDocumentPath() {
+        return supportingDocumentPath;
+    }
+
+    public void setSupportingDocumentPath(String supportingDocumentPath) {
+        this.supportingDocumentPath = supportingDocumentPath;
     }
 
     public String getNotes() {

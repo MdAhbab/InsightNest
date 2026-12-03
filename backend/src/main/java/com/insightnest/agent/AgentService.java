@@ -13,6 +13,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Optional;
 
 @Service
 public class AgentService {
@@ -27,9 +28,10 @@ public class AgentService {
     }
 
     public CounsellorResponse counsel(CounsellorRequest request) {
-        User user = userService.getCurrentUser();
+        Optional<User> userOpt = userService.findCurrentUser();
         CounsellorResponse response = brain.counsel(request);
-        eventPublisher.publishEvent(new AuditEvent(user, "AGENT_RUN", "Agent", null, "counsellor"));
+        userOpt.ifPresent(user ->
+                eventPublisher.publishEvent(new AuditEvent(user, "AGENT_RUN", "Agent", null, "counsellor")));
         return response;
     }
 

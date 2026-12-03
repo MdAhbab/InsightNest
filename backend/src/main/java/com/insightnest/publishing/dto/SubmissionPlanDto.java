@@ -23,5 +23,10 @@ public record SubmissionPlanDto(
         List<PlanMilestoneDto> milestones,
         List<PlanChecklistItemDto> checklist,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        String fallbackVenueName,
+        String coAuthors,
+        String manuscriptUrl,
+        String repositoryUrl,
+        String notes
 ) {}

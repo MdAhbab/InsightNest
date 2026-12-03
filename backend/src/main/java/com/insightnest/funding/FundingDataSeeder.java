@@ -1,7 +1,11 @@
 package com.insightnest.funding;
 
+import com.insightnest.config.DemoFunderSeeder;
 import com.insightnest.research.ResearchProject;
 import com.insightnest.research.ResearchProjectRepository;
+import com.insightnest.saved.SavedItem;
+import com.insightnest.saved.SavedItemRepository;
+import com.insightnest.saved.SavedItemType;
 import com.insightnest.user.Role;
 import com.insightnest.user.User;
 import com.insightnest.user.UserRepository;
@@ -13,9 +17,13 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 @Component
 @Order(20)
@@ -26,6 +34,8 @@ public class FundingDataSeeder implements CommandLineRunner {
     private final FundingCampaignRepository campaignRepository;
     private final FundingPledgeRepository pledgeRepository;
     private final FundingLabUpdateRepository labUpdateRepository;
+    private final FundingNdaAccessRepository ndaAccessRepository;
+    private final SavedItemRepository savedItemRepository;
     private final UserRepository userRepository;
     private final ResearchProjectRepository researchProjectRepository;
     private final FundingDisclosureService disclosureService;
@@ -34,6 +44,8 @@ public class FundingDataSeeder implements CommandLineRunner {
             FundingCampaignRepository campaignRepository,
             FundingPledgeRepository pledgeRepository,
             FundingLabUpdateRepository labUpdateRepository,
+            FundingNdaAccessRepository ndaAccessRepository,
+            SavedItemRepository savedItemRepository,
             UserRepository userRepository,
             ResearchProjectRepository researchProjectRepository,
             FundingDisclosureService disclosureService
@@ -41,6 +53,8 @@ public class FundingDataSeeder implements CommandLineRunner {
         this.campaignRepository = campaignRepository;
         this.pledgeRepository = pledgeRepository;
         this.labUpdateRepository = labUpdateRepository;
+        this.ndaAccessRepository = ndaAccessRepository;
+        this.savedItemRepository = savedItemRepository;
         this.userRepository = userRepository;
         this.researchProjectRepository = researchProjectRepository;
         this.disclosureService = disclosureService;
@@ -50,6 +64,8 @@ public class FundingDataSeeder implements CommandLineRunner {
     @Transactional
     public void run(String... args) {
         if (campaignRepository.count() > 0) {
+            backfillNdaDisclosureTiers();
+            ensureDemoFunderPortfolio();
             return;
         }
 
@@ -356,6 +372,94 @@ public class FundingDataSeeder implements CommandLineRunner {
         seedPledge(c6, backer1, new BigDecimal("1250.00"), FundingType.MICRO_GRANT, "Phase 1: Baseline Salinity Grid", false, "Excited to see methodology & preliminary drone maps as the season starts.");
 
         log.info("FundingDataSeeder seeded 6 disclosure-driven research funding campaigns.");
+        ensureDemoFunderPortfolio();
+    }
+
+    private void backfillNdaDisclosureTiers() {
+        List<FundingCampaign> all = campaignRepository.findAll();
+        int updated = 0;
+        for (FundingCampaign c : all) {
+            if (c.isNdaRequiredForDeepDetails() && c.getDisclosureTier() == DisclosureTier.OPEN_SCIENCE) {
+                disclosureService.applyDisclosureScore(c);
+                campaignRepository.save(c);
+                updated++;
+            }
+        }
+        if (updated > 0) {
+            log.info("FundingDataSeeder aligned {} NDA-gated campaign(s) to DisclosureTier.VERIFIED.", updated);
+        }
+    }
+
+    private void ensureDemoFunderPortfolio() {
+        Optional<User> funderOpt = userRepository.findByEmail(DemoFunderSeeder.DEMO_FUNDER_EMAIL);
+        if (funderOpt.isEmpty()) {
+            return;
+        }
+        User funder = funderOpt.get();
+        List<FundingPledge> existingPledges = pledgeRepository.findByFunderIdOrderByCreatedAtDesc(funder.getId());
+        if (!existingPledges.isEmpty()) {
+            return;
+        }
+        List<FundingCampaign> campaigns = campaignRepository.findAll().stream()
+                .sorted(Comparator.comparing(FundingCampaign::getId, Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
+        if (campaigns.isEmpty()) {
+            return;
+        }
+
+        FundingCampaign c1 = findCampaign(campaigns, "jamuna", 0);
+        FundingCampaign c2 = findCampaign(campaigns, "arsenic", 1);
+        FundingCampaign c3 = findCampaign(campaigns, "bangla", 2);
+        FundingCampaign c4 = findCampaign(campaigns, "urban", 3);
+        FundingCampaign c6 = findCampaign(campaigns, "salinity", 5);
+
+        if (c1 != null) {
+            seedPledge(c1, funder, new BigDecimal("4500.00"), FundingType.MILESTONE_TRANCHE,
+                    "Phase 1: Bench Calibration", false,
+                    "Backing open ultrasonic telemetry and CC-BY-4.0 ensemble flood forecasting.");
+        }
+        if (c2 != null) {
+            seedPledge(c2, funder, new BigDecimal("8500.00"), FundingType.MILESTONE_TRANCHE,
+                    "Phase 1: Accelerated Column Breakthrough Validation", false,
+                    "Reviewed NDA sintering dossier and ICP-MS curves; strong humanitarian transfer plan.");
+            if (!ndaAccessRepository.existsByCampaignIdAndUserId(c2.getId(), funder.getId())) {
+                FundingNdaAccess access = new FundingNdaAccess();
+                access.setCampaign(c2);
+                access.setUser(funder);
+                access.setAcceptedAt(Instant.now().minus(5, ChronoUnit.DAYS));
+                ndaAccessRepository.save(access);
+            }
+        }
+        if (c3 != null) {
+            seedPledge(c3, funder, new BigDecimal("2500.00"), FundingType.MICRO_GRANT,
+                    "Phase 1: Annotation Schema & Pilot 3k Batch", false,
+                    "Supporting fair-wage double annotation for open Bangla academic NLP.");
+        }
+        bookmarkCampaignIfMissing(funder, c4);
+        bookmarkCampaignIfMissing(funder, c6);
+        log.info("Seeded demo funder portfolio (3 grants, 1 NDA access, 2 shortlisted proposals) for {}.",
+                funder.getEmail());
+    }
+
+    private void bookmarkCampaignIfMissing(User user, FundingCampaign campaign) {
+        if (campaign == null || campaign.getId() == null) {
+            return;
+        }
+        if (!savedItemRepository.existsByUserAndItemTypeAndItemId(user, SavedItemType.FUNDING_CAMPAIGN, campaign.getId())) {
+            SavedItem item = new SavedItem();
+            item.setUser(user);
+            item.setItemType(SavedItemType.FUNDING_CAMPAIGN);
+            item.setItemId(campaign.getId());
+            savedItemRepository.save(item);
+        }
+    }
+
+    private FundingCampaign findCampaign(List<FundingCampaign> campaigns, String keyword, int fallbackIndex) {
+        String kw = keyword.toLowerCase(Locale.ROOT);
+        return campaigns.stream()
+                .filter(c -> c.getTitle() != null && c.getTitle().toLowerCase(Locale.ROOT).contains(kw))
+                .findFirst()
+                .orElseGet(() -> fallbackIndex < campaigns.size() ? campaigns.get(fallbackIndex) : null);
     }
 
     private void seedPledge(

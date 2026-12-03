@@ -1,7 +1,9 @@
 package com.insightnest.funding;
 
+import com.insightnest.funding.dto.FunderWorkspaceResponse;
 import com.insightnest.funding.dto.FundingCampaignDetailResponse;
 import com.insightnest.funding.dto.FundingCampaignRequest;
+import com.insightnest.funding.dto.FundingCampaignStatusRequest;
 import com.insightnest.funding.dto.FundingCampaignSummaryResponse;
 import com.insightnest.funding.dto.FundingLabUpdateRequest;
 import com.insightnest.funding.dto.FundingLabUpdateResponse;
@@ -12,6 +14,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -54,6 +57,15 @@ public class FundingController {
         return fundingService.createCampaign(request);
     }
 
+    @PatchMapping("/campaigns/{id}/status")
+    @PreAuthorize("isAuthenticated()")
+    public FundingCampaignDetailResponse updateCampaignStatus(
+            @PathVariable Long id,
+            @Valid @RequestBody FundingCampaignStatusRequest request
+    ) {
+        return fundingService.updateCampaignStatus(id, request.getStatus());
+    }
+
     @PostMapping("/campaigns/{id}/pledge")
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("isAuthenticated()")
@@ -84,5 +96,11 @@ public class FundingController {
     @PreAuthorize("isAuthenticated()")
     public MyFundingPortfolioResponse getMyPortfolio() {
         return fundingService.getMyPortfolio();
+    }
+
+    @GetMapping("/workspace/me")
+    @PreAuthorize("isAuthenticated()")
+    public FunderWorkspaceResponse getMyWorkspace() {
+        return fundingService.getMyWorkspace();
     }
 }

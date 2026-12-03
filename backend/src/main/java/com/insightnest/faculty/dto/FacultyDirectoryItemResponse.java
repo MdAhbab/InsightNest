@@ -1,6 +1,7 @@
 package com.insightnest.faculty.dto;
 
 import com.insightnest.profile.dto.FacultyProfileResponse;
+import com.insightnest.profile.dto.ScholarlyProfileDto;
 import com.insightnest.research.dto.ResearchProjectResponse;
 
 import java.util.List;
@@ -16,6 +17,7 @@ public record FacultyDirectoryItemResponse(
         int requiredMaterialsCount,
         int readRequiredCount,
         boolean dmUnlocked,
-        boolean authenticatedView
+        boolean authenticatedView,
+        ScholarlyProfileDto scholarlyProfile
 ) {
 }

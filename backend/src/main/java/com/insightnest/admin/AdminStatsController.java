@@ -1,11 +1,15 @@
 package com.insightnest.admin;
 
+import com.insightnest.community.BlogPostRepository;
 import com.insightnest.contact.ContactRepository;
 import com.insightnest.contact.ContactStatus;
 import com.insightnest.forum.ForumThreadRepository;
+import com.insightnest.funding.FundingCampaignRepository;
+import com.insightnest.profile.FacultyProfileRepository;
 import com.insightnest.program.ProgramApplicationRepository;
 import com.insightnest.program.ProgramApplicationStatus;
 import com.insightnest.program.ProgramRepository;
+import com.insightnest.publishing.AcademicVenueRepository;
 import com.insightnest.research.ResearchJoinRequestRepository;
 import com.insightnest.research.ResearchJoinStatus;
 import com.insightnest.research.ResearchProjectRepository;
@@ -14,9 +18,11 @@ import com.insightnest.scholarship.ScholarshipApplicationRepository;
 import com.insightnest.scholarship.ScholarshipApplicationStatus;
 import com.insightnest.scholarship.ScholarshipRepository;
 import com.insightnest.university.UniversityRepository;
+import com.insightnest.user.UserCleanupService;
 import com.insightnest.user.UserRepository;
 import com.insightnest.webinar.WebinarRepository;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -39,6 +45,11 @@ public class AdminStatsController {
     private final ScholarshipApplicationRepository scholarshipApplicationRepository;
     private final ResearchJoinRequestRepository joinRequestRepository;
     private final ContactRepository contactRepository;
+    private final FundingCampaignRepository fundingCampaignRepository;
+    private final AcademicVenueRepository academicVenueRepository;
+    private final BlogPostRepository blogPostRepository;
+    private final FacultyProfileRepository facultyProfileRepository;
+    private final UserCleanupService userCleanupService;
 
     public AdminStatsController(UserRepository userRepository,
                                 UniversityRepository universityRepository,
@@ -51,7 +62,12 @@ public class AdminStatsController {
                                 ProgramApplicationRepository programApplicationRepository,
                                 ScholarshipApplicationRepository scholarshipApplicationRepository,
                                 ResearchJoinRequestRepository joinRequestRepository,
-                                ContactRepository contactRepository) {
+                                ContactRepository contactRepository,
+                                FundingCampaignRepository fundingCampaignRepository,
+                                AcademicVenueRepository academicVenueRepository,
+                                BlogPostRepository blogPostRepository,
+                                FacultyProfileRepository facultyProfileRepository,
+                                UserCleanupService userCleanupService) {
         this.userRepository = userRepository;
         this.universityRepository = universityRepository;
         this.programRepository = programRepository;
@@ -64,6 +80,11 @@ public class AdminStatsController {
         this.scholarshipApplicationRepository = scholarshipApplicationRepository;
         this.joinRequestRepository = joinRequestRepository;
         this.contactRepository = contactRepository;
+        this.fundingCampaignRepository = fundingCampaignRepository;
+        this.academicVenueRepository = academicVenueRepository;
+        this.blogPostRepository = blogPostRepository;
+        this.facultyProfileRepository = facultyProfileRepository;
+        this.userCleanupService = userCleanupService;
     }
 
     @GetMapping("/stats")
@@ -86,6 +107,17 @@ public class AdminStatsController {
                 joinRequestRepository.countByStatus(ResearchJoinStatus.PENDING));
         stats.put("newContactMessages",
                 contactRepository.countByStatus(ContactStatus.NEW));
+        stats.put("fundingCampaigns", fundingCampaignRepository.count());
+        stats.put("academicVenues", academicVenueRepository.count());
+        stats.put("blogPosts", blogPostRepository.count());
+        stats.put("facultyProfiles", facultyProfileRepository.count());
         return stats;
+    }
+
+    @DeleteMapping("/test-users")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Map<String, Integer> purgeTestUsers() {
+        int deleted = userCleanupService.purgeTestUsers(0);
+        return Map.of("deletedUsers", deleted);
     }
 }

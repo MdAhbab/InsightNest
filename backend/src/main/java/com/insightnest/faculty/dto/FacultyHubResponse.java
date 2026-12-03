@@ -1,6 +1,7 @@
 package com.insightnest.faculty.dto;
 
 import com.insightnest.profile.dto.FacultyProfileResponse;
+import com.insightnest.profile.dto.ScholarlyProfileDto;
 import com.insightnest.research.dto.ResearchProjectResponse;
 
 import java.util.List;
@@ -14,6 +15,7 @@ public record FacultyHubResponse(
         List<ResearchProjectResponse> projects,
         List<FacultyMaterialResponse> materials,
         GateStatusResponse gateStatus,
-        boolean geminiConfigured
+        boolean geminiConfigured,
+        ScholarlyProfileDto scholarlyProfile
 ) {
 }

@@ -1,5 +1,6 @@
 package com.insightnest.config;
 
+import com.insightnest.user.UserCleanupService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
@@ -15,10 +16,11 @@ import java.util.Locale;
 
 /**
  * Ensures pre-existing MySQL databases created under earlier versions of InsightNest
- * can accept newly added enum values ({@code Role.FUNDER}, new {@code SavedItemType}
- * values) without manual SQL migrations. Hibernate's {@code ddl-auto: update} creates
- * MySQL {@code ENUM(...)} columns for {@code @Enumerated(EnumType.STRING)} but does not
- * widen them automatically when new enum constants are introduced.
+ * evolve cleanly on startup without manual SQL migrations:
+ * 1. Widens ENUM columns (user_roles.roles, saved_items.item_type, submission_plans.status).
+ * 2. Rewrites broken thumb.wikimedia.org university hero URLs to upload.wikimedia.org.
+ * 3. Purges stale E2E test accounts (> 5 minutes old).
+ * 4. Renames Rep Demo -> Tanvir Ahmed and binds demo UNIVERSITY_REP accounts to BUET & BRAC University.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
@@ -27,19 +29,26 @@ public class SchemaEvolutionRunner implements CommandLineRunner {
 
     private final DataSource dataSource;
     private final JdbcTemplate jdbcTemplate;
+    private final UserCleanupService userCleanupService;
 
-    public SchemaEvolutionRunner(DataSource dataSource, JdbcTemplate jdbcTemplate) {
+    public SchemaEvolutionRunner(DataSource dataSource,
+                                 JdbcTemplate jdbcTemplate,
+                                 UserCleanupService userCleanupService) {
         this.dataSource = dataSource;
         this.jdbcTemplate = jdbcTemplate;
+        this.userCleanupService = userCleanupService;
     }
 
     @Override
     public void run(String... args) {
-        if (!isMySql()) {
-            return;
+        if (isMySql()) {
+            widenEnumColumnIfNeeded("user_roles", "roles", "VARCHAR(40) NOT NULL");
+            widenEnumColumnIfNeeded("saved_items", "item_type", "VARCHAR(40) NOT NULL");
+            widenEnumColumnIfNeeded("submission_plans", "status", "VARCHAR(40) NOT NULL");
         }
-        widenEnumColumnIfNeeded("user_roles", "roles", "VARCHAR(40) NOT NULL");
-        widenEnumColumnIfNeeded("saved_items", "item_type", "VARCHAR(40) NOT NULL");
+        repairUniversityMediaUrls();
+        userCleanupService.purgeTestUsers(5);
+        alignDemoUniversityReps();
     }
 
     private boolean isMySql() {
@@ -67,6 +76,55 @@ public class SchemaEvolutionRunner implements CommandLineRunner {
             }
         } catch (Exception ex) {
             log.warn("Skipping schema evolution for {}.{}: {}", table, column, ex.getMessage());
+        }
+    }
+
+    private void repairUniversityMediaUrls() {
+        try {
+            int updated = jdbcTemplate.update(
+                    "UPDATE universities SET image_url = REPLACE(image_url, 'https://thumb.wikimedia.org/', 'https://upload.wikimedia.org/') " +
+                            "WHERE image_url LIKE 'https://thumb.wikimedia.org/%'"
+            );
+            if (updated > 0) {
+                log.info("Rewrote {} broken thumb.wikimedia.org university image URL(s) to upload.wikimedia.org", updated);
+            }
+        } catch (Exception ex) {
+            log.debug("Skipping university image URL repair: {}", ex.getMessage());
+        }
+    }
+
+    private void alignDemoUniversityReps() {
+        try {
+            int renamed = jdbcTemplate.update(
+                    "UPDATE users SET full_name = 'Tanvir Ahmed' WHERE LOWER(email) = 'rep.demo@insightnest.com' AND full_name = 'Rep Demo'"
+            );
+            if (renamed > 0) {
+                log.info("Updated rep.demo@insightnest.com display name to Tanvir Ahmed");
+            }
+            bindRepUniversity("rep.demo@insightnest.com", "Bangladesh University of Engineering and Technology");
+            bindRepUniversity("ayesha.siddika@insightnest.com", "BRAC University");
+        } catch (Exception ex) {
+            log.debug("Skipping demo university rep alignment: {}", ex.getMessage());
+        }
+    }
+
+    private void bindRepUniversity(String email, String universityName) {
+        List<Long> uniIds = jdbcTemplate.queryForList(
+                "SELECT id FROM universities WHERE LOWER(name) = LOWER(?) LIMIT 1",
+                Long.class,
+                universityName
+        );
+        if (uniIds.isEmpty()) {
+            return;
+        }
+        Long uniId = uniIds.get(0);
+        int updated = jdbcTemplate.update(
+                "UPDATE users SET represented_university_id = ? WHERE LOWER(email) = LOWER(?) AND represented_university_id IS NULL",
+                uniId,
+                email
+        );
+        if (updated > 0) {
+            log.info("Bound university rep {} to {} (id={})", email, universityName, uniId);
         }
     }
 }
