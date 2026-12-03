@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
+import { Bookmark, ChevronRight } from "lucide-react";
 
 /**
- * One catalogue entry in a ledger list. The whole row navigates to `href` (or calls `onClick`).
- * The bookmark appears only when the caller wires `onToggleSave`, so it never pretends to save.
+ * Clean list card row for catalogues and directories.
+ * Navigates to `href` (or calls `onClick`). The bookmark renders only when `onToggleSave` is wired.
  */
 export function LedgerRow({
-  index,
+  index: _index,
   title,
   subtitle,
   meta,
@@ -15,7 +16,7 @@ export function LedgerRow({
   saved = false,
   onToggleSave,
 }: {
-  index: string;
+  index?: string;
   title: ReactNode;
   subtitle?: ReactNode;
   meta?: ReactNode;
@@ -33,42 +34,92 @@ export function LedgerRow({
 
   return (
     <div
-      className="ledger-row grid-cols-[64px_minmax(0,1fr)_auto_auto_28px] md:grid-cols-[88px_minmax(0,1fr)_220px_auto_28px]"
+      className={`ledger-row group grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 px-4 py-4 sm:px-5 sm:py-5 md:grid-cols-[minmax(0,1fr)_auto_auto] md:gap-x-6 ${
+        interactive ? "cursor-pointer" : "cursor-default"
+      }`}
       onClick={interactive ? interact : undefined}
       role={interactive ? "link" : undefined}
       tabIndex={interactive ? 0 : undefined}
-      onKeyDown={interactive ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); interact(); } } : undefined}
+      onKeyDown={
+        interactive
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                interact();
+              }
+            }
+          : undefined
+      }
     >
-      <span className="row-index mono tabular" style={{ fontSize: 11 }}>{index}</span>
       <div className="min-w-0">
-        <div className="row-title serif truncate" style={{ fontSize: "clamp(1.05rem, 1.5vw, 1.35rem)", fontWeight: 400, letterSpacing: "-0.012em" }}>{title}</div>
-        {subtitle && <div className="row-meta mono mt-1 truncate" style={{ fontSize: 11 }}>{subtitle}</div>}
+        <div className="row-title text-[16px] font-semibold leading-snug tracking-[-0.015em] text-[var(--ink)] transition-colors duration-300 ease-[var(--ease-fluid)] group-hover:text-[var(--oxford)] sm:text-[17px]">
+          {title}
+        </div>
+        {subtitle && (
+          <div className="row-meta mt-1 text-[13.5px] leading-relaxed text-[var(--ink-soft)]">
+            {subtitle}
+          </div>
+        )}
+        {(badges || meta) && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 md:hidden">
+            {badges}
+            {meta && (
+              <span className="text-xs font-medium text-[var(--ink-faint)] tabular">
+                {meta}
+              </span>
+            )}
+          </div>
+        )}
       </div>
-      <div className="row-meta hidden md:block mono text-right" style={{ fontSize: 11 }}>{meta}</div>
-      <div className="flex items-center gap-3">
-        {badges}
+
+      <div className="row-meta hidden text-right text-[13px] font-medium text-[var(--ink-faint)] tabular md:block">
+        {meta}
+      </div>
+
+      <div className="flex items-center justify-end gap-2.5">
+        {badges && (
+          <div className="hidden flex-wrap items-center justify-end gap-1.5 md:flex">
+            {badges}
+          </div>
+        )}
         {onToggleSave && (
           <button
             type="button"
-            aria-label={saved ? "Remove from saved" : "Save"}
+            aria-label={saved ? "Remove from saved" : "Save item"}
             aria-pressed={saved}
             data-saved={saved}
-            onClick={(e) => { e.stopPropagation(); onToggleSave(); }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSave();
+            }}
             onKeyDown={(e) => e.stopPropagation()}
-            className="row-save w-11 h-11 -m-2 inline-flex items-center justify-center"
+            className="row-save inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent transition-all duration-200 ease-[var(--ease-fluid)] hover:border-[var(--rule)] hover:bg-[var(--paper-deep)] active:scale-95 motion-reduce:transition-none"
           >
-            <svg width="14" height="14" viewBox="0 0 14 14" fill={saved ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1" aria-hidden>
-              <path d="M3 1.5h8v11l-4-3-4 3v-11z"/>
-            </svg>
+            <Bookmark
+              className="h-4 w-4"
+              strokeWidth={1.65}
+              fill={saved ? "currentColor" : "none"}
+              aria-hidden="true"
+            />
           </button>
         )}
+        {interactive && (
+          <ChevronRight
+            className="row-chevron h-4 w-4 shrink-0"
+            strokeWidth={1.65}
+            aria-hidden="true"
+          />
+        )}
       </div>
-      <span className="row-chevron mono" aria-hidden>›</span>
     </div>
   );
 }
 
-/** A pill used as a row badge — inherits hover-inversion via .row-badge token vars. */
+/** Pill badge used inside LedgerRow items. */
 export function RowBadge({ children }: { children: ReactNode }) {
-  return <span className="row-badge">{children}</span>;
+  return (
+    <span className="row-badge inline-flex items-center whitespace-nowrap rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] px-2.5 py-1 text-xs font-medium text-[var(--ink-soft)]">
+      {children}
+    </span>
+  );
 }

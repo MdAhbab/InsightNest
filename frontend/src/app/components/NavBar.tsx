@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
+  ArrowRight,
   ArrowUpRight,
   ChevronDown,
-  Compass,
   LayoutGrid,
-  Menu,
+  LogOut,
   MessageSquare,
-  Search,
-  X,
 } from "lucide-react";
-import { Wordmark } from "./Wordmark";
 import { ThemeToggle } from "./ThemeToggle";
 import { useSession, roleHome } from "../providers/SessionProvider";
 import { DEMO_ROLES } from "../providers/demoMode";
@@ -20,65 +18,74 @@ const PRIMARY_LINKS = [
   { to: "#/explore", label: "Explore" },
   { to: "#/universities", label: "Universities" },
   { to: "#/faculty", label: "Faculty" },
-  { to: "#/research", label: "Research" },
   { to: "#/funding", label: "Funding" },
+  { to: "#/publishing", label: "Publish" },
 ] as const;
 
-const COMMUNITY_LINKS = [
-  { to: "#/blogs", label: "Academic Blogs", note: "Lab notes & researcher network" },
-  { to: "#/forums", label: "Discussion Forums", note: "Peer Q&A and methodology threads" },
-  { to: "#/webinars", label: "Webinars", note: "Live sessions & office hours" },
-  { to: "#/resources", label: "Resource Library", note: "Papers, guides & datasets" },
-  { to: "#/scholarships", label: "Scholarships", note: "Degree awards & fellowships" },
-  { to: "#/programs", label: "Programs", note: "Postgraduate & degree catalogue" },
-  { to: "#/pricing", label: "Plans & Pricing", note: "Scholar, Researcher Pro & Institutions" },
+const MORE_GRID_LINKS = [
+  { to: "#/blogs", label: "Academic Blogs", note: "Lab notes and scholarly essays" },
+  { to: "#/research", label: "Research Projects", note: "Open labs and active positions" },
+  { to: "#/programs", label: "Programs", note: "Graduate and degree catalogue" },
+  { to: "#/scholarships", label: "Scholarships", note: "Fellowships and tuition awards" },
+  { to: "#/forums", label: "Forums", note: "Peer Q&A and methodology" },
+  { to: "#/webinars", label: "Webinars", note: "Live sessions and office hours" },
+  { to: "#/resources", label: "Library", note: "Papers, guides, and datasets" },
+  { to: "#/ai", label: "AI Advisors", note: "Counsellor, matchmaker, and tools" },
 ] as const;
 
-const TRAILING_LINKS = [
-  { to: "#/publishing", label: "Publishing" },
-  { to: "#/ai", label: "AI Hub" },
-] as const;
+const MORE_FOOTER_LINK = {
+  to: "#/pricing",
+  label: "Plans & Pricing",
+  note: "Scholar, Researcher, and institutional plans",
+} as const;
 
-const COMMUNITY_PREFIXES = COMMUNITY_LINKS.map((l) => l.to);
+const ALL_MORE_LINKS = [...MORE_GRID_LINKS, MORE_FOOTER_LINK] as const;
 
 export function NavBar() {
   const { session, logout, demoMode, setRole } = useSession();
   const [open, setOpen] = useState(false);
-  const [communityOpen, setCommunityOpen] = useState(false);
-  const [account, setAccount] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const [hash, setHash] = useState(window.location.hash);
   const [msgUnread, setMsgUnread] = useState(0);
   const [notifUnread, setNotifUnread] = useState(0);
-  const communityRef = useRef<HTMLDivElement>(null);
-  const communityButton = useRef<HTMLButtonElement>(null);
+
+  const moreRef = useRef<HTMLDivElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const focusFirstMoreRef = useRef(false);
   const accountRef = useRef<HTMLDivElement>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
 
   const home = roleHome(session.role);
+
   const isActive = (to: string) =>
-    to === "#/" ? hash === "" || hash === "#/" : hash === to || hash.startsWith(`${to}/`) || hash.startsWith(`${to}?`);
-  const isCommunityActive = COMMUNITY_PREFIXES.some((prefix) => isActive(prefix));
+    to === "#/"
+      ? hash === "" || hash === "#/"
+      : hash === to || hash.startsWith(`${to}/`) || hash.startsWith(`${to}?`);
+
+  const isMoreActive = ALL_MORE_LINKS.some((item) => isActive(item.to));
 
   useEffect(() => {
     const onHash = () => {
       setHash(window.location.hash);
       setOpen(false);
-      setAccount(false);
-      setCommunityOpen(false);
+      setAccountOpen(false);
+      setMoreOpen(false);
     };
     const onOutside = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (!accountRef.current?.contains(target)) setAccount(false);
-      if (!communityRef.current?.contains(target)) setCommunityOpen(false);
+      if (!accountRef.current?.contains(target)) setAccountOpen(false);
+      if (!moreRef.current?.contains(target)) setMoreOpen(false);
     };
     const onEscape = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (communityOpen) {
-        setCommunityOpen(false);
-        communityButton.current?.focus();
-      } else if (account) {
-        setAccount(false);
+      if (moreOpen) {
+        setMoreOpen(false);
+        moreButton.current?.focus();
+      } else if (accountOpen) {
+        setAccountOpen(false);
         accountButton.current?.focus();
       } else if (open) {
         setOpen(false);
@@ -93,7 +100,22 @@ export function NavBar() {
       document.removeEventListener("mousedown", onOutside);
       document.removeEventListener("keydown", onEscape);
     };
-  }, [account, open, communityOpen]);
+  }, [accountOpen, open, moreOpen]);
+
+  useEffect(() => {
+    if (!moreOpen || !focusFirstMoreRef.current) return;
+    focusFirstMoreRef.current = false;
+    moreMenuRef.current?.querySelector<HTMLAnchorElement>("a[href]")?.focus();
+  }, [moreOpen]);
+
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open]);
 
   useEffect(() => {
     let cancelled = false;
@@ -115,353 +137,550 @@ export function NavBar() {
     };
   }, [session.signedIn, hash]);
 
-  const portalLabel =
-    session.role === "Funder"
-      ? "Funding portal"
-      : session.role === "Faculty"
-        ? "Faculty desk"
-        : session.role === "Rep"
-          ? "Rep portal"
-          : session.role === "Admin"
-            ? "Admin"
-            : "My portal";
+  const handleMoreMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = moreMenuRef.current?.querySelectorAll<HTMLAnchorElement>("a[href]");
+    if (!items || items.length === 0) return;
+    const list = Array.from(items);
+    const idx = list.indexOf(document.activeElement as HTMLAnchorElement);
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      list[(idx + 1) % list.length]?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      list[(idx - 1 + list.length) % list.length]?.focus();
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      list[0]?.focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      list[list.length - 1]?.focus();
+    }
+  };
 
   const accountLinks = [
     ...(session.role === "Funder"
       ? [
-          { label: "Research funding & pledges", to: "#/funding" },
-          { label: `Dashboard${notifUnread ? ` · ${notifUnread} unread` : ""}`, to: "#/dashboard" },
+          { label: "Funding portal", to: "#/funding", badge: 0 },
+          { label: "Dashboard", to: "#/dashboard", badge: notifUnread },
         ]
-      : [{ label: `Dashboard${notifUnread ? ` · ${notifUnread} unread` : ""}`, to: home }]),
+      : [{ label: "Dashboard", to: home, badge: notifUnread }]),
     ...(session.role === "Faculty" && session.user?.id
-      ? [{ label: "My public Faculty Hub", to: `#/faculty/${session.user.id}` }]
+      ? [{ label: "My Faculty Hub", to: `#/faculty/${session.user.id}`, badge: 0 }]
       : []),
-    { label: "Academic profile", to: "#/profile/me" },
-    { label: "Messages", to: "#/messages" },
-    { label: "Publishing Studio", to: "#/publishing" },
-    { label: "Settings", to: "#/settings" },
+    { label: "Profile", to: "#/profile/me", badge: 0 },
+    { label: "Messages", to: "#/messages", badge: msgUnread },
+    { label: "Publishing", to: "#/publishing", badge: 0 },
+    { label: "Settings", to: "#/settings", badge: 0 },
   ];
 
-  const linkClass = (active: boolean) =>
-    `inline-flex min-h-11 items-center whitespace-nowrap border-b-2 text-[12.5px] xl:text-[13.5px] transition-colors focus-visible:ring-2 ${
+  const desktopLinkClass = (active: boolean) =>
+    `inline-flex h-9 items-center whitespace-nowrap rounded-full px-3.5 text-[13.5px] transition-all duration-300 ease-[var(--ease-fluid)] motion-reduce:transition-none ${
       active
-        ? "border-[var(--gold)] font-semibold text-[var(--ink)]"
-        : "border-transparent font-medium text-[var(--ink-soft)] hover:text-[var(--ink)]"
+        ? "bg-[var(--paper-deep)] font-semibold text-[var(--ink)] ring-1 ring-[var(--rule)]"
+        : "font-medium text-[var(--ink-soft)] hover:bg-[var(--paper-deep)]/65 hover:text-[var(--ink)]"
     }`;
 
   return (
-    <header className="fixed inset-x-0 top-0 z-50 border-b border-[var(--rule)] bg-[color-mix(in_srgb,var(--paper)_94%,transparent)] backdrop-blur-md">
-      <div className="mx-auto flex h-20 max-w-[1440px] items-center justify-between gap-2 px-4 sm:px-6 lg:gap-3 lg:px-6 xl:px-8">
-        <div className="flex shrink-0 items-center gap-2">
-          <Wordmark size={16} />
-        </div>
-
-        {/* Desktop primary navigation — crisp single row from lg (1024px+) with zero wrapping */}
-        <nav aria-label="Main navigation" className="hidden items-center gap-2.5 lg:flex xl:gap-4 2xl:gap-5">
-          {PRIMARY_LINKS.map((link) => (
-            <a
-              key={link.to}
-              href={link.to}
-              aria-current={isActive(link.to) ? "page" : undefined}
-              className={linkClass(isActive(link.to))}
-            >
-              {link.label}
-            </a>
-          ))}
-
-          {/* Community dropdown (Academic Blogs + Forums + Webinars + Library + Scholarships + Programs) */}
-          <div ref={communityRef} className="relative">
-            <button
-              ref={communityButton}
-              type="button"
-              onClick={() => {
-                setCommunityOpen((v) => !v);
-                setAccount(false);
-              }}
-              aria-expanded={communityOpen}
-              aria-controls="community-navigation"
-              className={`${linkClass(isCommunityActive)} gap-1`}
-            >
-              Community
-              <ChevronDown
-                className={`h-3.5 w-3.5 shrink-0 transition-transform ${communityOpen ? "rotate-180" : ""}`}
-                aria-hidden="true"
-              />
-            </button>
-            {communityOpen && (
-              <div
-                id="community-navigation"
-                className="absolute left-1/2 mt-3 w-72 -translate-x-1/2 rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-2 shadow-xl"
-              >
-                <div className="border-b border-[var(--rule)] px-3 py-2 mono text-[10px] text-[var(--gold)]">
-                  COMMUNITY &amp; CATALOGUE
-                </div>
-                <div className="mt-1 space-y-0.5">
-                  {COMMUNITY_LINKS.map((item) => (
-                    <a
-                      key={item.to}
-                      href={item.to}
-                      onClick={() => setCommunityOpen(false)}
-                      className={`block rounded px-3 py-2.5 transition-colors hover:bg-[var(--paper-deep)] focus-visible:ring-2 ${
-                        isActive(item.to) ? "bg-[var(--paper-deep)]" : ""
-                      }`}
-                    >
-                      <div className="flex items-center justify-between text-sm font-semibold text-[var(--ink)]">
-                        <span>{item.label}</span>
-                        <ArrowUpRight className="h-3.5 w-3.5 text-[var(--ink-soft)]" aria-hidden="true" />
-                      </div>
-                      <div className="mt-0.5 text-xs text-[var(--ink-soft)]">{item.note}</div>
-                    </a>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {TRAILING_LINKS.map((link) => (
-            <a
-              key={link.to}
-              href={link.to}
-              aria-current={isActive(link.to) ? "page" : undefined}
-              className={linkClass(isActive(link.to))}
-            >
-              {link.label}
-            </a>
-          ))}
-        </nav>
-
-        {/* Right controls */}
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {/* Quick Explorer shortcut visible on mobile/tablet before lg */}
+    <>
+      <header className="fixed inset-x-0 top-4 z-50 px-4">
+        <div
+          className="nav-glass-island mx-auto flex h-[60px] max-w-[1280px] items-center justify-between gap-2 rounded-full border border-[var(--rule)] px-4 sm:px-5"
+          style={{
+            background: "var(--nav-glass)",
+            backdropFilter: "blur(18px) saturate(160%)",
+            WebkitBackdropFilter: "blur(18px) saturate(160%)",
+            boxShadow: "var(--nav-shadow), var(--bezel-inner-highlight)",
+          }}
+        >
+          {/* Brand mark */}
           <a
-            href="#/explore"
-            aria-label="Unified ML Explorer"
-            className="inline-flex h-11 items-center gap-2 rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--gold)] lg:hidden"
+            href="#/"
+            aria-label="InsightNest Home"
+            className="group inline-flex shrink-0 items-center gap-2.5 rounded-full py-1 pr-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--oxford)]"
           >
-            <Search className="h-4 w-4 text-[var(--oxford)]" aria-hidden="true" />
-            <span className="hidden sm:inline">Explore</span>
+            <span
+              aria-hidden="true"
+              className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--oxford)] text-xs font-bold tracking-tight text-[var(--primary-foreground)] transition-transform duration-500 ease-[var(--ease-fluid)] group-hover:scale-105 motion-reduce:transition-none"
+            >
+              IN
+            </span>
+            <span className="text-[15px] font-bold tracking-[-0.025em] text-[var(--ink)]">
+              Insight<span className="font-semibold text-[var(--oxford)]">Nest</span>
+            </span>
           </a>
 
-          {PROTOTYPE_MODE && (
-            <a
-              href="#/workspace"
-              className="hidden min-h-11 items-center gap-2 rounded border border-[var(--rule-strong)] px-3 text-sm font-semibold text-[var(--ink)] xl:inline-flex"
-            >
-              <LayoutGrid className="h-4 w-4 text-[var(--oxford)]" aria-hidden="true" />
-              Workspace
-            </a>
-          )}
-
-          {session.signedIn ? (
-            <>
-              <a
-                href={home}
-                className="hidden min-h-10 items-center gap-1.5 whitespace-nowrap rounded bg-[var(--oxford)] px-3 text-xs font-semibold text-[var(--paper)] transition-opacity hover:opacity-90 lg:inline-flex xl:min-h-11 xl:px-3.5 xl:text-sm"
-              >
-                {portalLabel}
-                <ArrowUpRight className="h-3.5 w-3.5 shrink-0 xl:h-4 xl:w-4" aria-hidden="true" />
-              </a>
-              <a
-                href="#/messages"
-                aria-label={`Messages${msgUnread ? `, ${msgUnread} unread` : ""}`}
-                className="relative hidden h-11 w-11 items-center justify-center rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] text-[var(--ink)] transition-colors hover:border-[var(--gold)] sm:inline-flex focus-visible:ring-2"
-              >
-                <MessageSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
-                {msgUnread > 0 && (
-                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--moss)]" />
-                )}
-              </a>
-              <div ref={accountRef} className="relative">
-                <button
-                  ref={accountButton}
-                  type="button"
-                  onClick={() => {
-                    setAccount((v) => !v);
-                    setOpen(false);
-                    setCommunityOpen(false);
-                  }}
-                  aria-label="Open account navigation"
-                  aria-expanded={account}
-                  aria-controls="account-navigation"
-                  className="flex min-h-11 items-center gap-1.5 rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 text-sm text-[var(--ink)] transition-colors hover:border-[var(--gold)] focus-visible:ring-2"
+          {/* Desktop single-line navigation: 5 primary links + 1 More menu */}
+          <nav aria-label="Main navigation" className="hidden items-center gap-1 lg:flex">
+            {PRIMARY_LINKS.map((link) => {
+              const active = isActive(link.to);
+              return (
+                <a
+                  key={link.to}
+                  href={link.to}
+                  aria-current={active ? "page" : undefined}
+                  className={desktopLinkClass(active)}
                 >
-                  <span className="serif font-bold">{session.initial}</span>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                </button>
-                {account && (
+                  {link.label}
+                </a>
+              );
+            })}
+
+            <div ref={moreRef} className="relative">
+              <button
+                ref={moreButton}
+                type="button"
+                onClick={() => {
+                  setMoreOpen((v) => !v);
+                  setAccountOpen(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown" && !moreOpen) {
+                    e.preventDefault();
+                    focusFirstMoreRef.current = true;
+                    setMoreOpen(true);
+                    setAccountOpen(false);
+                  }
+                }}
+                aria-expanded={moreOpen}
+                aria-controls="more-navigation"
+                aria-haspopup="true"
+                className={`${desktopLinkClass(isMoreActive)} gap-1.5`}
+              >
+                <span>More</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 transition-transform duration-300 ease-[var(--ease-fluid)] motion-reduce:transition-none ${
+                    moreOpen ? "rotate-180" : ""
+                  }`}
+                  strokeWidth={1.65}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {moreOpen && (
+                <div
+                  id="more-navigation"
+                  ref={moreMenuRef}
+                  onKeyDown={handleMoreMenuKeyDown}
+                  className="absolute left-1/2 top-full mt-3 w-[min(34rem,90vw)] -translate-x-1/2"
+                >
                   <div
-                    id="account-navigation"
-                    className="absolute right-0 mt-3 w-[min(19.5rem,88vw)] rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-2 shadow-xl"
+                    className="nav-popover-enter rounded-[24px] border border-[var(--rule-strong)] bg-[var(--paper)] p-1.5"
+                    style={{ boxShadow: "var(--nav-shadow)" }}
                   >
-                    <div className="border-b border-[var(--rule)] p-3">
-                      <div className="mono text-[10px] text-[var(--gold)]">{session.role} workspace</div>
-                      <div className="mt-1 text-sm font-semibold text-[var(--ink)]">{session.name}</div>
-                      <div className="mt-0.5 break-all text-xs text-[var(--ink-soft)]">{session.email}</div>
-                    </div>
-                    <nav aria-label="Account navigation" className="py-1">
-                      {accountLinks.map((link) => (
-                        <a
-                          key={link.to}
-                          href={link.to}
-                          onClick={() => setAccount(false)}
-                          className="flex min-h-10 items-center rounded px-3 text-sm text-[var(--ink)] hover:bg-[var(--paper-deep)] focus-visible:ring-2"
-                        >
-                          {link.label}
-                        </a>
-                      ))}
-                    </nav>
-                    {demoMode && (
-                      <div className="border-t border-[var(--rule)] p-3">
-                        <div className="mb-2 text-xs text-[var(--ink-soft)]">Demo only · View as</div>
-                        <div className="grid grid-cols-2 gap-2">
-                          {DEMO_ROLES.map((role) => (
-                            <button
-                              key={role}
-                              type="button"
-                              onClick={() => {
-                                setAccount(false);
-                                setRole(role);
-                              }}
-                              aria-pressed={session.role === role}
-                              className={`min-h-9 rounded border px-2 text-xs font-semibold ${
-                                session.role === role
-                                  ? "border-[var(--oxford)] bg-[var(--paper-deep)] text-[var(--ink)]"
-                                  : "border-[var(--rule)] text-[var(--ink-soft)]"
+                    <div className="rounded-[18px] bg-[var(--paper-raised)] p-2">
+                      <div className="grid grid-cols-2 gap-1">
+                        {MORE_GRID_LINKS.map((item) => {
+                          const active = isActive(item.to);
+                          return (
+                            <a
+                              key={item.to}
+                              href={item.to}
+                              aria-current={active ? "page" : undefined}
+                              onClick={() => setMoreOpen(false)}
+                              className={`group flex items-start justify-between gap-2 rounded-xl px-3.5 py-2.5 transition-colors duration-200 ${
+                                active
+                                  ? "bg-[var(--paper-deep)] ring-1 ring-[var(--rule)]"
+                                  : "hover:bg-[var(--paper-deep)]/70"
                               }`}
                             >
-                              {role}
+                              <div className="min-w-0">
+                                <div
+                                  className={`text-[13.5px] leading-snug ${
+                                    active
+                                      ? "font-semibold text-[var(--ink)]"
+                                      : "font-medium text-[var(--ink)] group-hover:text-[var(--oxford)]"
+                                  }`}
+                                >
+                                  {item.label}
+                                </div>
+                                <div className="mt-0.5 text-xs leading-snug text-[var(--ink-soft)]">
+                                  {item.note}
+                                </div>
+                              </div>
+                              <ArrowUpRight
+                                className={`mt-0.5 h-3.5 w-3.5 shrink-0 transition-transform duration-300 ease-[var(--ease-fluid)] group-hover:-translate-y-0.5 group-hover:translate-x-0.5 motion-reduce:transition-none ${
+                                  active ? "text-[var(--oxford)]" : "text-[var(--ink-faint)]"
+                                }`}
+                                strokeWidth={1.65}
+                                aria-hidden="true"
+                              />
+                            </a>
+                          );
+                        })}
+                      </div>
+
+                      <div className="mt-1.5 border-t border-[var(--rule)] pt-1.5">
+                        <a
+                          href={MORE_FOOTER_LINK.to}
+                          aria-current={isActive(MORE_FOOTER_LINK.to) ? "page" : undefined}
+                          onClick={() => setMoreOpen(false)}
+                          className={`group flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 transition-colors duration-200 ${
+                            isActive(MORE_FOOTER_LINK.to)
+                              ? "bg-[var(--paper-deep)] ring-1 ring-[var(--rule)]"
+                              : "hover:bg-[var(--paper-deep)]/70"
+                          }`}
+                        >
+                          <div>
+                            <div className="text-[13.5px] font-semibold text-[var(--ink)] group-hover:text-[var(--oxford)]">
+                              {MORE_FOOTER_LINK.label}
+                            </div>
+                            <div className="text-xs text-[var(--ink-soft)]">
+                              {MORE_FOOTER_LINK.note}
+                            </div>
+                          </div>
+                          <ArrowRight
+                            className="h-4 w-4 shrink-0 text-[var(--oxford)] transition-transform duration-300 ease-[var(--ease-fluid)] group-hover:translate-x-0.5 motion-reduce:transition-none"
+                            strokeWidth={1.65}
+                            aria-hidden="true"
+                          />
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </nav>
+
+          {/* Compact right cluster */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {PROTOTYPE_MODE && (
+              <a
+                href="#/workspace"
+                className="hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 text-[13px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--rule-strong)] hover:bg-[var(--paper-deep)] xl:inline-flex"
+              >
+                <LayoutGrid className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.65} aria-hidden="true" />
+                <span>Workspace</span>
+              </a>
+            )}
+
+            {session.signedIn ? (
+              <>
+                <a
+                  href={home}
+                  aria-label={`${session.role} portal`}
+                  className="hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--oxford)] px-3.5 text-[13px] font-semibold text-[var(--primary-foreground)] transition-all duration-300 ease-[var(--ease-fluid)] hover:bg-[var(--oxford-soft)] active:scale-[0.98] motion-reduce:transition-none sm:inline-flex"
+                >
+                  <span>Portal</span>
+                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} aria-hidden="true" />
+                </a>
+
+                <a
+                  href="#/messages"
+                  aria-label={`Messages${msgUnread ? `, ${msgUnread} unread` : ""}`}
+                  className="relative hidden h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] text-[var(--ink-soft)] transition-all duration-300 ease-[var(--ease-fluid)] hover:border-[var(--rule-strong)] hover:bg-[var(--paper-deep)] hover:text-[var(--ink)] active:scale-95 motion-reduce:transition-none sm:inline-flex"
+                >
+                  <MessageSquare className="h-4 w-4 shrink-0" strokeWidth={1.65} aria-hidden="true" />
+                  {msgUnread > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--moss)] ring-2 ring-[var(--paper-raised)]"
+                    />
+                  )}
+                </a>
+
+                <div ref={accountRef} className="relative">
+                  <button
+                    ref={accountButton}
+                    type="button"
+                    onClick={() => {
+                      setAccountOpen((v) => !v);
+                      setOpen(false);
+                      setMoreOpen(false);
+                    }}
+                    aria-label="Open account menu"
+                    aria-expanded={accountOpen}
+                    aria-controls="account-navigation"
+                    aria-haspopup="true"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] pl-1 pr-2.5 text-[13px] text-[var(--ink)] transition-all duration-300 ease-[var(--ease-fluid)] hover:border-[var(--rule-strong)] hover:bg-[var(--paper-deep)] active:scale-[0.98] motion-reduce:transition-none"
+                  >
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--paper-deep)] text-xs font-semibold text-[var(--ink)]">
+                      {session.initial}
+                    </span>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-soft)] transition-transform duration-300 ease-[var(--ease-fluid)] motion-reduce:transition-none ${
+                        accountOpen ? "rotate-180" : ""
+                      }`}
+                      strokeWidth={1.65}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {accountOpen && (
+                    <div
+                      id="account-navigation"
+                      className="nav-popover-enter absolute right-0 top-full mt-3 w-[min(18.5rem,88vw)] rounded-[22px] border border-[var(--rule-strong)] bg-[var(--paper)] p-1.5"
+                      style={{ boxShadow: "var(--nav-shadow)" }}
+                    >
+                      <div className="rounded-[16px] bg-[var(--paper-raised)] p-1.5">
+                        <div className="border-b border-[var(--rule)] px-3 py-2.5">
+                          <span className="inline-flex items-center rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--oxford)]">
+                            {session.role}
+                          </span>
+                          <div className="mt-1.5 truncate text-sm font-semibold text-[var(--ink)]">
+                            {session.name}
+                          </div>
+                          <div className="mt-0.5 truncate text-xs text-[var(--ink-faint)]">
+                            {session.email}
+                          </div>
+                        </div>
+
+                        <nav aria-label="Account navigation" className="py-1">
+                          {accountLinks.map((link) => {
+                            const active = isActive(link.to);
+                            return (
+                              <a
+                                key={link.to}
+                                href={link.to}
+                                aria-current={active ? "page" : undefined}
+                                onClick={() => setAccountOpen(false)}
+                                className={`flex h-9 items-center justify-between rounded-xl px-3 text-[13.5px] transition-colors ${
+                                  active
+                                    ? "bg-[var(--paper-deep)] font-semibold text-[var(--ink)]"
+                                    : "font-medium text-[var(--ink-soft)] hover:bg-[var(--paper-deep)]/70 hover:text-[var(--ink)]"
+                                }`}
+                              >
+                                <span>{link.label}</span>
+                                {link.badge > 0 && (
+                                  <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--oxford)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--primary-foreground)] tabular">
+                                    {link.badge}
+                                  </span>
+                                )}
+                              </a>
+                            );
+                          })}
+                        </nav>
+
+                        {demoMode && (
+                          <div className="border-t border-[var(--rule)] px-3 py-2.5">
+                            <div className="mb-2 text-xs font-medium text-[var(--ink-faint)]">
+                              Demo role
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {DEMO_ROLES.map((role) => {
+                                const selected = session.role === role;
+                                return (
+                                  <button
+                                    key={role}
+                                    type="button"
+                                    onClick={() => {
+                                      setAccountOpen(false);
+                                      setRole(role);
+                                    }}
+                                    aria-pressed={selected}
+                                    className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                                      selected
+                                        ? "border-[var(--oxford)] bg-[var(--oxford)] text-[var(--primary-foreground)]"
+                                        : "border-[var(--rule)] bg-[var(--paper)] text-[var(--ink-soft)] hover:border-[var(--rule-strong)] hover:text-[var(--ink)]"
+                                    }`}
+                                  >
+                                    {role}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="border-t border-[var(--rule)] pt-1">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await logout();
+                              setAccountOpen(false);
+                              window.location.hash = "#/";
+                            }}
+                            className="flex h-9 w-full items-center gap-2 rounded-xl px-3 text-left text-[13.5px] font-medium text-[var(--ink-soft)] transition-colors hover:bg-[var(--paper-deep)] hover:text-[var(--ink)]"
+                          >
+                            <LogOut className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
+                            <span>Sign out</span>
+                          </button>
+
+                          {PROTOTYPE_MODE && (
+                            <button
+                              type="button"
+                              onClick={resetPrototype}
+                              className="flex h-8 w-full items-center rounded-xl px-3 text-left text-xs text-[var(--ink-faint)] transition-colors hover:bg-[var(--paper-deep)] hover:text-[var(--ink)]"
+                            >
+                              Reset demo data
                             </button>
-                          ))}
+                          )}
                         </div>
                       </div>
-                    )}
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await logout();
-                        setAccount(false);
-                        window.location.hash = "#/";
-                      }}
-                      className="min-h-11 w-full border-t border-[var(--rule)] px-3 text-left text-sm text-[var(--ink)] hover:bg-[var(--paper-deep)]"
-                    >
-                      Sign out
-                    </button>
-                    {PROTOTYPE_MODE && (
-                      <button
-                        type="button"
-                        onClick={resetPrototype}
-                        className="min-h-10 w-full border-t border-[var(--rule)] px-3 text-left text-xs text-[var(--ink-soft)]"
-                      >
-                        Reset demo data
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            </>
-          ) : (
-            <a
-              href="#/login"
-              className="hidden min-h-11 items-center gap-1.5 whitespace-nowrap px-2 text-sm font-semibold text-[var(--ink)] hover:text-[var(--gold)] sm:inline-flex focus-visible:ring-2"
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <a
+                  href="#/login"
+                  className="hidden h-9 items-center whitespace-nowrap rounded-full px-3 text-[13.5px] font-medium text-[var(--ink-soft)] transition-colors duration-200 hover:bg-[var(--paper-deep)]/70 hover:text-[var(--ink)] sm:inline-flex"
+                >
+                  Sign in
+                </a>
+                <a
+                  href="#/register"
+                  className="hidden h-9 items-center whitespace-nowrap rounded-full bg-[var(--ink)] px-4 text-[13.5px] font-semibold text-[var(--paper)] transition-all duration-300 ease-[var(--ease-fluid)] hover:bg-[var(--oxford)] hover:text-[var(--primary-foreground)] active:scale-[0.98] motion-reduce:transition-none sm:inline-flex"
+                >
+                  Get started
+                </a>
+              </>
+            )}
+
+            <ThemeToggle />
+
+            {/* Morphing hamburger -> X button for tablet & mobile (< 1024px) */}
+            <button
+              ref={menuButton}
+              type="button"
+              onClick={() => {
+                setOpen((v) => !v);
+                setAccountOpen(false);
+                setMoreOpen(false);
+              }}
+              aria-label={open ? "Close navigation menu" : "Open navigation menu"}
+              aria-expanded={open}
+              aria-controls="mobile-navigation"
+              className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] text-[var(--ink)] transition-colors hover:border-[var(--rule-strong)] hover:bg-[var(--paper-deep)] active:scale-95 lg:hidden"
             >
-              Sign in
-              <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-            </a>
-          )}
-
-          <ThemeToggle />
-
-          {!session.signedIn && (
-            <a
-              href="#/register"
-              className="hidden min-h-10 items-center whitespace-nowrap rounded bg-[var(--ink)] px-3 text-xs font-semibold text-[var(--paper)] transition-opacity hover:opacity-90 lg:inline-flex xl:min-h-11 xl:px-4 xl:text-sm focus-visible:ring-2"
-            >
-              Get started
-            </a>
-          )}
-
-          <button
-            ref={menuButton}
-            type="button"
-            onClick={() => {
-              setOpen((v) => !v);
-              setAccount(false);
-              setCommunityOpen(false);
-            }}
-            aria-label={open ? "Close navigation" : "Open navigation"}
-            aria-expanded={open}
-            aria-controls="mobile-navigation"
-            className="flex h-11 w-11 items-center justify-center rounded border border-[var(--rule-strong)] bg-[var(--paper-raised)] text-[var(--ink)] lg:hidden focus-visible:ring-2"
-          >
-            {open ? <X className="h-5 w-5 shrink-0" aria-hidden="true" /> : <Menu className="h-5 w-5 shrink-0" aria-hidden="true" />}
-          </button>
+              <span className="relative flex h-4 w-4 items-center justify-center" aria-hidden="true">
+                <span
+                  className={`absolute h-[1.5px] w-4 rounded-full bg-current transition-transform duration-500 ease-[var(--ease-fluid)] motion-reduce:transition-none ${
+                    open ? "translate-y-0 rotate-45" : "-translate-y-[3.5px] rotate-0"
+                  }`}
+                />
+                <span
+                  className={`absolute h-[1.5px] w-4 rounded-full bg-current transition-transform duration-500 ease-[var(--ease-fluid)] motion-reduce:transition-none ${
+                    open ? "translate-y-0 -rotate-45" : "translate-y-[3.5px] rotate-0"
+                  }`}
+                />
+              </span>
+            </button>
+          </div>
         </div>
-      </div>
+      </header>
 
-      {/* Mobile & tablet navigation drawer (< 1024px) */}
+      {/* Frosted full-screen / sheet drawer (< 1024px) with staggered reveal */}
       {open && (
-        <nav
+        <div
           id="mobile-navigation"
-          aria-label="Mobile navigation"
-          className="max-h-[calc(100dvh-5rem)] overflow-y-auto border-t border-[var(--rule)] bg-[var(--paper)] px-5 pb-6 pt-4 shadow-xl lg:hidden"
+          className="nav-drawer-backdrop fixed inset-0 z-40 min-h-[100dvh] overflow-y-auto px-5 pb-12 pt-24 lg:hidden"
+          style={{
+            background: "color-mix(in srgb, var(--paper) 92%, transparent)",
+            backdropFilter: "blur(24px) saturate(160%)",
+            WebkitBackdropFilter: "blur(24px) saturate(160%)",
+          }}
         >
-          <div className="mx-auto max-w-[1440px] space-y-5">
-            <div>
-              <div className="mb-2 flex items-center gap-2 mono text-[10px] text-[var(--gold)]">
-                <Compass className="h-3.5 w-3.5" aria-hidden="true" /> PRIMARY HUBS
-              </div>
-              <div className="grid gap-x-6 sm:grid-cols-2 md:grid-cols-3">
-                {[...PRIMARY_LINKS, ...TRAILING_LINKS].map((link) => (
+          <nav aria-label="Mobile navigation" className="mx-auto max-w-[640px] space-y-8">
+            <div className="space-y-1.5">
+              <div className="px-2 pb-1 text-xs font-medium text-[var(--ink-faint)]">Primary</div>
+              {PRIMARY_LINKS.map((link, idx) => {
+                const active = isActive(link.to);
+                return (
                   <a
                     key={link.to}
                     href={link.to}
+                    aria-current={active ? "page" : undefined}
                     onClick={() => setOpen(false)}
-                    aria-current={isActive(link.to) ? "page" : undefined}
-                    className={`flex min-h-12 items-center justify-between border-b border-[var(--rule)] py-2 text-sm focus-visible:ring-2 ${
-                      isActive(link.to) ? "font-bold text-[var(--oxford)]" : "text-[var(--ink)]"
+                    style={{ "--stagger-i": idx } as CSSProperties}
+                    className={`nav-stagger-item flex min-h-12 items-center justify-between rounded-2xl px-4 py-3 text-lg transition-colors ${
+                      active
+                        ? "bg-[var(--paper-deep)] font-semibold text-[var(--ink)] ring-1 ring-[var(--rule)]"
+                        : "font-medium text-[var(--ink)] hover:bg-[var(--paper-raised)]"
                     }`}
                   >
-                    {link.label}
-                    <ArrowUpRight className="h-4 w-4 shrink-0 text-[var(--ink-soft)]" aria-hidden="true" />
-                  </a>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-2 mono text-[10px] text-[var(--gold)]">COMMUNITY &amp; CATALOGUE</div>
-              <div className="grid gap-x-6 sm:grid-cols-2 md:grid-cols-3">
-                {COMMUNITY_LINKS.map((link) => (
-                  <a
-                    key={link.to}
-                    href={link.to}
-                    onClick={() => setOpen(false)}
-                    className="flex min-h-12 items-center justify-between border-b border-[var(--rule)] py-2 text-sm text-[var(--ink)] focus-visible:ring-2"
-                  >
                     <span>{link.label}</span>
-                    <ArrowUpRight className="h-4 w-4 shrink-0 text-[var(--ink-soft)]" aria-hidden="true" />
+                    <ArrowRight
+                      className={`h-4 w-4 shrink-0 ${active ? "text-[var(--oxford)]" : "text-[var(--ink-faint)]"}`}
+                      strokeWidth={1.65}
+                      aria-hidden="true"
+                    />
                   </a>
-                ))}
-              </div>
+                );
+              })}
             </div>
 
-            <div className="flex flex-wrap gap-3 pt-1">
+            <div className="space-y-2">
+              <div className="px-2 pb-1 text-xs font-medium text-[var(--ink-faint)]">More</div>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {MORE_GRID_LINKS.map((link, idx) => {
+                  const active = isActive(link.to);
+                  return (
+                    <a
+                      key={link.to}
+                      href={link.to}
+                      aria-current={active ? "page" : undefined}
+                      onClick={() => setOpen(false)}
+                      style={{ "--stagger-i": PRIMARY_LINKS.length + idx } as CSSProperties}
+                      className={`nav-stagger-item flex items-center justify-between gap-2 rounded-2xl border px-4 py-3 transition-colors ${
+                        active
+                          ? "border-[var(--rule-strong)] bg-[var(--paper-deep)] font-semibold text-[var(--ink)]"
+                          : "border-[var(--rule)] bg-[var(--paper-raised)]/80 font-medium text-[var(--ink)] hover:bg-[var(--paper-raised)]"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm">{link.label}</div>
+                        <div className="mt-0.5 truncate text-xs font-normal text-[var(--ink-soft)]">
+                          {link.note}
+                        </div>
+                      </div>
+                      <ArrowUpRight
+                        className="h-3.5 w-3.5 shrink-0 text-[var(--ink-faint)]"
+                        strokeWidth={1.65}
+                        aria-hidden="true"
+                      />
+                    </a>
+                  );
+                })}
+              </div>
+              <a
+                href={MORE_FOOTER_LINK.to}
+                aria-current={isActive(MORE_FOOTER_LINK.to) ? "page" : undefined}
+                onClick={() => setOpen(false)}
+                style={{ "--stagger-i": PRIMARY_LINKS.length + MORE_GRID_LINKS.length } as CSSProperties}
+                className={`nav-stagger-item flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition-colors ${
+                  isActive(MORE_FOOTER_LINK.to)
+                    ? "border-[var(--rule-strong)] bg-[var(--paper-deep)] font-semibold text-[var(--ink)]"
+                    : "border-[var(--rule)] bg-[var(--paper-raised)]/80 font-medium text-[var(--ink)] hover:bg-[var(--paper-raised)]"
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold">{MORE_FOOTER_LINK.label}</div>
+                  <div className="mt-0.5 text-xs font-normal text-[var(--ink-soft)]">
+                    {MORE_FOOTER_LINK.note}
+                  </div>
+                </div>
+                <ArrowRight
+                  className="h-4 w-4 shrink-0 text-[var(--oxford)]"
+                  strokeWidth={1.65}
+                  aria-hidden="true"
+                />
+              </a>
+            </div>
+
+            <div
+              style={{ "--stagger-i": PRIMARY_LINKS.length + ALL_MORE_LINKS.length } as CSSProperties}
+              className="nav-stagger-item flex flex-wrap items-center gap-3 border-t border-[var(--rule)] pt-6"
+            >
               {session.signedIn ? (
                 <>
                   <a
                     href={home}
                     onClick={() => setOpen(false)}
-                    className="inline-flex min-h-11 items-center gap-2 rounded bg-[var(--oxford)] px-4 text-sm font-semibold text-[var(--paper)]"
+                    className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--oxford)] px-5 text-sm font-semibold text-[var(--primary-foreground)] transition-opacity hover:opacity-95"
                   >
-                    {portalLabel}
-                    <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                    <span>Portal</span>
+                    <ArrowUpRight className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
                   </a>
                   <a
                     href="#/messages"
                     onClick={() => setOpen(false)}
-                    className="inline-flex min-h-11 items-center gap-2 rounded border border-[var(--rule-strong)] px-4 text-sm font-semibold text-[var(--ink)]"
+                    className="inline-flex h-11 items-center gap-2 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-5 text-sm font-semibold text-[var(--ink)]"
                   >
-                    Messages {msgUnread > 0 ? `(${msgUnread})` : ""}
+                    <MessageSquare className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
+                    <span>Messages{msgUnread > 0 ? ` (${msgUnread})` : ""}</span>
                   </a>
                 </>
               ) : (
@@ -469,23 +688,66 @@ export function NavBar() {
                   <a
                     href="#/register"
                     onClick={() => setOpen(false)}
-                    className="inline-flex min-h-11 items-center gap-2 rounded bg-[var(--ink)] px-5 text-sm font-semibold text-[var(--paper)]"
+                    className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--ink)] px-6 text-sm font-semibold text-[var(--paper)] transition-colors hover:bg-[var(--oxford)] hover:text-[var(--primary-foreground)]"
                   >
-                    Get started
+                    <span>Get started</span>
+                    <ArrowRight className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
                   </a>
                   <a
                     href="#/login"
                     onClick={() => setOpen(false)}
-                    className="inline-flex min-h-11 items-center gap-2 rounded border border-[var(--rule-strong)] px-5 text-sm font-semibold text-[var(--ink)]"
+                    className="inline-flex h-11 items-center rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-5 text-sm font-semibold text-[var(--ink)]"
                   >
                     Sign in
                   </a>
                 </>
               )}
             </div>
-          </div>
-        </nav>
+          </nav>
+        </div>
       )}
-    </header>
+
+      <style>{`
+        @keyframes navPopoverIn {
+          from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+          to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes navDrawerFade {
+          from { opacity: 0; }
+          to { opacity: 1; }
+        }
+        @keyframes navStaggerUp {
+          from { opacity: 0; transform: translateY(14px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        .nav-popover-enter {
+          animation: navPopoverIn 0.24s var(--ease-fluid) both;
+        }
+        .nav-drawer-backdrop {
+          animation: navDrawerFade 0.28s var(--ease-fluid) both;
+        }
+        .nav-stagger-item {
+          opacity: 0;
+          animation: navStaggerUp 0.44s var(--ease-fluid) calc(var(--stagger-i, 0) * 32ms) forwards;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .nav-popover-enter,
+          .nav-drawer-backdrop,
+          .nav-stagger-item {
+            animation: none !important;
+            opacity: 1 !important;
+            transform: none !important;
+          }
+        }
+        @media (prefers-reduced-transparency: reduce) {
+          .nav-glass-island,
+          .nav-drawer-backdrop {
+            background: var(--paper-raised) !important;
+            backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important;
+          }
+        }
+      `}</style>
+    </>
   );
 }
