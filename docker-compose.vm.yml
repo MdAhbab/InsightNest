@@ -1,0 +1,96 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: insightnest-mysql
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=256M
+      - --max-connections=100
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-insightnest}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required in .env.vm}
+    volumes:
+      - insightnest_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - insightnest_net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: insightnest-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    environment:
+      SERVER_PORT: "8080"
+      STORAGE_PATH: /app/storage
+      DB_URL: ${DB_URL:-jdbc:mysql://mysql:3306/insightnest?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
+      DB_USERNAME: ${DB_USERNAME:-root}
+      DB_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required in .env.vm}
+      BOOTSTRAP_SECRET: ${BOOTSTRAP_SECRET:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,https://*.vercel.app}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_FALLBACK_API_KEY: ${GEMINI_FALLBACK_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.0-flash}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_FALLBACK_API_KEY: ${GROQ_FALLBACK_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AGENT_LLM_ENABLED: ${AGENT_LLM_ENABLED:-false}
+      AGENT_EMBEDDINGS_LIVE_API: ${AGENT_EMBEDDINGS_LIVE_API:-false}
+      SHOWCASE_AUTH_ENABLED: ${SHOWCASE_AUTH_ENABLED:-true}
+      APP_SHOWCASE_AUTH_ENABLED: ${SHOWCASE_AUTH_ENABLED:-true}
+      JAVA_OPTS: ${JAVA_OPTS:--XX:+UseG1GC -XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Djava.security.egd=file:/dev/./urandom}
+    volumes:
+      - insightnest_storage:/app/storage
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/api/v1/ml/vector-status > /dev/null || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    networks:
+      - insightnest_net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: insightnest-caddy
+    profiles: ["tls"]
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      VM_DOMAIN: ${VM_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile.vm:/etc/caddy/Caddyfile:ro
+      - insightnest_caddy_data:/data
+      - insightnest_caddy_config:/config
+    networks:
+      - insightnest_net
+
+volumes:
+  insightnest_mysql_data:
+  insightnest_storage:
+  insightnest_caddy_data:
+  insightnest_caddy_config:
+
+networks:
+  insightnest_net:
+    driver: bridge

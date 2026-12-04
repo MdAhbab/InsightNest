@@ -1,0 +1,16 @@
+target/
+.env
+.env.*
+!.env.example
+*.log
+hs_err_pid*
+replay_pid*
+storage/
+.mvn/wrapper/maven-wrapper.jar
+.git/
+.gitignore
+.idea/
+.vscode/
+*.iml
+Dockerfile
+.dockerignore
