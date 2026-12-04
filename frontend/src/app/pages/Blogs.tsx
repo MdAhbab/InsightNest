@@ -42,6 +42,11 @@ import {
 } from "../components/AcademicPrimitives";
 import { ActionDrawer } from "../components/ActionDrawer";
 import { BezelCard, CleanEmptyState, PillButton, PillLink } from "../components/DesignPrimitives";
+import {
+  EDITORIAL_GALLERY,
+  fallbackLabImageBySeed,
+  resolveDisciplineEditorialImage,
+} from "../components/EditorialMedia";
 import { useToast } from "../components/Toast";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useSavedItems } from "../hooks/useSavedItems";
@@ -361,35 +366,58 @@ export default function Blogs() {
   return (
     <main className="min-h-[100dvh] pb-24 pt-28 sm:pt-32">
       <div className="mx-auto max-w-[1280px] px-5 sm:px-8">
-        {/* Editorial Header */}
+        {/* Editorial Header with Documentary Publishing Desk Plate */}
         <motion.header
           initial={reduceMotion ? false : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, ease: FLUID_EASE }}
-          className="flex flex-col justify-between gap-6 border-b border-[var(--rule)] pb-8 md:flex-row md:items-end"
+          className="grid grid-cols-1 items-center gap-6 border-b border-[var(--rule)] pb-8 lg:grid-cols-12"
         >
-          <div className="max-w-[62ch]">
+          <div className="max-w-[62ch] lg:col-span-8">
             <h1 className="editorial-display text-3xl text-[var(--ink)] sm:text-5xl">
               Academic blogs &amp; field notes
             </h1>
             <p className="mt-3 text-base leading-relaxed text-[var(--ink-soft)]">
               Reproducible methods, laboratory dispatches, and peer research guides authored by InsightNest faculty and scholars.
             </p>
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <PillLink href="#/forums" variant="ghost">
+                Q&amp;A Forums
+              </PillLink>
+              {session.signedIn ? (
+                <PillButton variant="accent" onClick={openComposer}>
+                  Write a post
+                </PillButton>
+              ) : (
+                <PillLink href="#/login?next=/blogs" variant="accent">
+                  Write a post
+                </PillLink>
+              )}
+            </div>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-3">
-            <PillLink href="#/forums" variant="ghost">
-              Q&amp;A Forums
-            </PillLink>
-            {session.signedIn ? (
-              <PillButton variant="accent" onClick={openComposer}>
-                Write a post
-              </PillButton>
-            ) : (
-              <PillLink href="#/login?next=/blogs" variant="accent">
-                Write a post
-              </PillLink>
-            )}
+          <div className="lg:col-span-4">
+            <div className="relative aspect-[21/9] overflow-hidden rounded-[16px] border border-[var(--rule)] bg-[var(--paper-deep)] lg:aspect-[16/10]">
+              <img
+                src={EDITORIAL_GALLERY.publishingDesk}
+                alt="Editorial desk with field notebooks, scholarly manuscripts, and laboratory annotations"
+                loading="lazy"
+                decoding="async"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = fallbackLabImageBySeed("academic-blogs");
+                }}
+                className="h-full w-full object-cover"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/68 via-black/22 to-transparent px-3.5 py-2"
+              >
+                <span className="font-mono text-[11px] font-medium text-white/92 tabular-nums">
+                  Peer field notes · BibTeX &amp; RIS citable
+                </span>
+              </div>
+            </div>
           </div>
         </motion.header>
 
@@ -624,7 +652,7 @@ export default function Blogs() {
                       ease: FLUID_EASE,
                     }}
                   >
-                    <BezelCard interactive innerClassName="p-6 sm:p-7">
+                    <BezelCard interactive innerClassName="group p-6 sm:p-7">
                       {/* Category + Read Time + Linked Provenance */}
                       <div className="flex flex-wrap items-center justify-between gap-2.5">
                         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -670,19 +698,45 @@ export default function Blogs() {
                         )}
                       </div>
 
-                      {/* Editorial Headline */}
-                      <h2 className="serif mt-3 text-xl font-medium tracking-tight leading-snug text-[var(--ink)] sm:text-2xl">
+                      {/* Editorial Headline + Documentary Field Note Thumbnail */}
+                      <div className="mt-3.5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 flex-1">
+                          <h2 className="serif text-xl font-medium tracking-tight leading-snug text-[var(--ink)] sm:text-2xl">
+                            <a
+                              href={`#/blogs/${post.id}`}
+                              className="transition-colors hover:text-[var(--oxford)]"
+                            >
+                              {post.title}
+                            </a>
+                          </h2>
+
+                          <p className="mt-2.5 line-clamp-2 max-w-[62ch] text-[15px] leading-relaxed text-[var(--ink-soft)]">
+                            {post.summary}
+                          </p>
+                        </div>
+
                         <a
                           href={`#/blogs/${post.id}`}
-                          className="transition-colors hover:text-[var(--oxford)]"
+                          className="block aspect-[21/9] w-full shrink-0 overflow-hidden rounded-[12px] border border-[var(--rule)] bg-[var(--paper-deep)] sm:aspect-[16/10] sm:w-40"
+                          aria-hidden="true"
+                          tabIndex={-1}
                         >
-                          {post.title}
+                          <img
+                            src={resolveDisciplineEditorialImage(
+                              `${post.category} ${post.tags.join(" ")} ${post.title}`,
+                              post.id
+                            )}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => {
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = fallbackLabImageBySeed(post.id);
+                            }}
+                            className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.02]"
+                          />
                         </a>
-                      </h2>
-
-                      <p className="mt-2.5 line-clamp-2 max-w-[65ch] text-[15px] leading-relaxed text-[var(--ink-soft)]">
-                        {post.summary}
-                      </p>
+                      </div>
 
                       {post.tags.length > 0 && (
                         <div className="mt-4 flex flex-wrap gap-1.5">
@@ -1099,7 +1153,7 @@ export default function Blogs() {
           {/* Searchable Project & Campaign Select Pickers */}
           <div className="space-y-4 border-t border-[var(--rule)] pt-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+              <span className="text-xs font-semibold text-[var(--ink-faint)]">
                 Link lab project or grant campaign (optional)
               </span>
               <input

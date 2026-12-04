@@ -14,13 +14,28 @@ import {
   UserCheck,
 } from "lucide-react";
 import { BezelCard, PillLink } from "../components/DesignPrimitives";
+import {
+  EDITORIAL_GALLERY,
+  fallbackCampusImageBySeed,
+  fallbackLabImageBySeed,
+} from "../components/EditorialMedia";
 import { useSession } from "../providers/SessionProvider";
 import { useSavedItems } from "../hooks/useSavedItems";
 import { learnerProfileGet, type LearnerProfileDto } from "../api/endpoints";
 
 const FLUID_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
-const LIVE_AI_TOOLS = [
+const LIVE_AI_TOOLS: {
+  category: string;
+  title: string;
+  description: string;
+  href: string;
+  cta: string;
+  variant: "primary" | "accent" | "ghost";
+  Icon: typeof GraduationCap;
+  image?: string;
+  imageAlt?: string;
+}[] = [
   {
     category: "Advisory",
     title: "Academic Counsellor",
@@ -70,16 +85,20 @@ const LIVE_AI_TOOLS = [
     cta: "Open Publishing Studio",
     variant: "accent" as const,
     Icon: FileText,
+    image: EDITORIAL_GALLERY.publishingDesk,
+    imageAlt: "Scholarly manuscript proofs and reference volumes on an editorial desk",
   },
   {
     category: "Studio",
-    title: "AI Faculty Interview Simulator",
+    title: "Faculty Interview Simulator",
     description:
       "Rehearse academic interviews grounded in a professor's published papers and receive structured readiness scores.",
     href: "#/faculty",
     cta: "Practice Interviews",
     variant: "accent" as const,
     Icon: UserCheck,
+    image: EDITORIAL_GALLERY.supervision,
+    imageAlt: "Faculty advisor reviewing research methodology during an academic viva",
   },
 ];
 
@@ -122,16 +141,44 @@ export default function AIWorkspace() {
 
   return (
     <main className="relative z-[1] overflow-x-hidden pb-28 text-[var(--ink)]">
-      {/* .surface-academic-aura Header + Learner Context Strip */}
+      {/* .surface-academic-aura Header + Documentary Research Plate + Learner Context Strip */}
       <section className="mx-auto max-w-[1280px] px-5 pt-28 pb-10 sm:px-8">
         <BezelCard innerClassName="surface-academic-aura p-6 sm:p-10">
-          <h1 className="editorial-display max-w-[22ch] text-3xl text-[var(--ink)] sm:text-5xl">
-            Thoughtful tools for every research milestone
-          </h1>
+          <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12 lg:gap-8">
+            <div className="min-w-0 lg:col-span-8">
+              <h1 className="editorial-display max-w-[22ch] text-3xl text-[var(--ink)] sm:text-5xl">
+                Thoughtful tools for every research milestone
+              </h1>
 
-          <p className="mt-3 max-w-[60ch] text-base leading-relaxed text-[var(--ink-soft)]">
-            Prepare for faculty interviews, match manuscripts to indexed venues, consult cited library sources, and export academic deadlines.
-          </p>
+              <p className="mt-3 max-w-[60ch] text-base leading-relaxed text-[var(--ink-soft)]">
+                Prepare for faculty interviews, match manuscripts to indexed venues, consult cited library sources, and export academic deadlines.
+              </p>
+            </div>
+
+            <div className="lg:col-span-4">
+              <div className="relative aspect-[21/9] overflow-hidden rounded-[16px] border border-[var(--rule)] bg-[var(--paper-deep)] lg:aspect-[16/10]">
+                <img
+                  src={EDITORIAL_GALLERY.collaborativeLab}
+                  alt="Scholars collaborating over cited research papers and laboratory notes"
+                  loading="lazy"
+                  decoding="async"
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = fallbackLabImageBySeed("research-tools");
+                  }}
+                  className="h-full w-full object-cover"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/68 via-black/22 to-transparent px-3.5 py-2"
+                >
+                  <span className="font-mono text-[11px] font-medium text-white/92 tabular-nums">
+                    Cited primary sources · Deterministic fallbacks
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
 
           {/* Learner / Scholar Context Strip */}
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--rule)] bg-[var(--paper)]/90 px-4 py-3 text-xs">
@@ -192,13 +239,33 @@ export default function AIWorkspace() {
           transition={{ duration: 0.45, ease: FLUID_EASE }}
           className="grid gap-6 md:grid-cols-2"
         >
-          {LIVE_AI_TOOLS.map(({ category, title, description, href, cta, variant, Icon }) => (
-            <BezelCard key={title} interactive innerClassName="flex flex-col p-6 sm:p-7">
+          {LIVE_AI_TOOLS.map(({ category, title, description, href, cta, variant, Icon, image, imageAlt }) => (
+            <BezelCard key={title} interactive innerClassName="group flex flex-col p-6 sm:p-7">
+              {image && (
+                <a
+                  href={href}
+                  className="relative mb-5 block aspect-[21/9] overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)]"
+                  aria-hidden="true"
+                  tabIndex={-1}
+                >
+                  <img
+                    src={image}
+                    alt={imageAlt ?? title}
+                    loading="lazy"
+                    decoding="async"
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = fallbackCampusImageBySeed(title);
+                    }}
+                    className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.02]"
+                  />
+                </a>
+              )}
               <div className="flex items-center justify-between gap-3">
                 <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] text-[var(--oxford)]">
                   <Icon className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
                 </span>
-                <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 font-mono text-[11px] font-semibold text-[var(--ink-soft)]">
+                <span className="font-mono text-xs font-medium text-[var(--ink-faint)]">
                   {category}
                 </span>
               </div>

@@ -47,6 +47,11 @@ import {
   PillButton,
   PillLink,
 } from "../components/DesignPrimitives";
+import {
+  EDITORIAL_GALLERY,
+  fallbackLabImageBySeed,
+  resolveDisciplineEditorialImage,
+} from "../components/EditorialMedia";
 import { useToast } from "../components/Toast";
 import { useSavedItems } from "../hooks/useSavedItems";
 import { useSession } from "../providers/SessionProvider";
@@ -390,12 +395,12 @@ export default function FunderPortal() {
         }
       `}</style>
 
-      {/* Atmospheric Grantmaking Header */}
+      {/* Atmospheric Grantmaking Header with Documentary Laboratory Plate */}
       <section className="mx-auto max-w-[1280px] px-5 pt-28 pb-8 sm:px-8">
         <div className="bezel-outer">
           <div className="bezel-inner surface-academic-aura p-6 sm:p-8 md:p-10">
-            <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-              <div className="min-w-0 space-y-3">
+            <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12 lg:gap-8">
+              <div className="min-w-0 space-y-3.5 lg:col-span-8">
                 <h1 className="editorial-display text-balance text-3xl text-[var(--ink)] sm:text-5xl">
                   Welcome, {greetingName}
                 </h1>
@@ -420,18 +425,42 @@ export default function FunderPortal() {
                     ]}
                   />
                 )}
+
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <PillLink href="#/settings?s=profile" variant="ghost">
+                    <span className="inline-flex items-center gap-1.5">
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                      Funder mandate
+                    </span>
+                  </PillLink>
+                  <PillLink href="#/funding" variant="accent">
+                    Browse catalogue
+                  </PillLink>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                <PillLink href="#/settings?s=profile" variant="ghost">
-                  <span className="inline-flex items-center gap-1.5">
-                    <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
-                    Funder mandate
-                  </span>
-                </PillLink>
-                <PillLink href="#/funding" variant="accent">
-                  Browse catalogue
-                </PillLink>
+              <div className="lg:col-span-4">
+                <div className="relative aspect-[21/9] overflow-hidden rounded-[16px] border border-[var(--rule)] bg-[var(--paper-deep)] lg:aspect-[16/10]">
+                  <img
+                    src={EDITORIAL_GALLERY.grantLab}
+                    alt="Precision optics and instrumentation bench funded via direct laboratory tranches"
+                    loading="lazy"
+                    decoding="async"
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = fallbackLabImageBySeed("funder-portal");
+                    }}
+                    className="h-full w-full object-cover"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 via-black/25 to-transparent px-3.5 py-2"
+                  >
+                    <span className="font-mono text-[11px] font-medium text-white/92 tabular-nums">
+                      0% commission · Verified milestone tranches
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -596,8 +625,8 @@ export default function FunderPortal() {
                 <BezelCard innerClassName="p-6 sm:p-7 space-y-5">
                   <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
                     <div className="space-y-1">
-                      <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
-                        Grantmaking Due-Diligence Studio
+                      <div className="font-mono text-xs font-semibold text-[var(--oxford)]">
+                        Grantmaking due-diligence studio
                       </div>
                       <h2 className="serif text-lg font-medium text-[var(--ink)] sm:text-xl">
                         Technical milestone verifiability &amp; budget audit
@@ -975,9 +1004,30 @@ export default function FunderPortal() {
                         <BezelCard
                           key={nda.campaignId}
                           interactive
-                          innerClassName="p-6 flex flex-col justify-between gap-5"
+                          innerClassName="group p-5 sm:p-6 flex flex-col justify-between gap-5"
                         >
-                          <div className="space-y-3">
+                          <div className="space-y-3.5">
+                            <a
+                              href={`#/funding/${nda.campaignId}?tab=methodology`}
+                              className="relative block aspect-[21/9] overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)]"
+                              aria-label={`Open unlocked dossier for ${nda.campaignTitle}`}
+                            >
+                              <img
+                                src={resolveDisciplineEditorialImage(
+                                  nda.campaignTitle,
+                                  nda.campaignId
+                                )}
+                                alt={`${nda.campaignTitle} laboratory dossier`}
+                                loading="lazy"
+                                decoding="async"
+                                onError={(e) => {
+                                  e.currentTarget.onerror = null;
+                                  e.currentTarget.src = fallbackLabImageBySeed(nda.campaignId);
+                                }}
+                                className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.02]"
+                              />
+                            </a>
+
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--moss)_12%,transparent)] px-3 py-1 text-xs font-semibold text-[var(--moss)]">
                                 <Unlock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -1238,9 +1288,31 @@ export default function FunderPortal() {
                         <BezelCard
                           key={c.id}
                           interactive
-                          innerClassName="p-6 flex flex-col justify-between gap-5"
+                          innerClassName="group p-5 sm:p-6 flex flex-col justify-between gap-5"
                         >
-                          <div className="space-y-3">
+                          <div className="space-y-3.5">
+                            <a
+                              href={`#/funding/${c.id}`}
+                              className="relative block aspect-[21/9] overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)]"
+                              aria-label={`Inspect shortlisted campaign ${c.title}`}
+                            >
+                              <img
+                                src={resolveDisciplineEditorialImage(
+                                  c.field || c.title,
+                                  c.id,
+                                  c.imageUrl
+                                )}
+                                alt={`${c.title} laboratory research`}
+                                loading="lazy"
+                                decoding="async"
+                                onError={(e) => {
+                                  e.currentTarget.onerror = null;
+                                  e.currentTarget.src = fallbackLabImageBySeed(c.id);
+                                }}
+                                className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.02]"
+                              />
+                            </a>
+
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-xs font-medium text-[var(--ink-soft)]">
                                 {c.field ?? "Research Proposal"}
@@ -1373,7 +1445,7 @@ export default function FunderPortal() {
                 <div className="rounded-2xl border-2 border-double border-[var(--rule-strong)] p-6 sm:p-8 space-y-6">
                   <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--rule)] pb-5">
                     <div>
-                      <div className="font-mono text-[11px] font-semibold uppercase tracking-widest text-[var(--oxford)]">
+                      <div className="font-mono text-xs font-semibold text-[var(--oxford)]">
                         InsightNest Science Philanthropy Registry
                       </div>
                       <h2

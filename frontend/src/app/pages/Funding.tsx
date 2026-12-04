@@ -39,6 +39,11 @@ import {
   PillButton,
   PillLink,
 } from "../components/DesignPrimitives";
+import {
+  EDITORIAL_GALLERY,
+  fallbackLabImageBySeed,
+  resolveDisciplineEditorialImage,
+} from "../components/EditorialMedia";
 import { PageIntro } from "../components/PageIntro";
 import { useToast } from "../components/Toast";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
@@ -352,27 +357,58 @@ export default function Funding() {
       />
 
       <section className="max-w-[1280px] mx-auto px-5 sm:px-8 space-y-6">
-        {/* Dedicated Funder Grantmaking Banner when signed in as Funder */}
-        {isFunder && (
-          <div className="bezel-outer">
-            <div className="bezel-inner surface-academic-aura p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="min-w-0 space-y-1">
+        {/* Documentary Science Philanthropy Overview Banner */}
+        <div className="bezel-outer">
+          <div className="bezel-inner surface-academic-aura overflow-hidden p-5 sm:p-6">
+            <div className="grid grid-cols-1 items-center gap-5 lg:grid-cols-12">
+              <div className="min-w-0 space-y-2 lg:col-span-8">
                 <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)]">
                   <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  <span>Grantmaking &amp; Science Philanthropy Workspace</span>
+                  <span>
+                    {isFunder
+                      ? "Grantmaking & Science Philanthropy Workspace"
+                      : "Open-Disclosure Laboratory Micro-Grants"}
+                  </span>
                 </div>
-                <p className="text-sm text-[var(--ink)] font-medium">
-                  Manage active grants, print commitment certificates, inspect your unlocked NDA dossier vault, and review shortlisted proposals.
+                <p className="max-w-[62ch] text-sm leading-relaxed text-[var(--ink)]">
+                  {isFunder
+                    ? "Manage active grants, print archival commitment certificates, inspect your unlocked NDA dossier vault, and review shortlisted laboratory proposals."
+                    : "Every campaign publishes an itemized equipment and fellowship budget, verifiable milestone tranches, and a 4-tier disclosure index with 0% platform overhead."}
                 </p>
+                {isFunder && (
+                  <div className="pt-1">
+                    <PillLink href="#/funder" variant="accent">
+                      Open Funder Portal
+                    </PillLink>
+                  </div>
+                )}
               </div>
-              <div className="shrink-0">
-                <PillLink href="#/funder" variant="accent">
-                  Open Funder Portal
-                </PillLink>
+              <div className="lg:col-span-4">
+                <div className="relative aspect-[21/9] overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)] lg:aspect-[16/9]">
+                  <img
+                    src={EDITORIAL_GALLERY.grantLab}
+                    alt="University optics and instrumentation laboratory supported by research micro-grants"
+                    loading="lazy"
+                    decoding="async"
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = fallbackLabImageBySeed("grant-overview");
+                    }}
+                    className="h-full w-full object-cover"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/65 via-black/20 to-transparent px-3 py-2"
+                  >
+                    <span className="font-mono text-[11px] font-medium text-white/90 tabular-nums">
+                      0% fee · Direct laboratory allocation
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
-        )}
+        </div>
 
         {/* Compact segmented tab bar wrapped in ScrollableTabRow & single pitch CTA */}
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -707,53 +743,76 @@ export default function Funding() {
                       key={item.pledgeId}
                       className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-5"
                     >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className="rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums"
-                            style={{
-                              background: `color-mix(in srgb, ${tierColor(
-                                item.disclosureTier,
-                                item.ndaUnlocked
-                              )} 11%, transparent)`,
-                              color: tierColor(item.disclosureTier, item.ndaUnlocked),
-                            }}
-                          >
-                            {item.disclosureScore}% {tierDisplay(item.disclosureTier, item.ndaUnlocked)}
-                          </span>
-                          <span className="text-xs font-medium text-[var(--ink-soft)]">
-                            {fundingTypeLabel(item.fundingType)}
-                          </span>
-                          {item.grantRef && (
-                            <span className="font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
-                              {item.grantRef}
-                            </span>
-                          )}
-                          {item.anonymous && (
-                            <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-xs text-[var(--ink-soft)]">
-                              Anonymous
-                            </span>
-                          )}
-                        </div>
+                      <div className="flex items-start gap-4 min-w-0">
                         <a
                           href={`#/funding/${item.campaignId}`}
-                          className="mt-2.5 block text-lg font-bold tracking-tight text-[var(--ink)] hover:text-[var(--oxford)] transition-colors"
+                          className="hidden sm:block h-16 w-24 shrink-0 overflow-hidden rounded-[12px] border border-[var(--rule)] bg-[var(--paper-deep)]"
+                          aria-hidden="true"
+                          tabIndex={-1}
                         >
-                          {item.campaignTitle}
+                          <img
+                            src={resolveDisciplineEditorialImage(
+                              item.field || item.campaignTitle,
+                              item.campaignId
+                            )}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => {
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = fallbackLabImageBySeed(item.campaignId);
+                            }}
+                            className="h-full w-full object-cover"
+                          />
                         </a>
-                        <div className="mt-1 text-xs text-[var(--ink-soft)]">
-                          {formatAffiliationLine([
-                            item.institution ?? "University Lab",
-                            item.labName,
-                            item.researcherName ? `PI ${item.researcherName}` : null,
-                            item.milestoneLabel,
-                          ])}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className="rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums"
+                              style={{
+                                background: `color-mix(in srgb, ${tierColor(
+                                  item.disclosureTier,
+                                  item.ndaUnlocked
+                                )} 11%, transparent)`,
+                                color: tierColor(item.disclosureTier, item.ndaUnlocked),
+                              }}
+                            >
+                              {item.disclosureScore}% {tierDisplay(item.disclosureTier, item.ndaUnlocked)}
+                            </span>
+                            <span className="text-xs font-medium text-[var(--ink-soft)]">
+                              {fundingTypeLabel(item.fundingType)}
+                            </span>
+                            {item.grantRef && (
+                              <span className="font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
+                                {item.grantRef}
+                              </span>
+                            )}
+                            {item.anonymous && (
+                              <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-xs text-[var(--ink-soft)]">
+                                Anonymous
+                              </span>
+                            )}
+                          </div>
+                          <a
+                            href={`#/funding/${item.campaignId}`}
+                            className="mt-2 block text-lg font-bold tracking-tight text-[var(--ink)] hover:text-[var(--oxford)] transition-colors"
+                          >
+                            {item.campaignTitle}
+                          </a>
+                          <div className="mt-1 text-xs text-[var(--ink-soft)]">
+                            {formatAffiliationLine([
+                              item.institution ?? "University Lab",
+                              item.labName,
+                              item.researcherName ? `PI ${item.researcherName}` : null,
+                              item.milestoneLabel,
+                            ])}
+                          </div>
+                          {item.note && (
+                            <p className="mt-2 text-xs italic text-[var(--ink-soft)]">
+                              &ldquo;{item.note}&rdquo;
+                            </p>
+                          )}
                         </div>
-                        {item.note && (
-                          <p className="mt-2 text-xs italic text-[var(--ink-soft)]">
-                            &ldquo;{item.note}&rdquo;
-                          </p>
-                        )}
                       </div>
 
                       <div className="flex md:flex-col items-center md:items-end justify-between gap-2 shrink-0">
@@ -1194,10 +1253,43 @@ function CampaignCard({
     ? `#/profile/${c.researcher.id}`
     : undefined;
   const aff = formatAffiliationLine([c.institution ?? "University Lab", c.lab]);
+  const photoSrc = resolveDisciplineEditorialImage(c.field || c.title, c.id, c.imageUrl);
+  const campaignCode = `GR-${String(c.id).padStart(4, "0")}`;
 
   return (
-    <article className="h-full">
-      <BezelCard interactive className="h-full" innerClassName="p-6 sm:p-7 flex flex-col">
+    <article className="group h-full">
+      <BezelCard interactive className="h-full" innerClassName="p-5 sm:p-6 flex flex-col">
+        {/* Documentary Laboratory & Field Plate */}
+        <a
+          href={`#/funding/${c.id}`}
+          className="relative mb-4 block aspect-[16/9] overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)]"
+          aria-label={`Inspect grant campaign ${c.title}`}
+        >
+          <img
+            src={photoSrc}
+            alt={`${c.title} laboratory and field research`}
+            loading="lazy"
+            decoding="async"
+            onError={(e) => {
+              e.currentTarget.onerror = null;
+              e.currentTarget.src = fallbackLabImageBySeed(c.id);
+            }}
+            className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.02]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/68 via-black/22 to-transparent px-3.5 py-2"
+          >
+            <span className="truncate font-mono text-[11px] font-medium text-white/92 tabular-nums">
+              {campaignCode}
+              {c.institution ? ` · ${c.institution}` : ""}
+            </span>
+            <span className="shrink-0 font-mono text-[11px] font-medium text-white/85 tabular-nums">
+              0% fee
+            </span>
+          </div>
+        </a>
+
         {/* Top row: Field label + Numeric Disclosure & NDA badge + Bookmark */}
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-[var(--ink-soft)] truncate">

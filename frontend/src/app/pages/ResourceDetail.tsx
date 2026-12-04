@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Bookmark,
+  BookOpen,
   Download,
   ExternalLink,
   Eye,
   FileArchive,
   Lock,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { useRouter } from "../router";
@@ -29,6 +29,10 @@ import {
   PillButton,
   PillLink,
 } from "../components/DesignPrimitives";
+import {
+  EDITORIAL_GALLERY,
+  fallbackCampusImageBySeed,
+} from "../components/EditorialMedia";
 import {
   resourcesDelete,
   resourcesGet,
@@ -356,16 +360,41 @@ export default function ResourceDetail() {
           </>
         }
         hero={
-          <AcademicMetaStrip
-            items={[
-              { label: "Reference", value: refCode, mono: true },
-              { label: "Author", value: r.author ?? "InsightNest Library" },
-              { label: "Discipline", value: r.field ?? "General Research" },
-              { label: "Year", value: yearLabel, mono: true },
-              ...(pageCountLabel ? [{ label: "Extent", value: pageCountLabel, mono: true }] : []),
-              { label: "Size", value: sizeLabel, mono: true },
-            ]}
-          />
+          <div className="space-y-4">
+            <figure className="relative aspect-[21/9] max-h-[240px] w-full overflow-hidden rounded-[16px] border border-[var(--rule)] bg-[var(--paper-deep)]">
+              <img
+                src={EDITORIAL_GALLERY.archive}
+                alt={`${r.title} archived in the InsightNest scholarly library`}
+                loading="lazy"
+                decoding="async"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = fallbackCampusImageBySeed(r.id);
+                }}
+                className="h-full w-full object-cover"
+              />
+              <figcaption className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-between gap-2 bg-gradient-to-t from-black/72 via-black/26 to-transparent px-4 py-2.5 font-mono text-[11px] text-white/92 tabular-nums">
+                <span className="truncate">
+                  {refCode} · {r.resourceType ?? "PAPER"}
+                  {r.field ? ` · ${r.field}` : ""}
+                </span>
+                <span className="shrink-0 text-white/85">
+                  {r.publicAccess === false ? "Member archive" : "Open public archive"}
+                </span>
+              </figcaption>
+            </figure>
+
+            <AcademicMetaStrip
+              items={[
+                { label: "Reference", value: refCode, mono: true },
+                { label: "Author", value: r.author ?? "InsightNest Library" },
+                { label: "Discipline", value: r.field ?? "General Research" },
+                { label: "Year", value: yearLabel, mono: true },
+                ...(pageCountLabel ? [{ label: "Extent", value: pageCountLabel, mono: true }] : []),
+                { label: "Size", value: sizeLabel, mono: true },
+              ]}
+            />
+          </div>
         }
         body={
           <>
@@ -561,7 +590,7 @@ export default function ResourceDetail() {
         rail={
           <>
             <BezelCard innerClassName="p-6">
-              <div className="border-b border-[var(--rule)] pb-3 text-xs font-semibold uppercase tracking-wider text-[var(--oxford)]">
+              <div className="border-b border-[var(--rule)] pb-3 text-xs font-semibold text-[var(--oxford)]">
                 Actions
               </div>
               <div className="mt-4 space-y-3">
@@ -600,7 +629,7 @@ export default function ResourceDetail() {
                   className="w-full justify-center"
                 >
                   <span className="inline-flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} />
+                    <BookOpen className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} />
                     Ask Librarian about this source
                   </span>
                 </PillLink>
@@ -608,7 +637,7 @@ export default function ResourceDetail() {
             </BezelCard>
 
             <BezelCard innerClassName="p-6">
-              <div className="border-b border-[var(--rule)] pb-3 text-xs font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+              <div className="border-b border-[var(--rule)] pb-3 text-xs font-semibold text-[var(--ink-faint)]">
                 Bibliographic record
               </div>
               <div className="mt-2">

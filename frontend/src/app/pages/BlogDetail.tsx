@@ -47,6 +47,10 @@ import {
 } from "../components/AcademicPrimitives";
 import { ActionDrawer, Confirm } from "../components/ActionDrawer";
 import { BezelCard, CleanEmptyState, PillButton, PillLink } from "../components/DesignPrimitives";
+import {
+  fallbackLabImageBySeed,
+  resolveDisciplineEditorialImage,
+} from "../components/EditorialMedia";
 import { useToast } from "../components/Toast";
 import { useSavedItems } from "../hooks/useSavedItems";
 import { useSession } from "../providers/SessionProvider";
@@ -611,8 +615,35 @@ export default function BlogDetail() {
               </div>
             </motion.header>
 
+            {/* Documentary Editorial Figure Plate */}
+            <figure className="mt-7 overflow-hidden rounded-[16px] border border-[var(--rule)] bg-[var(--paper-deep)]">
+              <div className="aspect-[21/9] max-h-[260px] w-full overflow-hidden">
+                <img
+                  src={resolveDisciplineEditorialImage(
+                    `${post.category} ${post.tags.join(" ")} ${post.title}`,
+                    post.id
+                  )}
+                  alt={`${post.title} editorial dispatch plate`}
+                  loading="lazy"
+                  decoding="async"
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = fallbackLabImageBySeed(post.id);
+                  }}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+              <figcaption className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--rule)] bg-[var(--paper-raised)] px-4 py-2 font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
+                <span className="truncate">
+                  {refCode} · {blogCategoryLabel(post.category)}
+                  {post.institution ? ` · ${post.institution}` : ""}
+                </span>
+                <span className="shrink-0">{post.readMinutes} min read</span>
+              </figcaption>
+            </figure>
+
             {/* 65ch Journal-Grade Scholarly Markdown Prose */}
-            <div className="mt-9 max-w-[65ch]">
+            <div className="mt-8 max-w-[65ch]">
               <ScholarlyMarkdown content={post.bodyMarkdown} />
             </div>
 
@@ -797,7 +828,7 @@ export default function BlogDetail() {
           <aside className="min-w-0 space-y-5 lg:col-span-4 lg:sticky lg:top-24">
             {headings.length > 0 && (
               <BezelCard innerClassName="p-5 sm:p-6">
-                <div className="flex items-center gap-2 border-b border-[var(--rule)] pb-3 text-xs font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+                <div className="flex items-center gap-2 border-b border-[var(--rule)] pb-3 text-xs font-semibold text-[var(--ink-faint)]">
                   <List className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
                   <span>On this page</span>
                 </div>
@@ -1022,7 +1053,7 @@ export default function BlogDetail() {
 
           <div className="space-y-3.5 border-t border-[var(--rule)] pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+              <span className="text-xs font-semibold text-[var(--ink-faint)]">
                 Linked project or campaign
               </span>
               <input

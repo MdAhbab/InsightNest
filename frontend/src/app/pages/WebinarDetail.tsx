@@ -25,6 +25,10 @@ import {
   PillLink,
 } from "../components/DesignPrimitives";
 import {
+  EDITORIAL_GALLERY,
+  fallbackCampusImageBySeed,
+} from "../components/EditorialMedia";
+import {
   messagesCreate,
   webinarRegistrationsMe,
   webinarsCancel,
@@ -335,29 +339,51 @@ export default function WebinarDetail() {
         </>
       }
       hero={
-        <AcademicMetaStrip
-          items={[
-            { label: "Schedule", value: scheduleDisplay, mono: true },
-            { label: "Duration", value: durationLabel, mono: true },
-            {
-              label: "Host",
-              value: speakerName,
-              href: w.host?.id ? `#/profile/${w.host.id}` : undefined,
-            },
-            ...(w.speakerAffiliation
-              ? [{ label: "Affiliation", value: w.speakerAffiliation }]
-              : []),
-            {
-              label: "Status",
-              value:
-                registrationId != null
-                  ? "Seat reserved"
-                  : isUpcoming
-                  ? "Upcoming live session"
-                  : "Recorded archive",
-            },
-          ]}
-        />
+        <div className="space-y-4">
+          <figure className="relative aspect-[21/9] max-h-[260px] w-full overflow-hidden rounded-[16px] border border-[var(--rule)] bg-[var(--paper-deep)]">
+            <img
+              src={EDITORIAL_GALLERY.colloquium}
+              alt={`${w.title} academic colloquium`}
+              loading="lazy"
+              decoding="async"
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = fallbackCampusImageBySeed(w.id);
+              }}
+              className="h-full w-full object-cover"
+            />
+            <figcaption className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-between gap-2 bg-gradient-to-t from-black/72 via-black/26 to-transparent px-4 py-2.5 font-mono text-[11px] text-white/92 tabular-nums">
+              <span className="truncate">
+                {refCode} · {w.speakerAffiliation ?? "InsightNest Colloquia"}
+              </span>
+              <span className="shrink-0 text-white/85">{scheduleDisplay}</span>
+            </figcaption>
+          </figure>
+
+          <AcademicMetaStrip
+            items={[
+              { label: "Schedule", value: scheduleDisplay, mono: true },
+              { label: "Duration", value: durationLabel, mono: true },
+              {
+                label: "Host",
+                value: speakerName,
+                href: w.host?.id ? `#/profile/${w.host.id}` : undefined,
+              },
+              ...(w.speakerAffiliation
+                ? [{ label: "Affiliation", value: w.speakerAffiliation }]
+                : []),
+              {
+                label: "Status",
+                value:
+                  registrationId != null
+                    ? "Seat reserved"
+                    : isUpcoming
+                    ? "Upcoming live session"
+                    : "Recorded archive",
+              },
+            ]}
+          />
+        </div>
       }
       body={
         <>
@@ -467,7 +493,7 @@ export default function WebinarDetail() {
         <>
           {/* Above-the-Fold Registration & Calendar Card */}
           <BezelCard innerClassName="surface-academic-aura p-6">
-            <div className="border-b border-[var(--rule)] pb-3 text-xs font-semibold uppercase tracking-wider text-[var(--oxford)]">
+            <div className="border-b border-[var(--rule)] pb-3 text-xs font-semibold text-[var(--oxford)]">
               Attendance &amp; calendar
             </div>
 
@@ -590,7 +616,7 @@ export default function WebinarDetail() {
           </BezelCard>
 
           <BezelCard innerClassName="p-6">
-            <div className="border-b border-[var(--rule)] pb-3 text-xs font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+            <div className="border-b border-[var(--rule)] pb-3 text-xs font-semibold text-[var(--ink-faint)]">
               Session details
             </div>
             <div className="mt-2">

@@ -37,6 +37,10 @@ import {
   PillLink,
 } from "../components/DesignPrimitives";
 import {
+  fallbackLabImageBySeed,
+  resolveDisciplineEditorialImage,
+} from "../components/EditorialMedia";
+import {
   learnerProfileGet,
   researchGet,
   researchJoin,
@@ -320,6 +324,33 @@ export default function ResearchDetail() {
         }
         hero={
           <div className="space-y-4">
+            {/* Documentary Laboratory Photography Banner */}
+            <figure className="relative aspect-[21/9] max-h-[280px] w-full overflow-hidden rounded-[16px] border border-[var(--rule)] bg-[var(--paper-deep)]">
+              <img
+                src={resolveDisciplineEditorialImage(
+                  r.field || r.title,
+                  r.id,
+                  r.imageUrl
+                )}
+                alt={`${r.title} at ${r.institution ?? r.lab ?? "the host laboratory"}`}
+                loading="lazy"
+                decoding="async"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = fallbackLabImageBySeed(r.id);
+                }}
+                className="h-full w-full object-cover"
+              />
+              <figcaption className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-between gap-2 bg-gradient-to-t from-black/72 via-black/26 to-transparent px-4 py-2.5 font-mono text-[11px] text-white/92 tabular-nums">
+                <span className="truncate">
+                  {refCode} · {formatAffiliationLine([r.lab, r.institution]) || "University Research Laboratory"}
+                </span>
+                <span className="shrink-0 text-white/85">
+                  {r.field ?? "Open collaboration"}
+                </span>
+              </figcaption>
+            </figure>
+
             {/* Above-the-fold Academic Provenance Strip */}
             <AcademicMetaStrip
               items={[
@@ -524,26 +555,49 @@ export default function ResearchDetail() {
                       interactive
                       innerClassName="flex h-full flex-col justify-between gap-3 p-5"
                     >
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
-                            RX-{String(sim.entityId).padStart(4, "0")}
-                          </span>
-                          <span className="rounded-full border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_10%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
-                            {Math.round(sim.matchPercent)}% match
-                          </span>
-                        </div>
+                      <div className="flex items-start gap-3.5">
                         <a
                           href={sim.route || `#/research/${sim.entityId}`}
-                          className="serif mt-2 block text-lg font-medium leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                          className="h-14 w-20 shrink-0 overflow-hidden rounded-[10px] border border-[var(--rule)] bg-[var(--paper-deep)]"
+                          aria-hidden="true"
+                          tabIndex={-1}
                         >
-                          {sim.title.replace(/\u2014/g, " - ")}
+                          <img
+                            src={resolveDisciplineEditorialImage(
+                              sim.subtitle || sim.title,
+                              sim.entityId
+                            )}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => {
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = fallbackLabImageBySeed(sim.entityId);
+                            }}
+                            className="h-full w-full object-cover"
+                          />
                         </a>
-                        {sim.subtitle && (
-                          <p className="mt-1 text-xs text-[var(--ink-soft)]">
-                            {sim.subtitle.replace(/\u2014/g, " - ")}
-                          </p>
-                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+                              RX-{String(sim.entityId).padStart(4, "0")}
+                            </span>
+                            <span className="rounded-full border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_10%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+                              {Math.round(sim.matchPercent)}% match
+                            </span>
+                          </div>
+                          <a
+                            href={sim.route || `#/research/${sim.entityId}`}
+                            className="serif mt-1.5 block text-lg font-medium leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                          >
+                            {sim.title.replace(/\u2014/g, " - ")}
+                          </a>
+                          {sim.subtitle && (
+                            <p className="mt-1 text-xs text-[var(--ink-soft)]">
+                              {sim.subtitle.replace(/\u2014/g, " - ")}
+                            </p>
+                          )}
+                        </div>
                       </div>
                       {sim.sharedConcepts && sim.sharedConcepts.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 border-t border-[var(--rule)] pt-3">

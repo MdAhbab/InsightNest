@@ -6,12 +6,12 @@ import {
   BookOpen,
   Check,
   Coins,
+  Compass,
   FileText,
   Filter,
   GraduationCap,
   Plus,
   Search,
-  Sparkles,
   Users,
 } from "lucide-react";
 import { ApiError, apiGet, type PageResponse } from "../api/client";
@@ -30,6 +30,11 @@ import {
   PillButton,
   PillLink,
 } from "../components/DesignPrimitives";
+import {
+  EDITORIAL_GALLERY,
+  fallbackLabImageBySeed,
+  resolveDisciplineEditorialImage,
+} from "../components/EditorialMedia";
 import { PageIntro } from "../components/PageIntro";
 import { useToast } from "../components/Toast";
 import { useSavedItems } from "../hooks/useSavedItems";
@@ -240,7 +245,7 @@ export default function Research() {
           <div className="flex flex-wrap items-center gap-2.5">
             <PillLink href="#/research/matchmaker" variant="accent">
               <span className="inline-flex items-center gap-1.5">
-                <Sparkles className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                <Compass className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                 Match my profile
               </span>
             </PillLink>
@@ -343,8 +348,24 @@ export default function Research() {
             </BezelCard>
 
             <BezelCard innerClassName="p-5">
-              <BookOpen className="h-5 w-5 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
-              <h2 className="mt-3 !text-base !font-bold text-[var(--ink)]">Prepare before reaching out</h2>
+              <div className="mb-3.5 aspect-[21/9] overflow-hidden rounded-[12px] border border-[var(--rule)] bg-[var(--paper-deep)]">
+                <img
+                  src={EDITORIAL_GALLERY.supervision}
+                  alt="Faculty advisor discussing research papers with graduate collaborator"
+                  loading="lazy"
+                  decoding="async"
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = fallbackLabImageBySeed("supervision");
+                  }}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+              <div className="flex items-center gap-2 text-[var(--oxford)]">
+                <BookOpen className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span className="font-mono text-[11px] font-semibold">Faculty preparation</span>
+              </div>
+              <h2 className="mt-1.5 !text-base !font-bold text-[var(--ink)]">Prepare before reaching out</h2>
               <p className="mt-1.5 !text-xs !leading-relaxed text-[var(--ink-soft)]">
                 Read each supervisor&apos;s uploaded works to unlock direct messaging and practice with the Interview Simulator.
               </p>
@@ -700,20 +721,54 @@ function ProjectCard({
     )
   ).slice(0, 4);
 
+  const labPhotoSrc = resolveDisciplineEditorialImage(
+    r.field || r.title,
+    r.id,
+    r.imageUrl
+  );
+
   return (
-    <article className="h-full">
+    <article className="group h-full">
       <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col p-5 sm:p-6">
-        {/* Top Provenance Row: Mono RX code + Openings Pill + Bookmark */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="rounded-md border border-[var(--rule)] bg-[var(--paper-deep)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+        {/* Documentary Laboratory Photography Plate */}
+        <a
+          href={`#/research/${r.id}`}
+          className="relative mb-4 block aspect-[16/9] overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)]"
+          aria-label={`Inspect laboratory opening ${r.title}`}
+        >
+          <img
+            src={labPhotoSrc}
+            alt={`${r.title} at ${r.institution ?? r.lab ?? "the research laboratory"}`}
+            loading="lazy"
+            decoding="async"
+            onError={(e) => {
+              e.currentTarget.onerror = null;
+              e.currentTarget.src = fallbackLabImageBySeed(r.id);
+            }}
+            className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.02]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/68 via-black/22 to-transparent px-3 py-2"
+          >
+            <span className="font-mono text-[11px] font-semibold text-white/95 tabular-nums">
               {refCode}
             </span>
             {r.field && (
-              <span className="truncate text-xs font-medium text-[var(--ink-soft)]">
+              <span className="truncate font-mono text-[11px] text-white/88">
                 {r.field}
               </span>
             )}
+          </div>
+        </a>
+
+        {/* Top Provenance Row: Institution/Lab + Openings Pill + Bookmark */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <InstitutionTag
+              name={r.institution ?? r.lab ?? "Research Laboratory"}
+              subtitle={r.institution && r.lab ? r.lab : undefined}
+            />
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -755,16 +810,8 @@ function ProjectCard({
           </div>
         </div>
 
-        {/* Institution & Lab Badge */}
-        <div className="mt-3.5">
-          <InstitutionTag
-            name={r.institution ?? r.lab ?? "Research Laboratory"}
-            subtitle={r.institution && r.lab ? r.lab : undefined}
-          />
-        </div>
-
         {/* Title */}
-        <h2 className="mt-3.5 !text-lg !font-bold !leading-snug text-[var(--ink)]">
+        <h2 className="mt-3 !text-lg !font-bold !leading-snug text-[var(--ink)]">
           <a
             href={`#/research/${r.id}`}
             className="transition-colors hover:text-[var(--oxford)]"

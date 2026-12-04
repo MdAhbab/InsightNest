@@ -8,7 +8,6 @@ import {
   Lock,
   Quote,
   Search,
-  Sparkles,
   Upload,
   X,
 } from "lucide-react";
@@ -28,6 +27,10 @@ import {
   PillButton,
   PillLink,
 } from "../components/DesignPrimitives";
+import {
+  EDITORIAL_GALLERY,
+  fallbackCampusImageBySeed,
+} from "../components/EditorialMedia";
 import {
   resourcesList,
   resourcesUpload,
@@ -296,6 +299,47 @@ export default function Resources() {
       />
 
       <section className="mx-auto max-w-[1280px] px-5 sm:px-8">
+        {/* Documentary Open Academic Archive Banner */}
+        <BezelCard className="mb-6" innerClassName="surface-academic-aura p-5 sm:p-6">
+          <div className="grid grid-cols-1 items-center gap-5 lg:grid-cols-12">
+            <div className="min-w-0 space-y-2 lg:col-span-8">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)]">
+                <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Curated Monographs, Datasets &amp; Replication Guides</span>
+              </div>
+              <h2 className="serif text-lg font-medium text-[var(--ink)] sm:text-xl">
+                Primary scholarly sources with inline preview and ready-to-cite BibTeX &amp; RIS
+              </h2>
+              <p className="max-w-[62ch] text-sm leading-relaxed text-[var(--ink-soft)]">
+                Inspect PDF manuscripts, tabular CSV datasets, and Markdown lab guides directly in the browser, or query the Archive Librarian with numbered <code className="font-mono text-xs">[n]</code> source citations.
+              </p>
+            </div>
+            <div className="lg:col-span-4">
+              <div className="relative aspect-[21/9] overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)] lg:aspect-[16/9]">
+                <img
+                  src={EDITORIAL_GALLERY.archive}
+                  alt="University research library archive stacks and reading room"
+                  loading="lazy"
+                  decoding="async"
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = fallbackCampusImageBySeed("academic-archive");
+                  }}
+                  className="h-full w-full object-cover"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/68 via-black/22 to-transparent px-3.5 py-2"
+                >
+                  <span className="font-mono text-[11px] font-medium text-white/92 tabular-nums">
+                    Inline PDF &amp; CSV reader · .bib / .ris export
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </BezelCard>
+
         {/* Search & Action Bar */}
         <BezelCard className="mb-8" innerClassName="p-4 sm:p-5">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -324,7 +368,7 @@ export default function Resources() {
             <div className="flex flex-wrap items-center gap-2.5">
               <PillLink href="#/resources/librarian" variant="ghost">
                 <span className="inline-flex items-center gap-1.5">
-                  <Sparkles className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+                  <BookOpen className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
                   Ask Librarian
                 </span>
               </PillLink>
@@ -438,15 +482,20 @@ export default function Resources() {
               return (
                 <BezelCard key={r.id} interactive innerClassName="flex h-full flex-col p-6">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--paper-deep)] px-3 py-1 font-mono text-[11px] font-semibold text-[var(--oxford)]">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[var(--oxford)]">
                         <FileText className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                         {r.resourceType ?? "PAPER"}
                       </span>
                       {r.field && (
-                        <span className="rounded-full border border-[var(--rule)] bg-[var(--paper)] px-2.5 py-0.5 text-xs text-[var(--ink-soft)]">
-                          {r.field}
-                        </span>
+                        <>
+                          <span className="text-[var(--ink-faint)]" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="text-xs font-medium text-[var(--ink-soft)]">
+                            {r.field}
+                          </span>
+                        </>
                       )}
                     </div>
 

@@ -26,6 +26,10 @@ import {
   PillButton,
   PillLink,
 } from "../components/DesignPrimitives";
+import {
+  EDITORIAL_GALLERY,
+  fallbackCampusImageBySeed,
+} from "../components/EditorialMedia";
 import { useToast } from "../components/Toast";
 import { useSavedItems } from "../hooks/useSavedItems";
 import { useSession } from "../providers/SessionProvider";
@@ -179,9 +183,50 @@ export default function Webinars() {
       )}
 
       {!loading && !error && (
-        <section className="mx-auto max-w-[1280px] px-5 pb-24 sm:px-8">
+        <section className="mx-auto max-w-[1280px] px-5 pb-24 sm:px-8 space-y-8">
+          {/* Documentary Colloquium Banner */}
+          <BezelCard innerClassName="surface-academic-aura p-5 sm:p-6">
+            <div className="grid grid-cols-1 items-center gap-5 lg:grid-cols-12">
+              <div className="min-w-0 space-y-2 lg:col-span-8">
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)]">
+                  <Calendar className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Academic Colloquia &amp; Admissions Briefings</span>
+                </div>
+                <h2 className="serif text-lg font-medium text-[var(--ink)] sm:text-xl">
+                  Direct floor Q&amp;A with faculty chairs, grant trustees, and admissions desks
+                </h2>
+                <p className="max-w-[62ch] text-sm leading-relaxed text-[var(--ink-soft)]">
+                  Every scheduled briefing includes explicit UTC start-end windows, one-click RFC-5545 <code className="font-mono text-xs">.ics</code> calendar export, and pre-session inbox questions for the chair.
+                </p>
+              </div>
+              <div className="lg:col-span-4">
+                <div className="relative aspect-[21/9] overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)] lg:aspect-[16/9]">
+                  <img
+                    src={EDITORIAL_GALLERY.colloquium}
+                    alt="University seminar room hosting an academic colloquium and research briefing"
+                    loading="lazy"
+                    decoding="async"
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = fallbackCampusImageBySeed("webinars-colloquium");
+                    }}
+                    className="h-full w-full object-cover"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/68 via-black/22 to-transparent px-3.5 py-2"
+                  >
+                    <span className="font-mono text-[11px] font-medium text-white/92 tabular-nums">
+                      UTC schedules · One-click .ics invite
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </BezelCard>
+
           {/* Filter & Cross-Links Bar */}
-          <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <ScrollableTabRow ariaLabel="Webinar schedule filters">
               {(
                 [
@@ -239,8 +284,44 @@ export default function Webinars() {
                 const saved = isSaved("WEBINAR", wb.id);
                 const refCode = `WB-${String(wb.id).padStart(4, "0")}`;
 
+                const cardPhoto =
+                  wb.id % 2 === 0
+                    ? EDITORIAL_GALLERY.colloquium
+                    : EDITORIAL_GALLERY.supervision;
+
                 return (
-                  <BezelCard key={wb.id} interactive innerClassName="flex h-full flex-col p-6">
+                  <BezelCard key={wb.id} interactive innerClassName="group flex h-full flex-col p-6">
+                    <a
+                      href={`#/webinars/${wb.id}`}
+                      className="relative mb-4 block aspect-[21/9] overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)]"
+                      aria-label={`Inspect webinar ${wb.title}`}
+                    >
+                      <img
+                        src={cardPhoto}
+                        alt={`${wb.title} academic seminar`}
+                        loading="lazy"
+                        decoding="async"
+                        onError={(e) => {
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = fallbackCampusImageBySeed(wb.id);
+                        }}
+                        className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.02]"
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/68 via-black/22 to-transparent px-3.5 py-2"
+                      >
+                        <span className="font-mono text-[11px] font-semibold text-white/95 tabular-nums">
+                          {refCode}
+                        </span>
+                        {wb.speakerAffiliation && (
+                          <span className="truncate font-mono text-[11px] text-white/85">
+                            {wb.speakerAffiliation}
+                          </span>
+                        )}
+                      </div>
+                    </a>
+
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span

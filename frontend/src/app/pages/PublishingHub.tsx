@@ -75,6 +75,10 @@ import {
   ScrollableTabRow,
 } from "../components/AcademicPrimitives";
 import { BezelCard, CleanEmptyState, PillButton, PillLink } from "../components/DesignPrimitives";
+import {
+  EDITORIAL_GALLERY,
+  fallbackLabImageBySeed,
+} from "../components/EditorialMedia";
 import { useToast } from "../components/Toast";
 import { useSavedItems } from "../hooks/useSavedItems";
 import { useSession } from "../providers/SessionProvider";
@@ -1565,30 +1569,53 @@ export default function PublishingHub() {
 
   return (
     <main id="main-content" className="min-w-0 pb-28">
-      {/* Compact Scholarly Studio Masthead (keeps Stage 1 intake 100% above the 800px fold) */}
+      {/* Compact Scholarly Studio Masthead with Documentary Publishing Desk Plate */}
       <section className="mx-auto max-w-[1280px] px-5 pt-24 pb-4 sm:px-8 sm:pt-26">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="min-w-0">
+        <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-12">
+          <div className="min-w-0 lg:col-span-8">
             <h1 className="editorial-display text-3xl text-[var(--ink)] sm:text-[2.65rem]">
               Manuscript publishing studio
             </h1>
-            <p className="mt-1 text-sm text-[var(--ink-soft)]">
+            <p className="mt-1 max-w-[64ch] text-sm text-[var(--ink-soft)]">
               Match your draft against {directoryVenues.length || 32} indexed journals and conferences, audit readiness, and schedule submission milestones.
             </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[var(--ink-soft)]">
+              <span>Load sample draft:</span>
+              {SAMPLE_MANUSCRIPTS.map((s) => (
+                <button
+                  key={s.shortLabel}
+                  type="button"
+                  onClick={() => applySample(s)}
+                  className="rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-semibold text-[var(--oxford)] transition-colors hover:border-[var(--oxford)] hover:bg-[color-mix(in_srgb,var(--oxford)_8%,var(--paper-raised))]"
+                >
+                  {s.shortLabel}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ink-soft)]">
-            <span>Load sample draft:</span>
-            {SAMPLE_MANUSCRIPTS.map((s) => (
-              <button
-                key={s.shortLabel}
-                type="button"
-                onClick={() => applySample(s)}
-                className="rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-semibold text-[var(--oxford)] transition-colors hover:border-[var(--oxford)] hover:bg-[color-mix(in_srgb,var(--oxford)_8%,var(--paper-raised))]"
+          <div className="lg:col-span-4">
+            <div className="relative h-28 w-full overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)] sm:h-32">
+              <img
+                src={EDITORIAL_GALLERY.publishingDesk}
+                alt="Editorial desk with manuscript galley proofs, bibliography volumes, and peer-review notes"
+                loading="lazy"
+                decoding="async"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = fallbackLabImageBySeed("publishing-studio");
+                }}
+                className="h-full w-full object-cover"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/68 via-black/22 to-transparent px-3 py-1.5"
               >
-                {s.shortLabel}
-              </button>
-            ))}
+                <span className="font-mono text-[11px] font-medium text-white/92 tabular-nums">
+                  Q1 / A* venues · LaTeX, BibTeX &amp; .ics export
+                </span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1597,8 +1624,8 @@ export default function PublishingHub() {
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
-                  Active Manuscript Dossier
+                <span className="font-mono text-xs font-semibold text-[var(--oxford)]">
+                  Active manuscript dossier
                 </span>
                 <span className="font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
                   {abstractWordCount} {abstractWordCount === 1 ? "word" : "words"}
@@ -1860,8 +1887,8 @@ export default function PublishingHub() {
                       <div className="mt-3 rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)]/70 px-3.5 py-2.5 text-xs space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
-                              Multinomial Naive Bayes Discipline
+                            <span className="font-mono text-xs font-semibold text-[var(--oxford)]">
+                              Multinomial Naive Bayes discipline
                             </span>
                             {nbClassification ? (
                               <span className="rounded-full border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[var(--paper-raised)] px-2.5 py-0.5 font-semibold text-[var(--ink)]">
@@ -2222,9 +2249,9 @@ export default function PublishingHub() {
               <div className="surface-academic-aura rounded-[22px] border border-[var(--rule-strong)] p-5">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                   <div className="space-y-1.5">
-                    <div className="flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                    <div className="flex items-center gap-2 font-mono text-xs font-semibold text-[var(--oxford)]">
                       <GitBranch className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                      <span>Active Cascade Strategy</span>
+                      <span>Active cascade strategy</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-sm text-[var(--ink)]">
                       <span className="rounded-full bg-[color-mix(in_srgb,var(--moss)_14%,var(--paper-raised))] px-2.5 py-0.5 text-xs font-semibold text-[var(--moss)]">
@@ -2310,7 +2337,7 @@ export default function PublishingHub() {
                   <table className="w-full min-w-[680px] border-collapse text-left text-xs sm:text-sm">
                     <thead>
                       <tr className="border-b border-[var(--rule-strong)] bg-[var(--paper-deep)]">
-                        <th className="sticky left-0 z-10 w-[168px] min-w-[152px] border-r border-[var(--rule)] bg-[var(--paper-deep)] px-4 py-4 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+                        <th className="sticky left-0 z-10 w-[168px] min-w-[152px] border-r border-[var(--rule)] bg-[var(--paper-deep)] px-4 py-4 font-mono text-xs font-semibold text-[var(--ink-faint)]">
                           Criterion
                         </th>
                         {shortlistedVenues.map((v) => {
@@ -2590,8 +2617,8 @@ export default function PublishingHub() {
               {/* Telemetry 1: Word Budget */}
               <BezelCard innerClassName="p-4 sm:p-5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
-                    Word Budget &amp; Cadence
+                  <span className="font-mono text-xs font-semibold text-[var(--ink-faint)]">
+                    Word budget &amp; cadence
                   </span>
                   <span
                     className="rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold"
@@ -2638,8 +2665,8 @@ export default function PublishingHub() {
               {/* Telemetry 2: 5-Part IMRaD Structure */}
               <BezelCard innerClassName="p-4 sm:p-5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
-                    5-Part IMRaD Check
+                  <span className="font-mono text-xs font-semibold text-[var(--ink-faint)]">
+                    5-part IMRaD check
                   </span>
                   <span className="font-mono text-xs font-semibold tabular-nums text-[var(--ink)]">
                     {readiness.structure.filter((s) => s.present).length}/5 present
@@ -2676,8 +2703,8 @@ export default function PublishingHub() {
               {/* Telemetry 3: Double-Blind Self-Citation Check */}
               <BezelCard innerClassName="p-4 sm:p-5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
-                    Double-Blind Scan
+                  <span className="font-mono text-xs font-semibold text-[var(--ink-faint)]">
+                    Double-blind scan
                   </span>
                   <span className="font-mono text-[11px] text-[var(--ink-soft)]">
                     {activeTargetVenue?.reviewModel || "General check"}
@@ -3099,9 +3126,9 @@ export default function PublishingHub() {
             <BezelCard innerClassName="p-5 sm:p-7 space-y-5">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div>
-                  <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                  <div className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[var(--oxford)]">
                     <Table className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    <span>Revision Studio · Reviewer Point-by-Point Rebuttal Matrix</span>
+                    <span>Revision studio · Point-by-point rebuttal</span>
                   </div>
                   <h2 className="serif mt-1 text-xl font-medium text-[var(--ink)] sm:text-2xl">
                     Reviewer Point-by-Point Rebuttal Matrix
@@ -3274,11 +3301,11 @@ export default function PublishingHub() {
                   <div className="ledger-scroll overflow-x-auto rounded-2xl border border-[var(--rule)] bg-[var(--paper)]">
                     <table className="w-full min-w-[680px] border-collapse text-left text-xs">
                       <thead>
-                        <tr className="border-b border-[var(--rule-strong)] bg-[var(--paper-deep)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-soft)]">
+                        <tr className="border-b border-[var(--rule-strong)] bg-[var(--paper-deep)] text-xs font-semibold text-[var(--ink-soft)]">
                           <th className="w-[104px] px-4 py-3">Point</th>
-                          <th className="px-4 py-3">Reviewer Concern</th>
-                          <th className="px-4 py-3">Diplomatic Author Response</th>
-                          <th className="px-4 py-3">Manuscript Action</th>
+                          <th className="px-4 py-3">Reviewer concern</th>
+                          <th className="px-4 py-3">Diplomatic author response</th>
+                          <th className="px-4 py-3">Manuscript action</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--rule)]">
@@ -3597,8 +3624,8 @@ export default function PublishingHub() {
             <DSection title="Formatting, template & waivers" index="03">
               <div className="space-y-3 text-xs sm:text-sm text-[var(--ink-soft)]">
                 <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper)] p-3.5">
-                  <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
-                    Page / Word Cap &amp; LaTeX Template
+                  <div className="font-mono text-xs font-semibold text-[var(--ink-faint)]">
+                    Page / word cap &amp; LaTeX template
                   </div>
                   <div className="mt-1 font-semibold text-[var(--ink)]">
                     {inspectedVenue.pageOrWordLimit || "Check official author instructions"}
@@ -3616,8 +3643,8 @@ export default function PublishingHub() {
                 </div>
 
                 <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper)] p-3.5">
-                  <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
-                    Fee &amp; Waiver Policy
+                  <div className="font-mono text-xs font-semibold text-[var(--ink-faint)]">
+                    Fee &amp; waiver policy
                   </div>
                   <div className="mt-1 font-semibold text-[var(--ink)]">
                     {formatAuthorCost(inspectedVenue).label}
@@ -3793,7 +3820,7 @@ function ScholarlyVenueCard({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="rounded-full bg-[var(--paper-deep)] px-2 py-0.5 font-mono text-[10.5px] font-semibold uppercase tracking-wide text-[var(--ink-soft)]">
+              <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--ink-soft)]">
                 {venue.venueType === "CONFERENCE" ? "Conference" : "Journal"}
               </span>
               {venue.quartileOrTier && <QuartileBadge tier={venue.quartileOrTier} />}
@@ -4297,8 +4324,8 @@ function SubmissionRoadmapCard({
         {/* 7-Stage Pipeline Status Stepper */}
         <div>
           <div className="mb-2 flex items-center justify-between gap-2 text-xs">
-            <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
-              7-Stage Publication Pipeline
+            <span className="font-mono text-xs font-semibold text-[var(--ink-faint)]">
+              7-stage publication pipeline
             </span>
             <span className="font-mono text-xs font-semibold text-[var(--oxford)]">
               {PIPELINE_STAGES.find((s) => s.id === plan.status)?.label ?? plan.status}
@@ -4336,8 +4363,8 @@ function SubmissionRoadmapCard({
 
         {/* 3 Real Researcher Exports Strip */}
         <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)]/55 px-3.5 py-2.5">
-          <span className="mr-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
-            Researcher Exports
+          <span className="mr-1 font-mono text-xs font-semibold text-[var(--ink-faint)]">
+            Researcher exports
           </span>
           <button
             type="button"

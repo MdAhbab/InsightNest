@@ -55,6 +55,10 @@ import {
   PillLink,
 } from "../components/DesignPrimitives";
 import { DetailShell } from "../components/DetailShell";
+import {
+  fallbackLabImageBySeed,
+  resolveDisciplineEditorialImage,
+} from "../components/EditorialMedia";
 import { useToast } from "../components/Toast";
 import { useSavedItems } from "../hooks/useSavedItems";
 import { useSession } from "../providers/SessionProvider";
@@ -552,7 +556,36 @@ export default function FundingDetail() {
         title={campaign.title}
         lede={campaign.tagline ?? undefined}
         hero={
-          <div className="space-y-3">
+          <div className="space-y-4">
+            {/* Documentary Laboratory & Field Overview Plate */}
+            <figure className="relative aspect-[21/9] max-h-[280px] w-full overflow-hidden rounded-[16px] border border-[var(--rule)] bg-[var(--paper-deep)]">
+              <img
+                src={resolveDisciplineEditorialImage(
+                  campaign.field || campaign.title,
+                  campaign.id,
+                  campaign.imageUrl
+                )}
+                alt={`${campaign.title} at ${campaign.institution ?? "the host laboratory"}`}
+                loading="lazy"
+                decoding="async"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = fallbackLabImageBySeed(campaign.id);
+                }}
+                className="h-full w-full object-cover"
+              />
+              <figcaption className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-between gap-2 bg-gradient-to-t from-black/72 via-black/28 to-transparent px-4 py-2.5 font-mono text-[11px] text-white/92 tabular-nums">
+                <span className="truncate">
+                  {`GR-${String(campaign.id).padStart(4, "0")}`}
+                  {campaign.institution ? ` · ${campaign.institution}` : ""}
+                  {campaign.lab ? ` · ${campaign.lab}` : ""}
+                </span>
+                <span className="shrink-0 text-white/85">
+                  0% platform fee · 100% direct lab allocation
+                </span>
+              </figcaption>
+            </figure>
+
             {/* Above-the-fold Academic Provenance Strip */}
             <AcademicMetaStrip
               items={[
@@ -578,42 +611,12 @@ export default function FundingDetail() {
                       },
                     ]
                   : []),
+                {
+                  label: "Governance",
+                  value: `${ethicsDisclosed ? "IRB Disclosed" : "IRB Pending"} · ${dataIpTerms}`,
+                },
               ]}
             />
-
-            {/* Governance & Openness Strip */}
-            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)] px-4 py-2.5 text-xs">
-              <span
-                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-semibold"
-                style={
-                  ethicsDisclosed
-                    ? {
-                        background: "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
-                        color: "var(--moss)",
-                      }
-                    : {
-                        background: "var(--paper-raised)",
-                        color: "var(--ink-soft)",
-                      }
-                }
-              >
-                <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                {ethicsDisclosed ? "IRB / Ethics Disclosed" : "IRB / Ethics Pending"}
-              </span>
-
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-2.5 py-0.5 font-medium text-[var(--ink)]">
-                {campaign.ndaRequiredForDeepDetails ? (
-                  <Lock className="h-3 w-3 text-[var(--oxford)] shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                ) : (
-                  <CheckCircle2 className="h-3 w-3 text-[var(--oxford)] shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                )}
-                <span>Data &amp; IP Terms: {dataIpTerms}</span>
-              </span>
-
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--moss)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--moss)_9%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--moss)] tabular-nums">
-                0% Platform Fee · 100% Direct Lab Allocation
-              </span>
-            </div>
           </div>
         }
         body={
@@ -769,8 +772,8 @@ export default function FundingDetail() {
               <BezelCard innerClassName="p-6 sm:p-7 space-y-5">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
-                      Grant Due-Diligence &amp; Milestone Auditor
+                    <div className="font-mono text-xs font-semibold text-[var(--oxford)]">
+                      Grant due-diligence &amp; milestone auditor
                     </div>
                     <h2 className="serif mt-1 text-lg font-medium text-[var(--ink)] sm:text-xl">
                       Technical verifiability, budget efficiency &amp; tranche risks
@@ -1523,26 +1526,49 @@ export default function FundingDetail() {
                       interactive
                       innerClassName="flex h-full flex-col justify-between gap-3 p-5"
                     >
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-[var(--ink-faint)]">
-                            Research Grant
-                          </span>
-                          <span className="rounded-full border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_10%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
-                            {Math.round(sim.matchPercent)}% match
-                          </span>
-                        </div>
+                      <div className="flex items-start gap-3.5">
                         <a
                           href={sim.route || `#/funding/${sim.entityId}`}
-                          className="serif mt-2 block text-lg font-medium leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                          className="h-14 w-20 shrink-0 overflow-hidden rounded-[10px] border border-[var(--rule)] bg-[var(--paper-deep)]"
+                          aria-hidden="true"
+                          tabIndex={-1}
                         >
-                          {sim.title.replace(/\u2014/g, " - ")}
+                          <img
+                            src={resolveDisciplineEditorialImage(
+                              sim.subtitle || sim.title,
+                              sim.entityId
+                            )}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => {
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = fallbackLabImageBySeed(sim.entityId);
+                            }}
+                            className="h-full w-full object-cover"
+                          />
                         </a>
-                        {sim.subtitle && (
-                          <p className="mt-1 text-xs text-[var(--ink-soft)]">
-                            {sim.subtitle.replace(/\u2014/g, " - ")}
-                          </p>
-                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] font-medium text-[var(--ink-faint)] tabular-nums">
+                              GR-{String(sim.entityId).padStart(4, "0")}
+                            </span>
+                            <span className="rounded-full border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_10%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+                              {Math.round(sim.matchPercent)}% match
+                            </span>
+                          </div>
+                          <a
+                            href={sim.route || `#/funding/${sim.entityId}`}
+                            className="serif mt-1.5 block text-lg font-medium leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                          >
+                            {sim.title.replace(/\u2014/g, " - ")}
+                          </a>
+                          {sim.subtitle && (
+                            <p className="mt-1 text-xs text-[var(--ink-soft)]">
+                              {sim.subtitle.replace(/\u2014/g, " - ")}
+                            </p>
+                          )}
+                        </div>
                       </div>
                       {sim.sharedConcepts && sim.sharedConcepts.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 border-t border-[var(--rule)] pt-3">
@@ -2173,7 +2199,7 @@ export default function FundingDetail() {
                 <div className="rounded-2xl border-2 border-double border-[var(--rule-strong)] p-6 sm:p-8 space-y-6">
                   <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--rule)] pb-5">
                     <div>
-                      <div className="font-mono text-[11px] font-semibold uppercase tracking-widest text-[var(--oxford)]">
+                      <div className="font-mono text-xs font-semibold text-[var(--oxford)]">
                         InsightNest Science Philanthropy Registry
                       </div>
                       <h3 className="editorial-display mt-2 text-2xl sm:text-3xl text-[var(--ink)]">
