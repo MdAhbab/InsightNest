@@ -2,6 +2,7 @@ package com.insightnest.resource;
 
 import com.insightnest.common.Specs;
 import com.insightnest.common.events.AuditEvent;
+import com.insightnest.config.SecurityUrlAndFileValidator;
 import com.insightnest.config.StorageProperties;
 import com.insightnest.exception.ApiException;
 import com.insightnest.user.Role;
@@ -99,15 +100,22 @@ public class LibraryResourceService {
             throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "Uploaded file exceeds the 20 MB limit");
         }
 
-        String originalName = StringUtils.cleanPath(file.getOriginalFilename() == null ? "resource" : file.getOriginalFilename());
+        String originalName = SecurityUrlAndFileValidator.sanitizeAndValidateFileName(
+                file.getOriginalFilename(),
+                "resource",
+                ALLOWED_EXTENSIONS,
+                "Allowed file types: PDF, DOC, DOCX, PPT, PPTX, CSV, JSON, ZIP, TXT, MD"
+        );
         String extension = StringUtils.getFilenameExtension(originalName);
-        if (extension == null || !ALLOWED_EXTENSIONS.contains(extension.toLowerCase(Locale.ROOT))) {
-            throw new ApiException(HttpStatus.BAD_REQUEST,
-                    "Allowed file types: PDF, DOC, DOCX, PPT, PPTX, CSV, JSON, ZIP, TXT, MD");
-        }
+        SecurityUrlAndFileValidator.validateUploadedFileMagicBytes(file, extension);
 
         String storedName = UUID.randomUUID() + "-" + originalName;
-        Path storageRoot = Paths.get(storageProperties.getPath()).toAbsolutePath().normalize();
+        String baseStoragePath = (storageProperties == null
+                || storageProperties.getPath() == null
+                || storageProperties.getPath().isBlank())
+                ? "storage"
+                : storageProperties.getPath();
+        Path storageRoot = Paths.get(baseStoragePath).toAbsolutePath().normalize();
         try {
             Files.createDirectories(storageRoot);
             Path destination = storageRoot.resolve(storedName).normalize();
@@ -168,14 +176,16 @@ public class LibraryResourceService {
         if (!resource.isPublicAccess() && !isAuthenticated()) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Login required to download this resource");
         }
+        SecurityUrlAndFileValidator.applyNosniffToCurrentResponse();
         return resource;
     }
 
     public Resource loadFile(LibraryResource resource) {
         try {
-            Path path = Paths.get(resource.getFilePath());
+            SecurityUrlAndFileValidator.applyNosniffToCurrentResponse();
+            Path path = SecurityUrlAndFileValidator.validateStoredPath(resource.getFilePath());
             Resource file = new UrlResource(path.toUri());
-            if (!file.exists()) {
+            if (!file.exists() || !file.isReadable()) {
                 throw new ApiException(HttpStatus.NOT_FOUND, "File not found");
             }
             return file;

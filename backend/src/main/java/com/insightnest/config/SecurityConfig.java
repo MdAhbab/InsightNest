@@ -3,6 +3,7 @@ package com.insightnest.config;
 import com.insightnest.user.UserDetailsServiceImpl;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -10,6 +11,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -18,25 +20,39 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
+import org.springframework.security.web.header.writers.StaticHeadersWriter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 
 @Configuration
 @EnableMethodSecurity
 public class SecurityConfig {
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final ApiAbuseGuardFilter apiAbuseGuardFilter;
     private final UserDetailsServiceImpl userDetailsService;
     private final List<String> allowedOrigins;
 
     public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter,
                           UserDetailsServiceImpl userDetailsService,
+                          List<String> allowedOrigins) {
+        this(jwtAuthenticationFilter, new ApiAbuseGuardFilter(), userDetailsService, allowedOrigins);
+    }
+
+    @Autowired
+    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter,
+                          ApiAbuseGuardFilter apiAbuseGuardFilter,
+                          UserDetailsServiceImpl userDetailsService,
                           @Value("${app.cors.allowed-origins:http://localhost:5173}") List<String> allowedOrigins) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.apiAbuseGuardFilter = apiAbuseGuardFilter != null ? apiAbuseGuardFilter : new ApiAbuseGuardFilter();
         this.userDetailsService = userDetailsService;
         this.allowedOrigins = allowedOrigins;
     }
@@ -46,6 +62,13 @@ public class SecurityConfig {
         http
                 .csrf(csrf -> csrf.disable())
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
+                .headers(headers -> headers
+                        .contentTypeOptions(Customizer.withDefaults())
+                        .frameOptions(frame -> frame.sameOrigin())
+                        .referrerPolicy(referrer -> referrer
+                                .policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN))
+                        .addHeaderWriter(new StaticHeadersWriter(
+                                "Permissions-Policy", "geolocation=(), microphone=(), camera=()")))
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/v1/auth/**", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
@@ -87,6 +110,7 @@ public class SecurityConfig {
                                 writeError(request, response, HttpServletResponse.SC_FORBIDDEN,
                                         "Forbidden", "You do not have permission to perform this action")))
                 .authenticationProvider(authenticationProvider())
+                .addFilterBefore(apiAbuseGuardFilter, JwtAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
@@ -94,11 +118,13 @@ public class SecurityConfig {
 
     private void writeError(HttpServletRequest request, HttpServletResponse response,
                             int status, String error, String message) throws IOException {
+        ApiAbuseGuardFilter.applyBaselineSecurityHeaders(response);
         response.setStatus(status);
         response.setContentType("application/json");
         response.getWriter().write("{\"timestamp\":\"" + Instant.now() + "\",\"status\":" + status
-                + ",\"error\":\"" + error + "\",\"message\":\"" + message
-                + "\",\"path\":\"" + request.getRequestURI() + "\"}");
+                + ",\"error\":\"" + ApiAbuseGuardFilter.escapeJson(error)
+                + "\",\"message\":\"" + ApiAbuseGuardFilter.escapeJson(message)
+                + "\",\"path\":\"" + ApiAbuseGuardFilter.escapeJson(request.getRequestURI()) + "\"}");
     }
 
     @Bean
@@ -122,9 +148,20 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(allowedOrigins);
+        List<String> originPatterns = (allowedOrigins == null ? List.<String>of() : allowedOrigins).stream()
+                .filter(Objects::nonNull)
+                .flatMap(entry -> Arrays.stream(entry.split(",")))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .toList();
+        if (originPatterns.isEmpty()) {
+            originPatterns = List.of("http://localhost:5173", "http://127.0.0.1:5173");
+        }
+        configuration.setAllowedOriginPatterns(originPatterns);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("*") );
+        configuration.setAllowedHeaders(List.of("*"));
+        configuration.setExposedHeaders(List.of("Content-Disposition", "Retry-After"));
         configuration.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

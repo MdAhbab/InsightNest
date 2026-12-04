@@ -1,6 +1,7 @@
 package com.insightnest.profile;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.insightnest.config.SecurityUrlAndFileValidator;
 import com.insightnest.exception.ApiException;
 import com.insightnest.profile.dto.FacultyAvailabilityRequest;
 import com.insightnest.profile.dto.FacultyProfileRequest;
@@ -129,7 +130,10 @@ public class ProfileService {
         if (request.getPublications() != null) profile.setPublications(request.getPublications());
         if (request.getHobbies() != null) profile.setHobbies(request.getHobbies());
         if (request.getNationality() != null) profile.setNationality(request.getNationality());
-        if (request.getSocialLinks() != null) profile.setSocialLinks(request.getSocialLinks());
+        if (request.getSocialLinks() != null) {
+            SecurityUrlAndFileValidator.assertNoDangerousUriScheme(request.getSocialLinks(), "socialLinks");
+            profile.setSocialLinks(request.getSocialLinks());
+        }
         if (request.getBio() != null) profile.setBio(request.getBio());
         return learnerProfileRepository.save(profile);
     }
@@ -148,8 +152,12 @@ public class ProfileService {
         if (request.getExpertise() != null) profile.setExpertise(request.getExpertise());
         if (request.getResearchInterests() != null) profile.setResearchInterests(request.getResearchInterests());
         if (request.getDepartment() != null) profile.setDepartment(request.getDepartment());
-        if (request.getWebsite() != null) profile.setWebsite(request.getWebsite());
-        if (request.getLinkedIn() != null) profile.setLinkedIn(request.getLinkedIn());
+        if (request.getWebsite() != null) {
+            profile.setWebsite(SecurityUrlAndFileValidator.sanitizeExternalUrl(request.getWebsite(), "website"));
+        }
+        if (request.getLinkedIn() != null) {
+            profile.setLinkedIn(SecurityUrlAndFileValidator.sanitizeExternalUrl(request.getLinkedIn(), "linkedIn"));
+        }
         if (request.getTaughtCourses() != null) profile.setTaughtCourses(request.getTaughtCourses());
         if (request.getPublications() != null) profile.setPublications(request.getPublications());
         if (request.getBio() != null) profile.setBio(request.getBio());
@@ -166,10 +174,22 @@ public class ProfileService {
         if (patch.getInstitution() != null) profile.setInstitution(blankToNull(patch.getInstitution()));
         if (patch.getDepartment() != null) profile.setDepartment(blankToNull(patch.getDepartment()));
         if (patch.getOrcidId() != null) profile.setOrcidId(normalizeAndValidateOrcid(patch.getOrcidId()));
-        if (patch.getGoogleScholarUrl() != null) profile.setGoogleScholarUrl(blankToNull(patch.getGoogleScholarUrl()));
-        if (patch.getGithubUrl() != null) profile.setGithubUrl(blankToNull(patch.getGithubUrl()));
-        if (patch.getWebsiteUrl() != null) profile.setWebsiteUrl(blankToNull(patch.getWebsiteUrl()));
-        if (patch.getLinkedInUrl() != null) profile.setLinkedInUrl(blankToNull(patch.getLinkedInUrl()));
+        if (patch.getGoogleScholarUrl() != null) {
+            profile.setGoogleScholarUrl(SecurityUrlAndFileValidator.sanitizeExternalUrl(
+                    patch.getGoogleScholarUrl(), "googleScholarUrl"));
+        }
+        if (patch.getGithubUrl() != null) {
+            profile.setGithubUrl(SecurityUrlAndFileValidator.sanitizeExternalUrl(
+                    patch.getGithubUrl(), "githubUrl"));
+        }
+        if (patch.getWebsiteUrl() != null) {
+            profile.setWebsiteUrl(SecurityUrlAndFileValidator.sanitizeExternalUrl(
+                    patch.getWebsiteUrl(), "websiteUrl"));
+        }
+        if (patch.getLinkedInUrl() != null) {
+            profile.setLinkedInUrl(SecurityUrlAndFileValidator.sanitizeExternalUrl(
+                    patch.getLinkedInUrl(), "linkedInUrl"));
+        }
         if (patch.getAcceptingStudents() != null) profile.setAcceptingStudents(patch.getAcceptingStudents());
         if (patch.getIntakeNote() != null) profile.setIntakeNote(blankToNull(patch.getIntakeNote()));
         if (patch.getOfficeHours() != null) profile.setOfficeHours(blankToNull(patch.getOfficeHours()));

@@ -2,6 +2,7 @@ package com.insightnest.faculty;
 
 import com.insightnest.agent.llm.GeminiChatModel;
 import com.insightnest.common.events.AuditEvent;
+import com.insightnest.config.SecurityUrlAndFileValidator;
 import com.insightnest.config.StorageProperties;
 import com.insightnest.exception.ApiException;
 import com.insightnest.faculty.dto.CreateFacultyMaterialRequest;
@@ -288,7 +289,8 @@ public class FacultyMaterialService {
                 material.setContentText(request.getContentText().trim());
             }
             if (request.getExternalUrl() != null) {
-                material.setExternalUrl(trimToNull(request.getExternalUrl()));
+                material.setExternalUrl(SecurityUrlAndFileValidator.sanitizeExternalUrl(
+                        request.getExternalUrl(), "externalUrl"));
             }
             if (request.getDoi() != null) {
                 String normalizedDoi = FacultyMaterialOutlineUtil.normalizeDoi(request.getDoi(), material.getExternalUrl());
@@ -341,7 +343,8 @@ public class FacultyMaterialService {
                 : request.getSummary().trim();
         material.setContentText(resolvedContent);
 
-        String externalUrl = trimToNull(request.getExternalUrl());
+        String externalUrl = SecurityUrlAndFileValidator.sanitizeExternalUrl(
+                request.getExternalUrl(), "externalUrl");
         String normalizedDoi = FacultyMaterialOutlineUtil.normalizeDoi(request.getDoi(), externalUrl);
         if (normalizedDoi == null && request.getDoi() != null && !request.getDoi().isBlank()) {
             normalizedDoi = request.getDoi().trim();
@@ -427,6 +430,8 @@ public class FacultyMaterialService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Summary is required");
         }
 
+        String cleanedUrl = SecurityUrlAndFileValidator.sanitizeExternalUrl(externalUrl, "externalUrl");
+
         FacultyMaterialType resolvedType = materialType != null ? materialType : FacultyMaterialType.PAPER;
         String originalName = null;
         String storedFilePath = null;
@@ -437,11 +442,14 @@ public class FacultyMaterialService {
             if (file.getSize() > MAX_FILE_SIZE_BYTES) {
                 throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "Uploaded file exceeds the 20 MB limit");
             }
-            originalName = StringUtils.cleanPath(file.getOriginalFilename() == null ? "material" : file.getOriginalFilename());
+            originalName = SecurityUrlAndFileValidator.sanitizeAndValidateFileName(
+                    file.getOriginalFilename(),
+                    "material",
+                    ALLOWED_EXTENSIONS,
+                    "Allowed file types: PDF, DOC, DOCX, PPT, PPTX, TXT, MD"
+            );
             String extension = StringUtils.getFilenameExtension(originalName);
-            if (extension == null || !ALLOWED_EXTENSIONS.contains(extension.toLowerCase(Locale.ROOT))) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "Allowed file types: PDF, DOC, DOCX, PPT, PPTX, TXT, MD");
-            }
+            SecurityUrlAndFileValidator.validateUploadedFileMagicBytes(file, extension);
 
             String basePath = storageProperties.getPath() == null || storageProperties.getPath().isBlank()
                     ? "storage"
@@ -485,7 +493,6 @@ public class FacultyMaterialService {
                     : FacultyMaterialOutlineUtil.detectSectionOutline(resolvedContent, resolvedType);
         }
 
-        String cleanedUrl = trimToNull(externalUrl);
         String normalizedDoi = FacultyMaterialOutlineUtil.normalizeDoi(doi, cleanedUrl);
         if (normalizedDoi == null && doi != null && !doi.isBlank()) {
             normalizedDoi = doi.trim();
@@ -560,14 +567,19 @@ public class FacultyMaterialService {
     @Transactional(readOnly = true)
     public FacultyMaterial getDownloadableMaterial(Long id) {
         User me = userService.getCurrentUser();
+        if (me == null) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        }
         FacultyMaterial material = materialRepository.findById(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Faculty material not found"));
 
         boolean isAdmin = me.getRoles() != null && me.getRoles().contains(Role.ADMIN);
-        boolean isOwner = material.getFaculty() != null
+        boolean isOwnerFaculty = me.getRoles() != null
+                && me.getRoles().contains(Role.FACULTY)
+                && material.getFaculty() != null
                 && material.getFaculty().getId() != null
                 && material.getFaculty().getId().equals(me.getId());
-        if (!isAdmin && !isOwner) {
+        if (!isAdmin && !isOwnerFaculty) {
             throw new ApiException(
                     HttpStatus.FORBIDDEN,
                     "Full PDF files are stored privately for AI review verification. Please access the paper via its official DOI link."
@@ -577,14 +589,16 @@ public class FacultyMaterialService {
         if (material.getFilePath() == null || material.getFilePath().isBlank()) {
             throw new ApiException(HttpStatus.NOT_FOUND, "No file attachment is stored for this material");
         }
+        SecurityUrlAndFileValidator.applyNosniffToCurrentResponse();
         return material;
     }
 
     public Resource loadFile(FacultyMaterial material) {
         try {
-            Path path = Paths.get(material.getFilePath());
+            SecurityUrlAndFileValidator.applyNosniffToCurrentResponse();
+            Path path = SecurityUrlAndFileValidator.validateStoredPath(material.getFilePath());
             Resource file = new UrlResource(path.toUri());
-            if (!file.exists()) {
+            if (!file.exists() || !file.isReadable()) {
                 throw new ApiException(HttpStatus.NOT_FOUND, "Attached file not found");
             }
             return file;
