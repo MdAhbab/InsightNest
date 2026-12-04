@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { Building2, CheckCircle2, Clock, HelpCircle, Mail, ShieldCheck } from "lucide-react";
+import {
+  Building2,
+  CheckCircle2,
+  Clock,
+  HelpCircle,
+  Mail,
+  RotateCcw,
+  ShieldCheck,
+} from "lucide-react";
 import { PageIntro } from "../components/PageIntro";
 import { BezelCard, PillButton, PillLink } from "../components/DesignPrimitives";
 import { ScrollableTabRow } from "../components/AcademicPrimitives";
@@ -75,6 +83,10 @@ function emailValid(e: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 }
 
+function sanitizeText(raw?: string | null): string {
+  return (raw ?? "").replace(/[\u2013\u2014]/g, "-").trim();
+}
+
 export default function Contact() {
   const { session } = useSession();
   const { query } = useRouter();
@@ -85,8 +97,8 @@ export default function Contact() {
 
   const [desk, setDesk] = useState<DeskKey>(initialDesk);
   const [v, setV] = useState({
-    name: session.signedIn ? session.name : "",
-    email: session.signedIn ? session.email : "",
+    name: session.signedIn ? (session.name ?? "") : "",
+    email: session.signedIn ? (session.email ?? "") : "",
     subject: initialDeskMeta.defaultSubject,
     body: "",
   });
@@ -100,8 +112,8 @@ export default function Contact() {
     if (!session.signedIn) return;
     setV((prev) => ({
       ...prev,
-      name: prev.name.trim() ? prev.name : session.name,
-      email: prev.email.trim() ? prev.email : session.email,
+      name: (prev.name ?? "").trim() ? prev.name : (session.name ?? ""),
+      email: (prev.email ?? "").trim() ? prev.email : (session.email ?? ""),
     }));
   }, [session.signedIn, session.name, session.email]);
 
@@ -113,7 +125,8 @@ export default function Contact() {
     if (meta.defaultSubject) {
       setV((prev) => {
         const isPresetOrBlank =
-          !prev.subject.trim() || ENQUIRY_DESKS.some((d) => d.defaultSubject === prev.subject);
+          !(prev.subject ?? "").trim() ||
+          ENQUIRY_DESKS.some((d) => d.defaultSubject === prev.subject);
         return isPresetOrBlank ? { ...prev, subject: meta.defaultSubject } : prev;
       });
     }
@@ -124,41 +137,44 @@ export default function Contact() {
     setDesk(nextKey);
     setV((prev) => {
       const isPresetOrBlank =
-        !prev.subject.trim() || ENQUIRY_DESKS.some((d) => d.defaultSubject === prev.subject);
+        !(prev.subject ?? "").trim() ||
+        ENQUIRY_DESKS.some((d) => d.defaultSubject === prev.subject);
       return isPresetOrBlank ? { ...prev, subject: meta.defaultSubject } : prev;
     });
   };
 
   const validate = () => {
     const errs: Record<string, string> = {};
-    if (!v.name.trim()) errs.name = "Your name is required.";
-    if (!v.email.trim()) errs.email = "Return email address is required.";
-    else if (!emailValid(v.email)) errs.email = "Enter a valid email address.";
-    if (!v.subject.trim()) errs.subject = "Subject is required.";
-    if (!v.body.trim()) errs.body = "Message body is required.";
+    if (!(v.name ?? "").trim()) errs.name = "Your name is required.";
+    if (!(v.email ?? "").trim()) errs.email = "Return email address is required.";
+    else if (!emailValid((v.email ?? "").trim())) errs.email = "Enter a valid email address.";
+    if (!(v.subject ?? "").trim()) errs.subject = "Subject is required.";
+    if (!(v.body ?? "").trim()) errs.body = "Message body is required.";
     return errs;
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitEnquiry = async () => {
+    if (pending) return;
     setServerError("");
     const errs = validate();
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
     const activeDesk = ENQUIRY_DESKS.find((d) => d.key === desk) ?? ENQUIRY_DESKS[0];
+    const cleanSubject = sanitizeText(v.subject);
     const formattedSubject =
-      desk !== "general" && !v.subject.toLowerCase().includes(activeDesk.label.split(" ")[0].toLowerCase())
-        ? `[${activeDesk.label}] ${v.subject.trim()}`
-        : v.subject.trim();
+      desk !== "general" &&
+      !cleanSubject.toLowerCase().includes(activeDesk.label.split(" ")[0].toLowerCase())
+        ? `[${activeDesk.label}] ${cleanSubject}`
+        : cleanSubject;
 
     setPending(true);
     try {
       await contactSubmit({
-        name: v.name.trim(),
-        email: v.email.trim(),
+        name: sanitizeText(v.name),
+        email: (v.email ?? "").trim(),
         subject: formattedSubject,
-        message: v.body.trim(),
+        message: sanitizeText(v.body),
       });
       setSent(true);
     } catch (err) {
@@ -166,7 +182,9 @@ export default function Contact() {
         if (err.fieldErrors && Object.keys(err.fieldErrors).length > 0) {
           setFieldErrors(err.fieldErrors);
         } else {
-          setServerError(err.message);
+          setServerError(
+            sanitizeText(err.message) || "Could not submit your enquiry. Please try again."
+          );
         }
       } else {
         setServerError("Failed to send message. Please check your connection and try again.");
@@ -174,6 +192,11 @@ export default function Contact() {
     } finally {
       setPending(false);
     }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void submitEnquiry();
   };
 
   const activeDeskInfo = ENQUIRY_DESKS.find((d) => d.key === desk) ?? ENQUIRY_DESKS[0];
@@ -188,23 +211,24 @@ export default function Contact() {
         lede="Route your enquiry directly to admissions support, grant compliance, or university partnerships. Include your reference code (such as AP-001 or SC-0001) when writing about an active application."
       />
 
-      <section className="mx-auto grid max-w-[1280px] grid-cols-1 gap-8 px-5 sm:px-8 lg:grid-cols-12 lg:gap-10">
+      <section className="mx-auto grid max-w-[1280px] grid-cols-1 gap-8 px-4 sm:px-8 lg:grid-cols-12 lg:gap-10">
         {/* Left Form Column */}
-        <div className="lg:col-span-7">
+        <div className="min-w-0 lg:col-span-7">
           {sent ? (
-            <BezelCard innerClassName="surface-academic-aura p-7 sm:p-10">
+            <BezelCard innerClassName="surface-academic-aura p-6 sm:p-10">
               <span className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--moss)_14%,transparent)] text-[var(--moss)]">
                 <CheckCircle2 className="h-6 w-6" strokeWidth={1.8} aria-hidden="true" />
               </span>
-              <div className="mt-4 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--oxford)]">
+              <div className="mt-4 font-mono text-xs font-semibold text-[var(--oxford)]">
                 Filed · {activeDeskInfo.label}
               </div>
               <h2 className="serif mt-2 text-2xl font-medium text-[var(--ink)] sm:text-3xl">
                 Your enquiry has been logged
               </h2>
-              <p className="mt-3 max-w-[50ch] text-sm leading-relaxed text-[var(--ink-soft)]">
+              <p className="mt-3 max-w-[50ch] break-words text-sm leading-relaxed text-[var(--ink-soft)]">
                 Our {activeDeskInfo.label.toLowerCase()} team will reply to{" "}
-                <strong className="font-semibold text-[var(--ink)]">{v.email}</strong> ({activeDeskInfo.sla.toLowerCase()}).
+                <strong className="font-semibold text-[var(--ink)]">{v.email}</strong> (
+                {activeDeskInfo.sla.toLowerCase()}).
               </p>
               <div className="mt-7 flex flex-wrap gap-3">
                 <PillButton
@@ -222,7 +246,7 @@ export default function Contact() {
               </div>
             </BezelCard>
           ) : (
-            <BezelCard innerClassName="p-6 sm:p-8">
+            <BezelCard innerClassName="p-5 sm:p-8">
               {/* Enquiry Desk Selector Pills */}
               <div>
                 <div className="text-xs font-semibold text-[var(--ink)]">Select enquiry desk</div>
@@ -234,10 +258,9 @@ export default function Contact() {
                         <button
                           key={item.key}
                           type="button"
-                          role="tab"
-                          aria-selected={active}
+                          aria-pressed={active}
                           onClick={() => selectDesk(item.key)}
-                          className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                          className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
                             active
                               ? "bg-[var(--paper-elevated)] text-[var(--oxford)] shadow-xs ring-1 ring-[var(--rule-strong)]"
                               : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
@@ -250,14 +273,18 @@ export default function Contact() {
                   </ScrollableTabRow>
                 </div>
                 <p className="mt-2 text-xs text-[var(--ink-faint)]">
-                  {activeDeskInfo.detail} · <span className="font-mono text-[var(--oxford)]">SLA: {activeDeskInfo.sla}</span>
+                  {activeDeskInfo.detail} ·{" "}
+                  <span className="font-mono text-[var(--oxford)]">SLA: {activeDeskInfo.sla}</span>
                 </p>
               </div>
 
               <form className="mt-6 space-y-5" onSubmit={handleSubmit} noValidate>
                 <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                   <div>
-                    <label htmlFor="contact-name" className="block text-xs font-semibold text-[var(--ink)]">
+                    <label
+                      htmlFor="contact-name"
+                      className="block text-xs font-semibold text-[var(--ink)]"
+                    >
                       Your full name <span className="text-[var(--oxblood)]">*</span>
                     </label>
                     <input
@@ -279,7 +306,10 @@ export default function Contact() {
                   </div>
 
                   <div>
-                    <label htmlFor="contact-email" className="block text-xs font-semibold text-[var(--ink)]">
+                    <label
+                      htmlFor="contact-email"
+                      className="block text-xs font-semibold text-[var(--ink)]"
+                    >
                       Return email address <span className="text-[var(--oxblood)]">*</span>
                     </label>
                     <input
@@ -302,7 +332,10 @@ export default function Contact() {
                 </div>
 
                 <div>
-                  <label htmlFor="contact-subject" className="block text-xs font-semibold text-[var(--ink)]">
+                  <label
+                    htmlFor="contact-subject"
+                    className="block text-xs font-semibold text-[var(--ink)]"
+                  >
                     Subject &amp; reference <span className="text-[var(--oxblood)]">*</span>
                   </label>
                   <input
@@ -324,7 +357,10 @@ export default function Contact() {
                 </div>
 
                 <div>
-                  <label htmlFor="contact-body" className="block text-xs font-semibold text-[var(--ink)]">
+                  <label
+                    htmlFor="contact-body"
+                    className="block text-xs font-semibold text-[var(--ink)]"
+                  >
                     Message <span className="text-[var(--oxblood)]">*</span>
                   </label>
                   <textarea
@@ -348,9 +384,18 @@ export default function Contact() {
                 {serverError && (
                   <div
                     role="alert"
-                    className="rounded-xl border border-[color-mix(in_srgb,var(--oxblood)_38%,var(--rule))] bg-[color-mix(in_srgb,var(--oxblood)_9%,var(--paper))] px-4 py-3 text-xs font-medium text-[var(--oxblood)]"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[color-mix(in_srgb,var(--oxblood)_38%,var(--rule))] bg-[color-mix(in_srgb,var(--oxblood)_9%,var(--paper))] px-4 py-3 text-xs font-medium text-[var(--oxblood)]"
                   >
-                    {serverError}
+                    <span>{serverError}</span>
+                    <button
+                      type="button"
+                      disabled={pending}
+                      onClick={() => void submitEnquiry()}
+                      className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 text-xs font-semibold text-[var(--ink)] hover:border-[var(--oxford)] disabled:opacity-60"
+                    >
+                      <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                      <span>Retry</span>
+                    </button>
                   </div>
                 )}
 
@@ -368,8 +413,8 @@ export default function Contact() {
         </div>
 
         {/* Right Compact Institutional Desks & Response SLA Card */}
-        <aside className="space-y-5 lg:col-span-5">
-          <BezelCard innerClassName="p-6 sm:p-7">
+        <aside className="min-w-0 space-y-5 lg:col-span-5">
+          <BezelCard innerClassName="p-5 sm:p-7">
             <div className="flex items-center gap-2 border-b border-[var(--rule)] pb-3.5 text-xs font-semibold text-[var(--oxford)]">
               <Building2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
               <span>Institutional Desks &amp; Response SLA</span>
@@ -379,19 +424,25 @@ export default function Contact() {
               <li className="py-3.5 first:pt-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-[var(--ink)]">Applicant &amp; Scholar Desk</span>
-                  <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--ink-soft)]">
+                  <span className="shrink-0 rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--ink-soft)]">
                     &lt; 24h SLA
                   </span>
                 </div>
                 <p className="mt-1 text-xs leading-relaxed text-[var(--ink-soft)]">
-                  Support for degree applications (`AP-XXX`), scholarship filings (`SC-XXXX`), and ORCID dossier setup.
+                  Support for degree applications (
+                  <span className="font-mono text-[11px] text-[var(--ink)]">AP-XXX</span>),
+                  scholarship filings (
+                  <span className="font-mono text-[11px] text-[var(--ink)]">SC-XXXX</span>), and
+                  ORCID dossier setup.
                 </p>
               </li>
 
               <li className="py-3.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[var(--ink)]">University &amp; Sponsor Partnerships</span>
-                  <span className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_11%,transparent)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)]">
+                  <span className="font-semibold text-[var(--ink)]">
+                    University &amp; Sponsor Partnerships
+                  </span>
+                  <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--oxford)_11%,transparent)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)]">
                     &lt; 4h Priority
                   </span>
                 </div>
@@ -402,8 +453,10 @@ export default function Contact() {
 
               <li className="py-3.5 last:pb-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[var(--ink)]">Research Integrity &amp; NDA Vault</span>
-                  <span className="rounded-full bg-[color-mix(in_srgb,var(--moss)_12%,transparent)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--moss)]">
+                  <span className="font-semibold text-[var(--ink)]">
+                    Research Integrity &amp; NDA Vault
+                  </span>
+                  <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--moss)_12%,transparent)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--moss)]">
                     &lt; 8h SLA
                   </span>
                 </div>
@@ -420,22 +473,27 @@ export default function Contact() {
               </div>
               <div className="flex items-center gap-2">
                 <Mail className="h-3.5 w-3.5 shrink-0 text-[var(--oxford)]" strokeWidth={1.75} />
-                <span className="font-mono">editorial@insightnest.org</span>
+                <span className="break-all font-mono">editorial@insightnest.org</span>
               </div>
               <div className="flex items-center gap-2">
-                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--moss)]" strokeWidth={1.75} />
+                <ShieldCheck
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--moss)]"
+                  strokeWidth={1.75}
+                />
                 <span>Zero third-party marketing sharing on scholar correspondence</span>
               </div>
             </div>
           </BezelCard>
 
-          <BezelCard innerClassName="p-6">
+          <BezelCard innerClassName="p-5 sm:p-6">
             <div className="flex items-start gap-3">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--paper-deep)] text-[var(--oxford)]">
                 <HelpCircle className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
               </span>
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--ink)]">Looking for instant answers?</h2>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-[var(--ink)]">
+                  Looking for instant answers?
+                </h2>
                 <p className="mt-1 text-xs leading-relaxed text-[var(--ink-soft)]">
                   Browse common questions on reading gates, application timelines, regional PPP pricing, and 0% F&amp;A research funding.
                 </p>

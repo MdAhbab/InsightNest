@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   GraduationCap,
+  RotateCcw,
   Send,
 } from "lucide-react";
 import { ApiError } from "../api/client";
@@ -27,7 +28,14 @@ import { useToast } from "../components/Toast";
 
 type Msg =
   | { from: "you"; text: string }
-  | { from: "nest"; text: string; cites?: AgentCitation[]; streaming?: boolean };
+  | {
+      from: "nest";
+      text: string;
+      cites?: AgentCitation[];
+      streaming?: boolean;
+      error?: boolean;
+      retryPrompt?: string;
+    };
 
 const FLUID_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
@@ -43,12 +51,42 @@ const STARTER_PROMPTS = [
   "Scholarships supporting CSE or public health",
 ];
 
-function citationSaveType(rawType: string): SavedItemType {
-  return rawType.toUpperCase() === "PROGRAM" ? "PROGRAM" : "SCHOLARSHIP";
+function sanitizeText(raw?: string | null): string {
+  return (raw ?? "").replace(/[\u2013\u2014]/g, "-").trim();
+}
+
+function citationSaveType(rawType?: string | null): SavedItemType {
+  return (rawType ?? "").toUpperCase() === "PROGRAM" ? "PROGRAM" : "SCHOLARSHIP";
 }
 
 function citationRoute(c: AgentCitation): string {
-  return c.type.toUpperCase() === "PROGRAM" ? `#/programs/${c.id}` : `#/scholarships/${c.id}`;
+  return (c.type ?? "").toUpperCase() === "PROGRAM"
+    ? `#/programs/${c.id}`
+    : `#/scholarships/${c.id}`;
+}
+
+function normalizeCitations(raw: unknown): AgentCitation[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: AgentCitation[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const cand = item as Partial<AgentCitation>;
+    const numericId = Number(cand.id);
+    if (!Number.isFinite(numericId) || numericId <= 0) continue;
+    const normalizedType = (cand.type ?? "PROGRAM").toString().toUpperCase();
+    const key = `${normalizedType}-${numericId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      type: normalizedType,
+      id: numericId,
+      title: sanitizeText(cand.title) || "Catalogue entry",
+      subtitle: cand.subtitle ? sanitizeText(cand.subtitle) : undefined,
+      deadline: cand.deadline ? sanitizeText(cand.deadline) : undefined,
+    });
+  }
+  return out;
 }
 
 export default function Counsellor() {
@@ -69,9 +107,17 @@ export default function Counsellor() {
       setLearner(null);
       return;
     }
+    let active = true;
     learnerProfileGet()
-      .then((res) => setLearner(res))
-      .catch(() => setLearner(null));
+      .then((res) => {
+        if (active) setLearner(res ?? null);
+      })
+      .catch(() => {
+        if (active) setLearner(null);
+      });
+    return () => {
+      active = false;
+    };
   }, [session.signedIn, session.role]);
 
   useEffect(() => {
@@ -83,7 +129,9 @@ export default function Counsellor() {
     for (const m of msgs) {
       if (m === WELCOME) continue;
       if (m.from === "you") result.push({ role: "user", text: m.text });
-      else if (!m.streaming) result.push({ role: "assistant", text: m.text });
+      else if (!m.streaming && !m.error && m.text.trim()) {
+        result.push({ role: "assistant", text: m.text });
+      }
     }
     return result;
   };
@@ -92,7 +140,11 @@ export default function Counsellor() {
     const q = (preset ?? input).trim();
     if (!q || pending) return;
     setInput("");
-    setMsgs((m) => [...m, { from: "you", text: q }, { from: "nest", text: "", streaming: true }]);
+    setMsgs((m) => [
+      ...m,
+      { from: "you", text: q },
+      { from: "nest", text: "", streaming: true },
+    ]);
     setPending(true);
 
     try {
@@ -101,30 +153,39 @@ export default function Counsellor() {
         history: buildHistory(),
       });
 
-      const reply = (res.reply ?? "").replace(/[\u2013\u2014]/g, "-");
-      if (res.citations?.length) {
+      const safeReply =
+        sanitizeText(res?.reply) ||
+        "No matching programmes or scholarships were found for that query. Try broadening your field, degree level, or region.";
+      const safeCitations = normalizeCitations(res?.citations);
+
+      if (safeCitations.length > 0) {
         setDossier((prev) => {
           const existingIds = new Set(prev.map((c) => `${c.type}-${c.id}`));
-          const newCites = res.citations.filter((c) => !existingIds.has(`${c.type}-${c.id}`));
+          const newCites = safeCitations.filter((c) => !existingIds.has(`${c.type}-${c.id}`));
           return [...prev, ...newCites];
         });
       }
 
       setMsgs((m) => {
         const copy = [...m];
-        copy[copy.length - 1] = { from: "nest", text: "", cites: res.citations, streaming: true };
+        copy[copy.length - 1] = {
+          from: "nest",
+          text: "",
+          cites: safeCitations,
+          streaming: true,
+        };
         return copy;
       });
 
       if (!reduceMotion) {
-        for (let i = 1; i <= reply.length; i += 6) {
+        for (let i = 1; i <= safeReply.length; i += 8) {
           await new Promise((r) => setTimeout(r, 8));
           setMsgs((m) => {
             const copy = [...m];
             copy[copy.length - 1] = {
               from: "nest",
-              text: reply.slice(0, i),
-              cites: res.citations,
+              text: safeReply.slice(0, i),
+              cites: safeCitations,
               streaming: true,
             };
             return copy;
@@ -136,36 +197,41 @@ export default function Counsellor() {
         const copy = [...m];
         copy[copy.length - 1] = {
           from: "nest",
-          text: reply,
-          cites: res.citations,
+          text: safeReply,
+          cites: safeCitations,
           streaming: false,
         };
         return copy;
       });
     } catch (e) {
+      const errMessage =
+        e instanceof ApiError
+          ? `Could not complete that request: ${sanitizeText(e.message)}.`
+          : "The catalogue could not be consulted right now. Please try again.";
       setMsgs((m) => {
         const copy = [...m];
         copy[copy.length - 1] = {
           from: "nest",
-          text:
-            e instanceof ApiError
-              ? `Could not complete that request: ${e.message}. Please try again.`
-              : "The catalogue could not be consulted right now. Please try again.",
+          text: errMessage,
           streaming: false,
+          error: true,
+          retryPrompt: q,
         };
         return copy;
       });
-      toast("Counsellor request failed. Please try again.", "err");
+      toast("Counsellor request failed. You can retry with one click.", "err");
     } finally {
       setPending(false);
     }
   };
 
+  const savedCount = Array.isArray(savedItems) ? savedItems.length : 0;
+
   return (
     <main className="relative z-[1] pb-20 text-[var(--ink)]">
-      {/* Compact .surface-academic-aura Header + Active Profile Context Chip (engineered to keep composer 100% above 800px fold!) */}
-      <section className="mx-auto max-w-[1280px] px-5 pt-24 pb-4 sm:px-8">
-        <BezelCard innerClassName="surface-academic-aura px-5 py-4 sm:px-6 sm:py-5">
+      {/* Compact .surface-academic-aura Header + Active Profile Context Chip */}
+      <section className="mx-auto max-w-[1280px] px-4 pt-24 pb-4 sm:px-8">
+        <BezelCard innerClassName="surface-academic-aura px-4 py-4 sm:px-6 sm:py-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <h1 className="editorial-display text-2xl text-[var(--ink)] sm:text-3xl">
@@ -176,21 +242,22 @@ export default function Counsellor() {
               </p>
             </div>
 
-            {/* Active Profile Context Chip (Signed-in Dossier or Guest Mode) */}
             {session.signedIn ? (
               <a
                 href={session.role === "Learner" ? "#/dashboard?tab=profile" : "#/settings"}
                 className="inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 py-1.5 text-xs transition-colors hover:border-[var(--oxford)]"
               >
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--moss)]" strokeWidth={2} />
-                <span className="truncate font-semibold text-[var(--ink)]">{session.name}</span>
+                <span className="truncate font-semibold text-[var(--ink)]">
+                  {session.name || "Scholar"}
+                </span>
                 {learner?.cgpa && (
-                  <span className="font-mono text-[11px] text-[var(--oxford)] tabular-nums">
-                    · GPA {learner.cgpa}
+                  <span className="shrink-0 font-mono text-[11px] text-[var(--oxford)] tabular-nums">
+                    · GPA {sanitizeText(learner.cgpa)}
                   </span>
                 )}
-                <span className="hidden font-mono text-[11px] text-[var(--ink-faint)] tabular-nums sm:inline">
-                  · {savedItems.length} saved
+                <span className="hidden shrink-0 font-mono text-[11px] text-[var(--ink-faint)] tabular-nums sm:inline">
+                  · {savedCount} saved
                 </span>
               </a>
             ) : (
@@ -205,7 +272,7 @@ export default function Counsellor() {
         </BezelCard>
       </section>
 
-      <section className="mx-auto max-w-[1280px] px-5 sm:px-8">
+      <section className="mx-auto max-w-[1280px] px-4 sm:px-8">
         <AcademicToolNav />
 
         <motion.div
@@ -214,16 +281,16 @@ export default function Counsellor() {
           transition={{ duration: 0.35, ease: FLUID_EASE }}
           className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_330px]"
         >
-          {/* Left Chat Studio Card (fits Welcome + Starter Prompts + Sticky Composer above 800px fold) */}
-          <BezelCard innerClassName="flex flex-col p-4 sm:p-6">
+          {/* Left Chat Studio Card */}
+          <BezelCard innerClassName="flex min-w-0 flex-col p-4 sm:p-6">
             <div
               ref={scrollRef}
-              className="ledger-scroll min-h-[160px] max-h-[38vh] space-y-5 overflow-y-auto pr-1.5"
+              className="ledger-scroll min-h-[160px] max-h-[38vh] space-y-5 overflow-y-auto pr-1"
             >
               {msgs.map((m, i) => (
                 <div key={i}>
                   {m.from === "you" ? (
-                    <div className="ml-auto max-w-[84%] rounded-2xl rounded-br-sm bg-[color-mix(in_srgb,var(--oxford)_11%,var(--paper))] px-4 py-3 text-sm leading-relaxed text-[var(--ink)] ring-1 ring-[color-mix(in_srgb,var(--oxford)_22%,var(--rule))]">
+                    <div className="ml-auto max-w-[88%] break-words rounded-2xl rounded-br-sm bg-[color-mix(in_srgb,var(--oxford)_11%,var(--paper))] px-4 py-3 text-sm leading-relaxed text-[var(--ink)] ring-1 ring-[color-mix(in_srgb,var(--oxford)_22%,var(--rule))] sm:max-w-[84%]">
                       {m.text}
                     </div>
                   ) : (
@@ -239,20 +306,48 @@ export default function Counsellor() {
                           Academic Counsellor
                         </div>
                         {m.streaming && m.text === "" && pending && (
-                          <div className="space-y-2 py-1 motion-safe:animate-pulse" role="status">
-                            <div className="h-3.5 w-52 rounded-full bg-[var(--paper-deep)]" />
-                            <div className="h-3.5 w-36 rounded-full bg-[var(--paper-deep)]" />
+                          <div
+                            className="space-y-2 py-1 motion-safe:animate-pulse"
+                            role="status"
+                            aria-label="Consulting academic catalogue"
+                          >
+                            <div className="h-3.5 w-48 max-w-full rounded-full bg-[var(--paper-deep)]" />
+                            <div className="h-3.5 w-32 max-w-full rounded-full bg-[var(--paper-deep)]" />
                           </div>
                         )}
                         {m.text !== "" &&
                           (m.streaming ? (
-                            <p className="whitespace-pre-line text-sm leading-relaxed text-[var(--ink)]">
+                            <p className="whitespace-pre-line break-words text-sm leading-relaxed text-[var(--ink)]">
                               {m.text}
-                              <span
-                                className="ml-1 inline-block h-4 w-1.5 rounded-full bg-[var(--oxford)] align-middle motion-safe:animate-pulse"
-                                aria-hidden="true"
-                              />
                             </p>
+                          ) : m.error ? (
+                            <div
+                              role="alert"
+                              className="space-y-2.5 rounded-2xl border border-[color-mix(in_srgb,var(--oxblood)_34%,var(--rule))] bg-[color-mix(in_srgb,var(--oxblood)_8%,var(--paper))] p-3.5 text-sm text-[var(--ink)]"
+                            >
+                              <p className="leading-relaxed text-[var(--ink-soft)]">{m.text}</p>
+                              {m.retryPrompt && (
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={pending}
+                                    onClick={() => void ask(m.retryPrompt)}
+                                    className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 text-xs font-semibold text-[var(--oxford)] transition-colors hover:border-[var(--oxford)] disabled:opacity-60"
+                                  >
+                                    <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                    <span>Retry query</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={pending}
+                                    onClick={() => setInput(m.retryPrompt ?? "")}
+                                    className="inline-flex min-h-8 items-center rounded-full px-2.5 text-xs font-medium text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                                  >
+                                    Edit question
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           ) : (
                             <ScholarlyMarkdown
                               content={m.text}
@@ -270,10 +365,12 @@ export default function Counsellor() {
                               <a
                                 key={`${c.type}-${c.id}`}
                                 href={citationRoute(c)}
-                                className="inline-flex items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-3 py-1 text-xs font-semibold text-[var(--oxford)] transition-colors hover:bg-[var(--oxford)] hover:text-white"
+                                className="inline-flex max-w-full items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-3 py-1 text-xs font-semibold text-[var(--oxford)] transition-colors hover:border-[var(--oxford)] hover:bg-[color-mix(in_srgb,var(--oxford)_18%,var(--paper-raised))]"
                               >
-                                <span className="font-mono tabular-nums">[{idx + 1}]</span>
-                                <span className="max-w-[200px] truncate">{c.title}</span>
+                                <span className="shrink-0 font-mono tabular-nums">[{idx + 1}]</span>
+                                <span className="max-w-[190px] truncate sm:max-w-[220px]">
+                                  {c.title}
+                                </span>
                               </a>
                             ))}
                           </div>
@@ -310,14 +407,14 @@ export default function Counsellor() {
                   e.preventDefault();
                   void ask();
                 }}
-                className="flex items-center gap-2 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] p-1.5 pl-4 transition-[border-color,box-shadow] focus-within:border-[var(--oxford)] focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--oxford)_20%,transparent)]"
+                className="flex items-center gap-2 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] p-1.5 pl-3.5 transition-[border-color,box-shadow] focus-within:border-[var(--oxford)] focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--oxford)_20%,transparent)] sm:pl-4"
               >
                 <input
                   aria-label="Ask the academic counsellor"
                   placeholder={
                     pending
                       ? "Consulting live catalogue..."
-                      : "Ask about programmes, AI/ML labs, scholarships, or study goals..."
+                      : "Ask about programmes, labs, or scholarships..."
                   }
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
@@ -329,7 +426,7 @@ export default function Counsellor() {
                   disabled={pending || !input.trim()}
                   variant="accent"
                   withIcon={false}
-                  className="!px-4 !py-2 !text-xs"
+                  className="shrink-0 !px-3.5 !py-2 !text-xs sm:!px-4"
                 >
                   <span className="inline-flex items-center gap-1.5">
                     <Send className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -341,8 +438,8 @@ export default function Counsellor() {
           </BezelCard>
 
           {/* Right Sticky Citations Dossier */}
-          <aside id="dossier" className="sticky-rail">
-            <BezelCard innerClassName="p-5 sm:p-6">
+          <aside id="dossier" className="min-w-0 sticky-rail">
+            <BezelCard innerClassName="p-4 sm:p-6">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="serif text-lg font-medium text-[var(--ink)]">Cited entries</h2>
                 <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-xs font-semibold text-[var(--ink-soft)] tabular-nums">
@@ -384,7 +481,7 @@ function DossierEntry({ cite, index }: { cite: AgentCitation; index: number }) {
         <div className="min-w-0 flex-1">
           <a
             href={href}
-            className="inline-flex items-start gap-1 text-sm font-semibold leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+            className="inline-flex items-start gap-1 break-words text-sm font-semibold leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
           >
             <span>{cite.title}</span>
             <ArrowUpRight
@@ -396,8 +493,8 @@ function DossierEntry({ cite, index }: { cite: AgentCitation; index: number }) {
           {(cite.subtitle || cite.deadline) && (
             <div className="mt-1 text-xs text-[var(--ink-soft)]">
               {[
-                cite.subtitle?.replace(/[\u2013\u2014]/g, "-"),
-                cite.deadline ? `Due ${fmtDate(cite.deadline)}` : null,
+                cite.subtitle ? sanitizeText(cite.subtitle) : null,
+                cite.deadline ? `Due ${sanitizeText(fmtDate(cite.deadline))}` : null,
               ]
                 .filter(Boolean)
                 .join(" · ")}

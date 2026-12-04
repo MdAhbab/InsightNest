@@ -23,8 +23,36 @@ const TOPICS: FaqTopic[] = [
   "Account",
 ];
 
+function sanitizeCopy(raw?: string | null): string {
+  return (raw ?? "").replace(/[\u2013\u2014]/g, "-").trim();
+}
+
+function normalizeFaqs(raw: unknown): FaqDto[] {
+  const source = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === "object" && Array.isArray((raw as { content?: unknown }).content)
+      ? (raw as { content: unknown[] }).content
+      : [];
+  const out: FaqDto[] = [];
+  for (const entry of source) {
+    if (!entry || typeof entry !== "object") continue;
+    const cand = entry as Partial<FaqDto>;
+    const numericId = Number(cand.id);
+    const question = sanitizeCopy(cand.question);
+    const answer = sanitizeCopy(cand.answer);
+    if (!Number.isFinite(numericId) || !question || !answer) continue;
+    out.push({
+      id: numericId,
+      question,
+      answer,
+      active: cand.active,
+    });
+  }
+  return out;
+}
+
 function classifyFaqTopic(item: FaqDto): Exclude<FaqTopic, "All"> {
-  const hay = `${item.question} ${item.answer}`.toLowerCase();
+  const hay = `${item.question ?? ""} ${item.answer ?? ""}`.toLowerCase();
   if (
     hay.includes("scholarship") ||
     hay.includes("fund") ||
@@ -67,10 +95,6 @@ function classifyFaqTopic(item: FaqDto): Exclude<FaqTopic, "All"> {
   return "Account";
 }
 
-function sanitizeCopy(raw: string): string {
-  return raw.replace(/[\u2013\u2014]/g, "-").trim();
-}
-
 export default function FAQ() {
   const [openId, setOpenId] = useState<number | null>(null);
   const [items, setItems] = useState<FaqDto[]>([]);
@@ -84,12 +108,15 @@ export default function FAQ() {
     setError("");
     try {
       const data = await faqsList();
-      setItems(data);
-      if (data.length > 0) {
-        setOpenId(data[0].id);
-      }
+      const normalized = normalizeFaqs(data);
+      setItems(normalized);
+      setOpenId(normalized.length > 0 ? normalized[0].id : null);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Failed to load frequently asked questions.");
+      setError(
+        e instanceof ApiError
+          ? sanitizeCopy(e.message) || "Failed to load frequently asked questions."
+          : "Failed to load frequently asked questions."
+      );
     } finally {
       setLoading(false);
     }
@@ -130,12 +157,16 @@ export default function FAQ() {
         meta={loading ? "Loading..." : `${items.length} documented answers`}
       />
 
-      <section className="mx-auto max-w-[1280px] space-y-6 px-5 sm:px-8">
+      <section className="mx-auto max-w-[1280px] space-y-6 px-4 sm:px-8">
         {/* Search + Topic Filter Chips */}
         <BezelCard innerClassName="p-4 sm:p-5">
-          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-            <div className="flex min-w-0 flex-1 items-center gap-2.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-4 py-2 focus-within:border-[var(--oxford)] focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--oxford)_20%,transparent)]">
-              <Search className="h-4 w-4 shrink-0 text-[var(--ink-faint)]" strokeWidth={1.75} aria-hidden="true" />
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-2 focus-within:border-[var(--oxford)] focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--oxford)_20%,transparent)] sm:px-4">
+              <Search
+                className="h-4 w-4 shrink-0 text-[var(--ink-faint)]"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
               <label htmlFor="faq-search-input" className="sr-only">
                 Search frequently asked questions
               </label>
@@ -174,10 +205,9 @@ export default function FAQ() {
                   <button
                     key={t}
                     type="button"
-                    role="tab"
-                    aria-selected={active}
+                    aria-pressed={active}
                     onClick={() => setTopic(t)}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
                       active
                         ? "bg-[var(--paper-elevated)] text-[var(--oxford)] shadow-2xs ring-1 ring-[var(--rule-strong)]"
                         : "bg-[var(--paper-deep)] text-[var(--ink-soft)] hover:text-[var(--ink)]"
@@ -209,7 +239,7 @@ export default function FAQ() {
             title="Could not load frequently asked questions"
             description={error}
             action={
-              <PillButton variant="ghost" onClick={load}>
+              <PillButton variant="ghost" onClick={() => void load()}>
                 Try again
               </PillButton>
             }
@@ -225,7 +255,7 @@ export default function FAQ() {
                 : "No FAQ entries are published right now."
             }
             action={
-              (query || topic !== "All") && (
+              query || topic !== "All" ? (
                 <PillButton
                   variant="ghost"
                   withIcon={false}
@@ -235,6 +265,10 @@ export default function FAQ() {
                   }}
                 >
                   Reset filters
+                </PillButton>
+              ) : (
+                <PillButton variant="ghost" withIcon={false} onClick={() => void load()}>
+                  Reload FAQs
                 </PillButton>
               )
             }
@@ -249,7 +283,7 @@ export default function FAQ() {
               const triggerId = `faq-trigger-${item.id}`;
 
               return (
-                <BezelCard key={item.id} innerClassName="p-0 overflow-hidden">
+                <BezelCard key={item.id} innerClassName="overflow-hidden p-0">
                   <h2 className="m-0 text-base">
                     <button
                       id={triggerId}
@@ -257,14 +291,14 @@ export default function FAQ() {
                       aria-expanded={expanded}
                       aria-controls={panelId}
                       onClick={() => setOpenId(expanded ? null : item.id)}
-                      className="flex w-full items-start justify-between gap-4 px-5 py-5 text-left transition-colors hover:bg-[var(--paper-deep)]/40 sm:px-7 sm:py-6"
+                      className="flex w-full items-start justify-between gap-3.5 px-4 py-4 text-left transition-colors hover:bg-[var(--paper-deep)]/40 sm:gap-4 sm:px-7 sm:py-6"
                     >
-                      <div className="flex min-w-0 items-start gap-3.5">
+                      <div className="flex min-w-0 items-start gap-3">
                         <span className="mt-0.5 shrink-0 font-mono text-xs font-semibold text-[var(--oxford)] tabular-nums">
                           {String(idx + 1).padStart(2, "0")}
                         </span>
                         <div className="min-w-0">
-                          <span className="serif block text-lg font-medium leading-snug text-[var(--ink)] sm:text-xl">
+                          <span className="serif block break-words text-lg font-medium leading-snug text-[var(--ink)] sm:text-xl">
                             {item.question}
                           </span>
                           <span className="mt-1.5 inline-flex rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-faint)]">
@@ -289,9 +323,9 @@ export default function FAQ() {
                     role="region"
                     aria-labelledby={triggerId}
                     hidden={!expanded}
-                    className="border-t border-[var(--rule)] bg-[var(--paper)]/55 px-5 py-5 sm:px-7 sm:pl-14"
+                    className="border-t border-[var(--rule)] bg-[var(--paper)]/55 px-4 py-4 sm:px-7 sm:py-5 sm:pl-14"
                   >
-                    <p className="max-w-[65ch] text-sm leading-7 text-[var(--ink-soft)] sm:text-[15px]">
+                    <p className="max-w-[65ch] break-words text-sm leading-7 text-[var(--ink-soft)] sm:text-[15px]">
                       {item.answer}
                     </p>
                   </div>
@@ -302,8 +336,8 @@ export default function FAQ() {
         )}
 
         {/* Still need help CTA */}
-        <BezelCard innerClassName="surface-academic-aura flex flex-col justify-between gap-5 p-6 sm:p-8 md:flex-row md:items-center">
-          <div>
+        <BezelCard innerClassName="surface-academic-aura flex flex-col justify-between gap-5 p-5 sm:p-8 md:flex-row md:items-center">
+          <div className="min-w-0">
             <h2 className="serif text-xl font-medium text-[var(--ink)] sm:text-2xl">
               Have a specific application or partnership question?
             </h2>

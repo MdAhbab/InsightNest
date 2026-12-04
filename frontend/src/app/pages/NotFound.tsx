@@ -12,9 +12,9 @@ export default function NotFound() {
   };
 
   return (
-    <main className="relative z-[1] mx-auto max-w-[1280px] px-5 pt-28 pb-24 sm:px-8">
+    <main className="relative z-[1] mx-auto max-w-[1280px] px-4 pt-28 pb-24 text-[var(--ink)] sm:px-8">
       <div className="mx-auto max-w-3xl">
-        <BezelCard innerClassName="surface-academic-aura px-6 py-12 text-center sm:px-12 sm:py-16">
+        <BezelCard innerClassName="surface-academic-aura px-5 py-10 text-center sm:px-12 sm:py-16">
           <div className="inline-flex items-center gap-2 rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3.5 py-1.5 font-mono text-xs font-semibold text-[var(--oxford)]">
             <Compass className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             <span>404 · Uncatalogued Address</span>
@@ -39,8 +39,12 @@ export default function NotFound() {
             onSubmit={handleSearch}
             className="mx-auto mt-7 max-w-xl rounded-2xl bg-[var(--bezel-shell)] p-1.5 shadow-[inset_0_0_0_1px_var(--rule)] focus-within:shadow-[inset_0_0_0_1.5px_var(--oxford)] sm:rounded-full"
           >
-            <div className="flex items-center gap-2 rounded-xl bg-[var(--paper-raised)] py-1 pl-3.5 pr-1 shadow-[var(--bezel-shadow)] sm:rounded-full sm:py-1.5 sm:pl-4 sm:pr-1.5">
-              <Search className="h-4 w-4 shrink-0 text-[var(--ink-faint)]" strokeWidth={1.75} aria-hidden="true" />
+            <div className="flex items-center gap-2 rounded-xl bg-[var(--paper-raised)] py-1 pl-3 pr-1 shadow-[var(--bezel-shadow)] sm:rounded-full sm:py-1.5 sm:pl-4 sm:pr-1.5">
+              <Search
+                className="h-4 w-4 shrink-0 text-[var(--ink-faint)]"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
               <label htmlFor="notfound-recovery-search" className="sr-only">
                 Search universities, programmes, labs, or scholarships
               </label>
@@ -52,7 +56,12 @@ export default function NotFound() {
                 placeholder="Search universities, programmes, labs..."
                 className="min-h-10 min-w-0 flex-1 bg-transparent text-[16px] text-[var(--ink)] placeholder:text-[var(--ink-faint)] focus:outline-none sm:text-sm"
               />
-              <PillButton type="submit" variant="accent" withIcon={false} className="shrink-0 !px-4 !py-2.5 !text-xs sm:!px-5">
+              <PillButton
+                type="submit"
+                variant="accent"
+                withIcon={false}
+                className="shrink-0 !px-3.5 !py-2.5 !text-xs sm:!px-5"
+              >
                 Search
               </PillButton>
             </div>
