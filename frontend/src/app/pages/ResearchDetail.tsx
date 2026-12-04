@@ -11,7 +11,6 @@ import {
   FileText,
   GraduationCap,
   Link2,
-  Sparkles,
   X,
 } from "lucide-react";
 import { useRouter } from "../router";
@@ -24,6 +23,10 @@ import {
 } from "../components/AcademicPrimitives";
 import { ApiError } from "../api/client";
 import { fmtDate } from "../api/format";
+import {
+  mlGetSimilarEntities,
+  type SimilarEntityItemDto,
+} from "../api/mlApi";
 import { useSession } from "../providers/SessionProvider";
 import { useToast } from "../components/Toast";
 import { useSavedItems } from "../hooks/useSavedItems";
@@ -72,6 +75,7 @@ export default function ResearchDetail() {
   const id = Number(params.id);
 
   const [r, setR] = useState<ResearchProjectDto | null>(null);
+  const [similarProjects, setSimilarProjects] = useState<SimilarEntityItemDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ status?: number; message: string } | null>(null);
 
@@ -96,8 +100,12 @@ export default function ResearchDetail() {
     setLoading(true);
     setError(null);
     try {
-      const data = await researchGet(id);
+      const [data, sims] = await Promise.all([
+        researchGet(id),
+        mlGetSimilarEntities("RESEARCH", id, 4).catch(() => [] as SimilarEntityItemDto[]),
+      ]);
       setR(data);
+      setSimilarProjects(sims ?? []);
     } catch (e) {
       if (e instanceof ApiError) {
         setError({ status: e.status, message: e.message });
@@ -481,7 +489,7 @@ export default function ResearchDetail() {
                       variant="ghost"
                     >
                       <span className="inline-flex items-center gap-1.5">
-                        <Sparkles className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                        <Award className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
                         Practice AI interview
                       </span>
                     </PillLink>
@@ -499,6 +507,61 @@ export default function ResearchDetail() {
                 />
               </div>
             </BezelCard>
+
+            {/* Cosine k-NN Similar Open Labs & Projects */}
+            {similarProjects.length > 0 && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <H2>Similar open labs &amp; projects (Cosine k-NN)</H2>
+                  <span className="font-mono text-xs text-[var(--ink-faint)] tabular-nums">
+                    Methodological &amp; topic vector match
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  {similarProjects.map((sim) => (
+                    <BezelCard
+                      key={`${sim.entityType}-${sim.entityId}`}
+                      interactive
+                      innerClassName="flex h-full flex-col justify-between gap-3 p-5"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+                            RX-{String(sim.entityId).padStart(4, "0")}
+                          </span>
+                          <span className="rounded-full border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_10%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+                            {Math.round(sim.matchPercent)}% match
+                          </span>
+                        </div>
+                        <a
+                          href={sim.route || `#/research/${sim.entityId}`}
+                          className="serif mt-2 block text-lg font-medium leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                        >
+                          {sim.title.replace(/\u2014/g, " - ")}
+                        </a>
+                        {sim.subtitle && (
+                          <p className="mt-1 text-xs text-[var(--ink-soft)]">
+                            {sim.subtitle.replace(/\u2014/g, " - ")}
+                          </p>
+                        )}
+                      </div>
+                      {sim.sharedConcepts && sim.sharedConcepts.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 border-t border-[var(--rule)] pt-3">
+                          {sim.sharedConcepts.slice(0, 4).map((concept) => (
+                            <span
+                              key={concept}
+                              className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] text-[var(--ink-soft)]"
+                            >
+                              {concept}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </BezelCard>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         }
         rail={

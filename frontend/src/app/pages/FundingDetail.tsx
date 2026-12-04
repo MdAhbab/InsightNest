@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ArrowUpRight,
   Award,
   Bookmark,
@@ -14,14 +15,22 @@ import {
   Plus,
   Printer,
   ShieldCheck,
-  Sparkles,
   Unlock,
   Users,
   X,
 } from "lucide-react";
 import { ApiError } from "../api/client";
+import {
+  aiAuditGrantDiligence,
+  type GrantDiligenceResponse,
+} from "../api/aiWorkflowsApi";
 import { usersSettingsGet } from "../api/endpoints";
 import { fmtDate, fmtMoney } from "../api/format";
+import {
+  mlGetSimilarEntities,
+  type SimilarEntityItemDto,
+} from "../api/mlApi";
+import { useSubscription } from "../providers/SubscriptionProvider";
 import {
   DisclosureTier,
   FundingCampaignDetailDto,
@@ -95,6 +104,7 @@ function formatUtcTimestamp(iso?: string | null): string {
 export default function FundingDetail() {
   const { params, query } = useRouter();
   const { session } = useSession();
+  const { refreshSubscription } = useSubscription();
   const toast = useToast();
   const savedItems = useSavedItems();
   const id = Number(params.id);
@@ -107,9 +117,16 @@ export default function FundingDetail() {
   }, [query]);
 
   const [campaign, setCampaign] = useState<FundingCampaignDetailDto | null>(null);
+  const [similarCampaigns, setSimilarCampaigns] = useState<SimilarEntityItemDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ status?: number; message: string } | null>(null);
   const [activeTab, setActiveTab] = useState<DetailTab>(resolveQueryTab);
+
+  // Embedded Agent 3: Grant Due-Diligence & Milestone Audit state
+  const [diligencePending, setDiligencePending] = useState(false);
+  const [diligenceError, setDiligenceError] = useState("");
+  const [diligenceNeedPro, setDiligenceNeedPro] = useState(false);
+  const [diligenceResult, setDiligenceResult] = useState<GrantDiligenceResponse | null>(null);
 
   const [ndaPending, setNdaPending] = useState(false);
 
@@ -172,9 +189,16 @@ export default function FundingDetail() {
     }
     setLoading(true);
     setError(null);
+    setDiligenceResult(null);
+    setDiligenceError("");
+    setDiligenceNeedPro(false);
     try {
-      const data = await fundingGetCampaign(id);
+      const [data, sims] = await Promise.all([
+        fundingGetCampaign(id),
+        mlGetSimilarEntities("FUNDING", id, 4).catch(() => [] as SimilarEntityItemDto[]),
+      ]);
       setCampaign(data);
+      setSimilarCampaigns(sims ?? []);
     } catch (e) {
       if (e instanceof ApiError) {
         setError({ status: e.status, message: e.message });
@@ -282,6 +306,32 @@ export default function FundingDetail() {
         wasSaved ? "Removed from shortlisted proposals" : "Saved to shortlisted proposals",
         wasSaved ? "info" : "ok"
       );
+    }
+  };
+
+  const handleRunDiligence = async () => {
+    if (!session.signedIn) {
+      window.location.hash = `#/login?next=/funding/${id}`;
+      return;
+    }
+    setDiligencePending(true);
+    setDiligenceError("");
+    setDiligenceNeedPro(false);
+    try {
+      const res = await aiAuditGrantDiligence({ campaignId: id });
+      setDiligenceResult(res);
+      void refreshSubscription();
+    } catch (e) {
+      if (e instanceof ApiError) {
+        if (e.status === 402 || e.status === 403) {
+          setDiligenceNeedPro(true);
+        }
+        setDiligenceError(e.message.replace(/\u2014/g, " - "));
+      } else {
+        setDiligenceError("Could not run technical due-diligence audit right now.");
+      }
+    } finally {
+      setDiligencePending(false);
     }
   };
 
@@ -711,6 +761,140 @@ export default function FundingDetail() {
                     ))}
                   </ul>
                 </details>
+              </BezelCard>
+            </section>
+
+            {/* Embedded Agent 3: Technical Due-Diligence & Milestone Audit */}
+            <section aria-label="Technical grant due-diligence audit">
+              <BezelCard innerClassName="p-6 sm:p-7 space-y-5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                      Grant Due-Diligence &amp; Milestone Auditor
+                    </div>
+                    <h2 className="serif mt-1 text-lg font-medium text-[var(--ink)] sm:text-xl">
+                      Technical verifiability, budget efficiency &amp; tranche risks
+                    </h2>
+                  </div>
+
+                  <PillButton
+                    variant="accent"
+                    withIcon={false}
+                    disabled={diligencePending}
+                    onClick={() => void handleRunDiligence()}
+                    className="shrink-0 !text-xs"
+                  >
+                    {diligencePending
+                      ? "Running due-diligence..."
+                      : "Run Technical Due-Diligence & Milestone Audit"}
+                  </PillButton>
+                </div>
+
+                {diligenceError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-[color-mix(in_srgb,var(--oxblood)_35%,var(--rule))] bg-[color-mix(in_srgb,var(--oxblood)_8%,var(--paper))] px-4 py-3 text-xs text-[var(--oxblood)] flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span>{diligenceError}</span>
+                    {diligenceNeedPro && (
+                      <a
+                        href="#/pricing"
+                        className="font-semibold text-[var(--oxford)] underline underline-offset-2"
+                      >
+                        Upgrade to Researcher Pro -&gt;
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                {diligenceResult && (
+                  <div className="space-y-5 border-t border-[var(--rule)] pt-5">
+                    <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+                      <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4">
+                        <div className="text-[11px] font-medium text-[var(--ink-faint)]">
+                          Diligence Verdict
+                        </div>
+                        <div className="mt-1 text-sm font-bold text-[var(--ink)]">
+                          {diligenceResult.diligenceVerdict.replace(/\u2014/g, " - ")}
+                        </div>
+                      </div>
+                      <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4">
+                        <div className="text-[11px] font-medium text-[var(--ink-faint)]">
+                          Verifiability Score
+                        </div>
+                        <div className="mt-1 font-mono text-2xl font-bold text-[var(--oxford)] tabular-nums">
+                          {diligenceResult.verifiabilityScore}
+                          <span className="text-xs font-normal text-[var(--ink-faint)]">/100</span>
+                        </div>
+                      </div>
+                      <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4">
+                        <div className="text-[11px] font-medium text-[var(--ink-faint)]">
+                          Budget Efficiency
+                        </div>
+                        <div className="mt-1 text-xs leading-relaxed text-[var(--ink-soft)]">
+                          {diligenceResult.budgetEfficiencyNote.replace(/\u2014/g, " - ")}
+                        </div>
+                      </div>
+                    </div>
+
+                    {diligenceResult.riskFlags.length > 0 && (
+                      <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)]/65 p-4 space-y-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
+                          <AlertTriangle className="h-3.5 w-3.5 text-[var(--oxblood)]" strokeWidth={1.75} />
+                          <span>Technical &amp; execution risk flags</span>
+                        </div>
+                        <ul className="space-y-1.5">
+                          {diligenceResult.riskFlags.map((flag, idx) => (
+                            <li key={idx} className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                              · {flag.replace(/\u2014/g, " - ")}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {diligenceResult.milestoneChecks.length > 0 && (
+                      <div className="space-y-2.5">
+                        <div className="text-xs font-semibold text-[var(--ink)]">
+                          Milestone verification checks
+                        </div>
+                        <ul className="divide-y divide-[var(--rule)] rounded-2xl border border-[var(--rule)] bg-[var(--paper)] px-4">
+                          {diligenceResult.milestoneChecks.map((mc, idx) => (
+                            <li key={idx} className="py-3 text-xs">
+                              <div className="font-semibold text-[var(--ink)]">
+                                {mc.milestoneTitle.replace(/\u2014/g, " - ")}
+                              </div>
+                              <div className="mt-0.5 text-[var(--ink-soft)]">
+                                {mc.verificationCheck.replace(/\u2014/g, " - ")}
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {diligenceResult.funderQuestions.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-xs font-semibold text-[var(--ink)]">
+                          Suggested diligence questions for Principal Investigator
+                        </div>
+                        <ol className="space-y-1.5">
+                          {diligenceResult.funderQuestions.map((qText, idx) => (
+                            <li
+                              key={idx}
+                              className="flex items-start gap-2 text-xs leading-relaxed text-[var(--ink-soft)]"
+                            >
+                              <span className="font-mono font-semibold text-[var(--oxford)] tabular-nums">
+                                {idx + 1}.
+                              </span>
+                              <span>{qText.replace(/\u2014/g, " - ")}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                    )}
+                  </div>
+                )}
               </BezelCard>
             </section>
 
@@ -1320,6 +1504,63 @@ export default function FundingDetail() {
                 </div>
               )}
             </div>
+
+            {/* Cosine k-NN Comparable Grant Campaigns */}
+            {similarCampaigns.length > 0 && (
+              <section aria-label="Comparable grant campaigns" className="space-y-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="serif text-xl font-medium text-[var(--ink)] sm:text-2xl">
+                    Comparable grant campaigns (Cosine k-NN)
+                  </h2>
+                  <span className="font-mono text-xs text-[var(--ink-faint)] tabular-nums">
+                    Dense scope &amp; methodology match
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  {similarCampaigns.map((sim) => (
+                    <BezelCard
+                      key={`${sim.entityType}-${sim.entityId}`}
+                      interactive
+                      innerClassName="flex h-full flex-col justify-between gap-3 p-5"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-[var(--ink-faint)]">
+                            Research Grant
+                          </span>
+                          <span className="rounded-full border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_10%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+                            {Math.round(sim.matchPercent)}% match
+                          </span>
+                        </div>
+                        <a
+                          href={sim.route || `#/funding/${sim.entityId}`}
+                          className="serif mt-2 block text-lg font-medium leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                        >
+                          {sim.title.replace(/\u2014/g, " - ")}
+                        </a>
+                        {sim.subtitle && (
+                          <p className="mt-1 text-xs text-[var(--ink-soft)]">
+                            {sim.subtitle.replace(/\u2014/g, " - ")}
+                          </p>
+                        )}
+                      </div>
+                      {sim.sharedConcepts && sim.sharedConcepts.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 border-t border-[var(--rule)] pt-3">
+                          {sim.sharedConcepts.slice(0, 4).map((concept) => (
+                            <span
+                              key={concept}
+                              className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] text-[var(--ink-soft)]"
+                            >
+                              {concept}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </BezelCard>
+                  ))}
+                </div>
+              </section>
+            )}
           </>
         }
         rail={
@@ -1581,7 +1822,7 @@ export default function FundingDetail() {
                         type: "MICRO_GRANT" as FundingType,
                         title: "Micro-Grant",
                         desc: "Unrestricted seed support for lab consumables, fieldwork, or open datasets.",
-                        icon: Sparkles,
+                        icon: FlaskConical,
                       },
                       {
                         type: "MILESTONE_TRANCHE" as FundingType,

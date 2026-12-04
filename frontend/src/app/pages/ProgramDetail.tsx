@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
+  ArrowUpRight,
   Bookmark,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Coins,
+  FileCheck2,
   FileText,
   GraduationCap,
-  Sparkles,
+  Lock,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useRouter } from "../router";
 import { DetailShell, DataList, H2, Para } from "../components/DetailShell";
@@ -19,7 +23,14 @@ import {
 import { InstitutionTag } from "../components/AcademicPrimitives";
 import { ApiError } from "../api/client";
 import { fmtDate, statusLabel } from "../api/format";
+import {
+  mlEvaluateAdmissionReadiness,
+  mlGetSimilarEntities,
+  type AdmissionReadinessDto,
+  type SimilarEntityItemDto,
+} from "../api/mlApi";
 import { useSession } from "../providers/SessionProvider";
+import { useSubscription } from "../providers/SubscriptionProvider";
 import { useSavedItems } from "../hooks/useSavedItems";
 import { useToast } from "../components/Toast";
 import {
@@ -169,9 +180,38 @@ function Skeleton() {
   );
 }
 
+function normalizeOfficialUrl(raw?: string | null): string | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return null;
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+function parseProcedureSteps(raw?: string | null): string[] {
+  if (!raw || !raw.trim()) return [];
+  const cleaned = raw.replace(/\u2014/g, " - ").trim();
+  const byLines = cleaned
+    .split(/\r?\n+/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const parts =
+    byLines.length > 1
+      ? byLines
+      : cleaned.includes(";")
+      ? cleaned
+          .split(/;\s+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : cleaned.split(/(?=(?:^|\s)(?:Step\s*\d+[:.)]|\(\d+\)|\d+[.)]\s+[A-Z]))/i).map((s) => s.trim()).filter(Boolean);
+
+  return parts
+    .map((step) => step.replace(/^(?:Step\s*\d+\s*[:.)-]?\s*|\(\d+\)\s*|\d+[.)]\s*)/i, "").trim())
+    .filter(Boolean);
+}
+
 export default function ProgramDetail() {
   const { params } = useRouter();
   const { session } = useSession();
+  const { isPro, subscription } = useSubscription();
   const { isSaved, toggle } = useSavedItems();
   const toast = useToast();
   const id = Number(params.id);
@@ -186,6 +226,19 @@ export default function ProgramDetail() {
   const [applyPending, setApplyPending] = useState(false);
   const [draftTick, setDraftTick] = useState(0);
 
+  // Calibrated Logistic Regression Readiness + What-If Simulator + Cosine k-NN state
+  const [readiness, setReadiness] = useState<AdmissionReadinessDto | null>(null);
+  const [readinessLoading, setReadinessLoading] = useState(false);
+  const [simulatorOpen, setSimulatorOpen] = useState(false);
+  const [simCgpa, setSimCgpa] = useState<number>(3.75);
+  const [simIelts, setSimIelts] = useState<number>(7.5);
+  const [simExtraPubs, setSimExtraPubs] = useState<number>(1);
+  const [simExtraProjects, setSimExtraProjects] = useState<number>(1);
+  const [simPending, setSimPending] = useState(false);
+  const [similarPrograms, setSimilarPrograms] = useState<SimilarEntityItemDto[]>([]);
+
+  const simulatorUnlocked = Boolean(isPro || subscription.whatIfSimulatorUnlocked);
+
   const loadDetail = useCallback(async () => {
     if (!id || Number.isNaN(id)) {
       setError({ status: 404, message: "Invalid programme ID." });
@@ -197,10 +250,14 @@ export default function ProgramDetail() {
     try {
       const data = await programsGet(id);
       setP(data);
+      const simPromise = mlGetSimilarEntities("PROGRAM", id, 4).catch(
+        () => [] as SimilarEntityItemDto[]
+      );
       if (session.signedIn && session.role === "Learner") {
-        const [appsRes, profRes] = await Promise.allSettled([
+        const [appsRes, profRes, simRes] = await Promise.allSettled([
           programApplicationsMe(),
           learnerProfileGet(),
+          simPromise,
         ]);
         if (appsRes.status === "fulfilled") {
           const found = appsRes.value.find(
@@ -210,9 +267,21 @@ export default function ProgramDetail() {
         }
         if (profRes.status === "fulfilled") {
           setLearnerProfile(profRes.value);
+          const parsedCgpa = parseFloat(profRes.value?.cgpa ?? "");
+          if (!Number.isNaN(parsedCgpa) && parsedCgpa >= 2.0 && parsedCgpa <= 4.0) {
+            setSimCgpa(Math.min(4.0, Number((parsedCgpa + 0.15).toFixed(2))));
+          }
+          const parsedIelts = parseFloat(profRes.value?.ieltsScore ?? "");
+          if (!Number.isNaN(parsedIelts) && parsedIelts >= 5.0 && parsedIelts <= 9.0) {
+            setSimIelts(Math.min(9.0, Number((parsedIelts + 0.5).toFixed(1))));
+          }
+        }
+        if (simRes.status === "fulfilled") {
+          setSimilarPrograms(simRes.value ?? []);
         }
       } else {
         setExistingApp(null);
+        setSimilarPrograms(await simPromise);
       }
     } catch (e) {
       if (e instanceof ApiError) {
@@ -228,6 +297,57 @@ export default function ProgramDetail() {
   useEffect(() => {
     void loadDetail();
   }, [loadDetail]);
+
+  const loadBaselineReadiness = useCallback(async () => {
+    if (!id || Number.isNaN(id)) return;
+    setReadinessLoading(true);
+    try {
+      const res = await mlEvaluateAdmissionReadiness({
+        targetType: "PROGRAM",
+        targetId: id,
+      });
+      setReadiness(res);
+    } catch {
+      setReadiness(null);
+    } finally {
+      setReadinessLoading(false);
+    }
+  }, [id]);
+
+  useEffect(() => {
+    void loadBaselineReadiness();
+  }, [loadBaselineReadiness, session.signedIn, session.user?.id]);
+
+  useEffect(() => {
+    if (!simulatorOpen || !simulatorUnlocked || !id || Number.isNaN(id)) return;
+    const timer = window.setTimeout(async () => {
+      setSimPending(true);
+      try {
+        const res = await mlEvaluateAdmissionReadiness({
+          targetType: "PROGRAM",
+          targetId: id,
+          hypotheticalCgpa: simCgpa,
+          hypotheticalIelts: simIelts,
+          extraPublications: simExtraPubs,
+          extraProjects: simExtraProjects,
+        });
+        setReadiness(res);
+      } catch {
+        // Keep last valid readiness result
+      } finally {
+        setSimPending(false);
+      }
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [
+    simulatorOpen,
+    simulatorUnlocked,
+    id,
+    simCgpa,
+    simIelts,
+    simExtraPubs,
+    simExtraProjects,
+  ]);
 
   const refCode = `AP-${String(id || 0).padStart(3, "0")}`;
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -610,7 +730,7 @@ export default function ProgramDetail() {
             </span>
             {hasDraft && !existingApp && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)] px-2.5 py-0.5 font-sans text-[11px] font-semibold text-[var(--oxford)]">
-                <Sparkles className="h-3 w-3" strokeWidth={1.75} />
+                <FileCheck2 className="h-3 w-3" strokeWidth={1.75} />
                 <span>Saved draft ready</span>
               </span>
             )}
@@ -694,6 +814,307 @@ export default function ProgramDetail() {
         }
         body={
           <>
+            {/* Calibrated Logistic Regression Admission Readiness + Pro What-If Simulator */}
+            <BezelCard innerClassName="p-5 sm:p-6 space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                    Calibrated Logistic Regression Readiness
+                  </div>
+                  <h2 className="serif mt-1 text-lg font-medium text-[var(--ink)] sm:text-xl">
+                    Empirical admission fit &amp; feature attributions
+                  </h2>
+                </div>
+
+                {readiness && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full border border-[color-mix(in_srgb,var(--oxford)_30%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_10%,var(--paper-raised))] px-3 py-1 font-mono text-xs font-semibold text-[var(--oxford)] tabular-nums">
+                      {readiness.readinessBand.replace(/\u2014/g, " - ")}
+                    </span>
+                    <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-1 font-mono text-[11px] font-medium text-[var(--ink-soft)] tabular-nums">
+                      Vector cosine {(readiness.vectorCosine * 100).toFixed(0)}%
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {readinessLoading && !readiness ? (
+                <div className="space-y-3 motion-safe:animate-pulse" aria-busy="true">
+                  <div className="h-8 w-36 rounded-lg bg-[var(--paper-deep)]" />
+                  <div className="h-3 w-full rounded-full bg-[var(--paper-deep)]" />
+                </div>
+              ) : readiness ? (
+                <>
+                  <div className="grid grid-cols-1 gap-4 rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4 sm:grid-cols-3">
+                    <div>
+                      <div className="text-xs font-medium text-[var(--ink-faint)]">
+                        Calibrated readiness probability
+                      </div>
+                      <div className="mt-1 flex items-baseline gap-2">
+                        <span className="font-mono text-3xl font-bold text-[var(--ink)] tabular-nums">
+                          {Math.round(readiness.probabilityPercent)}%
+                        </span>
+                        {readiness.whatIfApplied && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 font-mono text-xs font-semibold tabular-nums ${
+                              readiness.deltaPercent >= 0
+                                ? "bg-[color-mix(in_srgb,var(--moss)_12%,transparent)] text-[var(--moss)]"
+                                : "bg-[color-mix(in_srgb,var(--oxblood)_12%,transparent)] text-[var(--oxblood)]"
+                            }`}
+                          >
+                            {readiness.deltaPercent >= 0
+                              ? `+${Math.round(readiness.deltaPercent)}%`
+                              : `${Math.round(readiness.deltaPercent)}%`}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
+                        Baseline {Math.round(readiness.baselinePercent)}% · {readiness.modelLabel.replace(/\u2014/g, " - ")}
+                      </div>
+                    </div>
+
+                    <div className="sm:col-span-2 flex flex-col justify-center space-y-2">
+                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--paper-deep)]">
+                        <div
+                          className="h-full rounded-full transition-all duration-300"
+                          style={{
+                            width: `${Math.min(100, Math.max(4, readiness.probabilityPercent))}%`,
+                            background:
+                              readiness.probabilityPercent >= 70 ? "var(--moss)" : "var(--oxford)",
+                          }}
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-soft)]">
+                        <span>Profile-to-programme semantic alignment</span>
+                        <span className="font-mono font-semibold text-[var(--ink)] tabular-nums">
+                          Cosine {readiness.vectorCosine.toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {readiness.featureAttributions.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-xs font-semibold text-[var(--ink)]">
+                        Logistic regression feature attributions
+                      </div>
+                      <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {readiness.featureAttributions.map((attr, idx) => (
+                          <li
+                            key={`${attr.feature}-${idx}`}
+                            className="flex items-center justify-between gap-3 rounded-xl border border-[var(--rule)] bg-[var(--paper)] px-3.5 py-2.5 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-semibold text-[var(--ink)]">
+                                {attr.feature.replace(/\u2014/g, " - ")}
+                              </div>
+                              <div className="truncate text-[11px] text-[var(--ink-soft)]">
+                                {attr.valueSummary.replace(/\u2014/g, " - ")}
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
+                                attr.positive
+                                  ? "bg-[color-mix(in_srgb,var(--moss)_12%,transparent)] text-[var(--moss)]"
+                                  : "bg-[color-mix(in_srgb,var(--oxblood)_10%,transparent)] text-[var(--oxblood)]"
+                              }`}
+                            >
+                              {attr.contributionPoints >= 0
+                                ? `+${attr.contributionPoints.toFixed(1)}`
+                                : attr.contributionPoints.toFixed(1)}{" "}
+                              pts
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {readiness.actionableGaps.length > 0 && (
+                    <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper-deep)]/60 p-3.5 space-y-1.5">
+                      <div className="text-xs font-semibold text-[var(--ink)]">
+                        Actionable preparation steps
+                      </div>
+                      <ul className="space-y-1">
+                        {readiness.actionableGaps.map((gap, idx) => (
+                          <li key={idx} className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                            · {gap.replace(/\u2014/g, " - ")}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                  Sign in with your scholarly profile to compute your calibrated L2 logistic regression readiness score and feature attributions for this programme.
+                </p>
+              )}
+
+              {/* Subscriber Perk: Interactive What-If Readiness Simulator */}
+              <div className="border-t border-[var(--rule)] pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    aria-expanded={simulatorOpen}
+                    onClick={() => setSimulatorOpen((prev) => !prev)}
+                    className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--oxford)] hover:underline"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Interactive What-If Readiness Simulator</span>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                        simulatorOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  {!simulatorUnlocked && (
+                    <a
+                      href="#/pricing"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)] hover:underline"
+                    >
+                      <Lock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                      <span>Unlock Interactive What-If Simulator with Researcher Pro -&gt;</span>
+                    </a>
+                  )}
+                </div>
+
+                {simulatorOpen && (
+                  <div className="mt-4 rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)]/70 p-4">
+                    {simulatorUnlocked ? (
+                      <div className="space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-[var(--ink)]">
+                            Adjust hypothetical milestones to test live readiness lift
+                          </span>
+                          <div className="flex items-center gap-3">
+                            {simPending && (
+                              <span className="font-mono text-[11px] text-[var(--ink-faint)]">
+                                Recalculating...
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void loadBaselineReadiness()}
+                              className="text-xs font-semibold text-[var(--oxford)] hover:underline"
+                            >
+                              Reset to baseline
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                          <label className="space-y-1.5 block">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-medium text-[var(--ink-soft)]">
+                                Hypothetical CGPA
+                              </span>
+                              <span className="font-mono font-semibold text-[var(--ink)] tabular-nums">
+                                {simCgpa.toFixed(2)} / 4.00
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={2.5}
+                              max={4.0}
+                              step={0.05}
+                              value={simCgpa}
+                              onChange={(e) => setSimCgpa(Number(e.target.value))}
+                              className="w-full accent-[var(--oxford)]"
+                            />
+                          </label>
+
+                          <label className="space-y-1.5 block">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-medium text-[var(--ink-soft)]">
+                                Hypothetical IELTS
+                              </span>
+                              <span className="font-mono font-semibold text-[var(--ink)] tabular-nums">
+                                {simIelts.toFixed(1)} / 9.0
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={5.5}
+                              max={9.0}
+                              step={0.5}
+                              value={simIelts}
+                              onChange={(e) => setSimIelts(Number(e.target.value))}
+                              className="w-full accent-[var(--oxford)]"
+                            />
+                          </label>
+
+                          <div className="flex items-center justify-between rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] px-3.5 py-2.5 text-xs">
+                            <span className="font-medium text-[var(--ink-soft)]">
+                              + Extra Publications
+                            </span>
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSimExtraPubs((n) => Math.max(0, n - 1))}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] font-mono font-bold text-[var(--ink)]"
+                                aria-label="Decrease extra publications"
+                              >
+                                -
+                              </button>
+                              <span className="w-6 text-center font-mono font-semibold text-[var(--ink)] tabular-nums">
+                                +{simExtraPubs}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setSimExtraPubs((n) => Math.min(10, n + 1))}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] font-mono font-bold text-[var(--ink)]"
+                                aria-label="Increase extra publications"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] px-3.5 py-2.5 text-xs">
+                            <span className="font-medium text-[var(--ink-soft)]">
+                              + Extra Research Projects
+                            </span>
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSimExtraProjects((n) => Math.max(0, n - 1))}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] font-mono font-bold text-[var(--ink)]"
+                                aria-label="Decrease extra research projects"
+                              >
+                                -
+                              </button>
+                              <span className="w-6 text-center font-mono font-semibold text-[var(--ink)] tabular-nums">
+                                +{simExtraProjects}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setSimExtraProjects((n) => Math.min(10, n + 1))}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] font-mono font-bold text-[var(--ink)]"
+                                aria-label="Increase extra research projects"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <p className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                          Your real baseline logistic regression score and feature attributions above are always free. Upgrade to simulate hypothetical CGPA, IELTS, publication, and project gains before applying.
+                        </p>
+                        <PillLink href="#/pricing" variant="accent" className="shrink-0 !text-xs">
+                          Unlock Interactive What-If Simulator with Researcher Pro -&gt;
+                        </PillLink>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </BezelCard>
+
             {/* Applicant Readiness Check */}
             <BezelCard innerClassName="p-5 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -785,6 +1206,99 @@ export default function ProgramDetail() {
                 ))}
               </ul>
             </BezelCard>
+
+            {/* Step-by-Step Official Application Procedure */}
+            {(() => {
+              const steps = parseProcedureSteps(p.applicationProcedure);
+              const officialHref = normalizeOfficialUrl(p.officialUrl);
+              if (steps.length === 0 && !officialHref) return null;
+              return (
+                <BezelCard>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <H2 index="04">Official application procedure</H2>
+                    {officialHref && (
+                      <PillLink href={officialHref} variant="ghost" external className="!text-xs">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>Official admissions portal</span>
+                          <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        </span>
+                      </PillLink>
+                    )}
+                  </div>
+
+                  {steps.length > 0 && (
+                    <ol className="mt-4 divide-y divide-[var(--rule)]">
+                      {steps.map((stepText, idx) => (
+                        <li
+                          key={idx}
+                          className="flex items-start gap-3.5 py-3.5 text-sm leading-relaxed text-[var(--ink)]"
+                        >
+                          <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--oxford)_11%,transparent)] font-mono text-xs font-semibold text-[var(--oxford)] tabular-nums">
+                            {String(idx + 1).padStart(2, "0")}
+                          </span>
+                          <span>{stepText}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </BezelCard>
+              );
+            })()}
+
+            {/* Cosine k-NN Similar Programmes */}
+            {similarPrograms.length > 0 && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <H2>Similar programmes (Cosine k-NN)</H2>
+                  <span className="font-mono text-xs text-[var(--ink-faint)] tabular-nums">
+                    Dense curriculum similarity
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  {similarPrograms.map((sim) => (
+                    <BezelCard
+                      key={`${sim.entityType}-${sim.entityId}`}
+                      interactive
+                      innerClassName="flex h-full flex-col justify-between gap-3 p-5"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-[var(--ink-faint)]">
+                            Degree Programme
+                          </span>
+                          <span className="rounded-full border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_10%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+                            {Math.round(sim.matchPercent)}% match
+                          </span>
+                        </div>
+                        <a
+                          href={sim.route || `#/programs/${sim.entityId}`}
+                          className="serif mt-2 block text-lg font-medium leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                        >
+                          {sim.title.replace(/\u2014/g, " - ")}
+                        </a>
+                        {sim.subtitle && (
+                          <p className="mt-1 text-xs text-[var(--ink-soft)]">
+                            {sim.subtitle.replace(/\u2014/g, " - ")}
+                          </p>
+                        )}
+                      </div>
+                      {sim.sharedConcepts && sim.sharedConcepts.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 border-t border-[var(--rule)] pt-3">
+                          {sim.sharedConcepts.slice(0, 4).map((concept) => (
+                            <span
+                              key={concept}
+                              className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] text-[var(--ink-soft)]"
+                            >
+                              {concept}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </BezelCard>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         }
         rail={
@@ -1005,6 +1519,8 @@ export default function ProgramDetail() {
         <ApplyFlow
           title={p.name}
           refCode={refCode}
+          targetType="PROGRAM"
+          targetId={p.id}
           onClose={() => {
             setApply(false);
             setApplyError("");

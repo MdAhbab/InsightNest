@@ -1,6 +1,12 @@
 import { useEffect, useId, useState } from "react";
-import { CheckCircle2, FileText, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, FileCheck2, FileText, Trash2, Upload, X } from "lucide-react";
+import { ApiError } from "../api/client";
+import {
+  aiCritiqueApplication,
+  type ApplicationCriticResponse,
+} from "../api/aiWorkflowsApi";
 import { useSession } from "../providers/SessionProvider";
+import { useSubscription } from "../providers/SubscriptionProvider";
 import { useToast } from "./Toast";
 import {
   learnerProfileGet,
@@ -75,6 +81,8 @@ export function ApplyFlow({
   onClose,
   title,
   refCode,
+  targetType,
+  targetId,
   onSubmit,
   submitError,
 }: {
@@ -82,12 +90,15 @@ export function ApplyFlow({
   onClose: () => void;
   title: string;
   refCode: string;
+  targetType?: "PROGRAM" | "SCHOLARSHIP";
+  targetId?: number;
   /** Called on final step submit. Receives all field values + optional `supportingDocumentPath`. Should throw on failure. */
   onSubmit?: (answers: Record<string, string>) => Promise<void>;
   /** Error message to display inside modal on submission failure. */
   submitError?: string;
 }) {
   const { session } = useSession();
+  const { refreshSubscription } = useSubscription();
   const toast = useToast();
   const titleId = useId();
 
@@ -100,6 +111,17 @@ export function ApplyFlow({
   const [done, setDone] = useState(false);
   const [pending, setPending] = useState(false);
   const [localError, setLocalError] = useState("");
+
+  // Embedded Agent 2: SOP & Programme Fit Critic state
+  const [critiquePending, setCritiquePending] = useState(false);
+  const [critiqueError, setCritiqueError] = useState("");
+  const [critiqueNeedPro, setCritiqueNeedPro] = useState(false);
+  const [critiqueResult, setCritiqueResult] = useState<ApplicationCriticResponse | null>(null);
+
+  const resolvedTargetType: "PROGRAM" | "SCHOLARSHIP" =
+    targetType ?? (refCode.toUpperCase().startsWith("SC-") ? "SCHOLARSHIP" : "PROGRAM");
+  const resolvedTargetId: number =
+    targetId ?? (Number(refCode.replace(/[^0-9]/g, "")) || 1);
 
   // Body scroll lock & Escape handler
   useEffect(() => {
@@ -268,6 +290,67 @@ export function ApplyFlow({
     setI((prev) => Math.min(steps.length - 1, prev + 1));
   };
 
+  const handleRunCritique = async (statementKey: string) => {
+    const statementText = (v[statementKey] ?? "").trim();
+    if (!statementText) {
+      setCritiqueNeedPro(false);
+      setCritiqueError("Write a draft statement above before running the programme fit audit.");
+      return;
+    }
+    if (!session.signedIn) {
+      setCritiqueNeedPro(false);
+      setCritiqueError("Sign in to audit your statement against institutional requirements.");
+      return;
+    }
+    setCritiquePending(true);
+    setCritiqueError("");
+    setCritiqueNeedPro(false);
+    try {
+      const highlightsText = [
+        v.degree || v.deg,
+        v.inst,
+        v.gpa ? `GPA ${v.gpa}` : "",
+        v.title,
+        v.sup,
+        v.abstract,
+        v.proj,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+
+      const res = await aiCritiqueApplication({
+        targetType: resolvedTargetType,
+        targetId: resolvedTargetId,
+        statementText,
+        highlightsText: highlightsText || undefined,
+      });
+      setCritiqueResult(res);
+      void refreshSubscription();
+    } catch (e) {
+      if (e instanceof ApiError) {
+        if (e.status === 402 || e.status === 403) {
+          setCritiqueNeedPro(true);
+        }
+        setCritiqueError(e.message.replace(/\u2014/g, " - "));
+      } else {
+        setCritiqueError("Could not run statement audit right now.");
+      }
+    } finally {
+      setCritiquePending(false);
+    }
+  };
+
+  const handleInsertPolishedOpening = (statementKey: string) => {
+    const excerpt = critiqueResult?.polishedOpeningExcerpt?.replace(/\u2014/g, " - ").trim();
+    if (!excerpt) return;
+    setV((prev) => {
+      const existing = (prev[statementKey] ?? "").trim();
+      const combined = existing ? `${excerpt}\n\n${existing}` : excerpt;
+      return { ...prev, [statementKey]: combined };
+    });
+    toast("Inserted polished opening paragraph above your draft", "ok");
+  };
+
   const handleSubmit = async () => {
     if (!validateCurrentStep(true)) return;
     if (onSubmit) {
@@ -343,7 +426,7 @@ export function ApplyFlow({
               )}
               {!draftRestored && autoPrefilled && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--oxford)]">
-                  <Sparkles className="h-3 w-3" strokeWidth={1.75} />
+                  <FileCheck2 className="h-3 w-3" strokeWidth={1.75} />
                   Dossier pre-filled
                 </span>
               )}
@@ -531,6 +614,160 @@ export function ApplyFlow({
             );
           })}
         </div>
+
+        {/* Embedded Agent 2: SOP & Programme Fit Critic */}
+        {(() => {
+          const statementField = step.fields.find(
+            (f) => f.key === "statement" || f.key === "stmt"
+          );
+          if (!statementField) return null;
+
+          return (
+            <div className="mt-6 rounded-2xl border border-[var(--rule-strong)] bg-[var(--paper-deep)]/60 p-4 sm:p-5 space-y-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                    SOP &amp; Programme Fit Critic
+                  </div>
+                  <p className="mt-0.5 text-xs text-[var(--ink-soft)]">
+                    Evaluate specificity, institutional alignment, empirical evidence, and matching laboratories before submitting.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={critiquePending}
+                  onClick={() => void handleRunCritique(statementField.key)}
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-[var(--oxford)] px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                >
+                  <FileCheck2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <span>
+                    {critiquePending
+                      ? "Auditing statement..."
+                      : "Audit Statement Against Programme"}
+                  </span>
+                </button>
+              </div>
+
+              {critiqueError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-[color-mix(in_srgb,var(--oxblood)_35%,var(--rule))] bg-[color-mix(in_srgb,var(--oxblood)_8%,var(--paper))] px-3.5 py-2.5 text-xs text-[var(--oxblood)] flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span>{critiqueError}</span>
+                  {critiqueNeedPro && (
+                    <a
+                      href="#/pricing"
+                      onClick={onClose}
+                      className="font-semibold text-[var(--oxford)] underline underline-offset-2"
+                    >
+                      Upgrade to Researcher Pro -&gt;
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {critiqueResult && (
+                <div className="space-y-4 border-t border-[var(--rule)] pt-4">
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    {[
+                      { label: "Overall Fit", val: critiqueResult.overallScore },
+                      { label: "Specificity", val: critiqueResult.specificityScore },
+                      { label: "Alignment", val: critiqueResult.alignmentScore },
+                      { label: "Evidence", val: critiqueResult.evidenceScore },
+                    ].map((metric) => (
+                      <div
+                        key={metric.label}
+                        className="rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] p-3"
+                      >
+                        <div className="text-[11px] font-medium text-[var(--ink-faint)]">
+                          {metric.label}
+                        </div>
+                        <div className="mt-1 font-mono text-lg font-bold text-[var(--oxford)] tabular-nums">
+                          {metric.val}
+                          <span className="text-xs font-normal text-[var(--ink-faint)]">/100</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {critiqueResult.recommendedFacultyOrLabs.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-xs font-semibold text-[var(--ink)]">
+                        Recommended faculty &amp; laboratories to reference
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {critiqueResult.recommendedFacultyOrLabs.map((rec, idx) => (
+                          <a
+                            key={`${rec.name}-${idx}`}
+                            href={rec.route}
+                            onClick={onClose}
+                            className="group flex items-center justify-between gap-2 rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--oxford)]"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-semibold text-[var(--ink)] group-hover:text-[var(--oxford)]">
+                                {rec.name.replace(/\u2014/g, " - ")}
+                              </div>
+                              {rec.subtitle && (
+                                <div className="truncate text-[11px] text-[var(--ink-soft)]">
+                                  {rec.subtitle.replace(/\u2014/g, " - ")}
+                                </div>
+                              )}
+                            </div>
+                            <ArrowUpRight
+                              className="h-3.5 w-3.5 shrink-0 text-[var(--ink-faint)] group-hover:text-[var(--oxford)]"
+                              strokeWidth={1.75}
+                            />
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {critiqueResult.revisionActions.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-semibold text-[var(--ink)]">
+                        Recommended revision actions
+                      </div>
+                      <ul className="space-y-1.5">
+                        {critiqueResult.revisionActions.map((act, idx) => (
+                          <li
+                            key={idx}
+                            className="flex items-start gap-2 text-xs leading-relaxed text-[var(--ink-soft)]"
+                          >
+                            <span className="font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+                              {idx + 1}.
+                            </span>
+                            <span>{act.replace(/\u2014/g, " - ")}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {critiqueResult.polishedOpeningExcerpt && (
+                    <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[var(--ink)]">
+                          Suggested scholarly opening
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleInsertPolishedOpening(statementField.key)}
+                          className="rounded-full border border-[var(--oxford)] bg-[color-mix(in_srgb,var(--oxford)_10%,var(--paper-raised))] px-3 py-1 text-xs font-semibold text-[var(--oxford)] transition-colors hover:bg-[var(--oxford)] hover:text-white"
+                        >
+                          Insert Polished Opening
+                        </button>
+                      </div>
+                      <p className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                        {critiqueResult.polishedOpeningExcerpt.replace(/\u2014/g, " - ")}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {errorMsg && (
           <div

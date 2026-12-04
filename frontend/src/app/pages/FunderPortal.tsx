@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ArrowUpRight,
   Award,
   Bookmark,
@@ -18,7 +19,12 @@ import {
   X,
 } from "lucide-react";
 import { ApiError } from "../api/client";
+import {
+  aiAuditGrantDiligence,
+  type GrantDiligenceResponse,
+} from "../api/aiWorkflowsApi";
 import { usersSettingsGet, type ScholarlyProfileDto } from "../api/endpoints";
+import { useSubscription } from "../providers/SubscriptionProvider";
 import { fmtDate, fmtMoney } from "../api/format";
 import {
   fundingTypeLabel,
@@ -80,6 +86,7 @@ function escapeCsvCell(val: string | number | null | undefined): string {
 
 export default function FunderPortal() {
   const { session } = useSession();
+  const { refreshSubscription } = useSubscription();
   const { query } = useRouter();
   const toast = useToast();
   const savedItems = useSavedItems();
@@ -97,6 +104,13 @@ export default function FunderPortal() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [certificateTarget, setCertificateTarget] = useState<MyPledgeItemDto | null>(null);
+
+  // Embedded Agent 3: Technical Due-Diligence & Milestone Audit state
+  const [selectedAuditId, setSelectedAuditId] = useState<number | null>(null);
+  const [diligencePending, setDiligencePending] = useState(false);
+  const [diligenceError, setDiligenceError] = useState("");
+  const [diligenceNeedPro, setDiligenceNeedPro] = useState(false);
+  const [diligenceResult, setDiligenceResult] = useState<GrantDiligenceResponse | null>(null);
 
   useEffect(() => {
     const t = query.get("tab");
@@ -167,6 +181,77 @@ export default function FunderPortal() {
       savedItems.items.length > 0 ? savedItems.isSaved("FUNDING_CAMPAIGN", c.id) : true
     );
   }, [workspace, savedItems]);
+
+  const auditableCampaigns = useMemo(() => {
+    if (!workspace) return [] as { id: number; title: string; source: string }[];
+    const map = new Map<number, { id: number; title: string; source: string }>();
+    for (const p of workspace.pledges) {
+      if (!map.has(p.campaignId)) {
+        map.set(p.campaignId, {
+          id: p.campaignId,
+          title: p.campaignTitle,
+          source: "Active Grant",
+        });
+      }
+    }
+    for (const n of workspace.ndaVault) {
+      if (!map.has(n.campaignId)) {
+        map.set(n.campaignId, {
+          id: n.campaignId,
+          title: n.campaignTitle,
+          source: "NDA Vault",
+        });
+      }
+    }
+    for (const s of shortlistedCampaigns) {
+      if (!map.has(s.id)) {
+        map.set(s.id, {
+          id: s.id,
+          title: s.title,
+          source: "Shortlisted",
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [workspace, shortlistedCampaigns]);
+
+  useEffect(() => {
+    if (selectedAuditId == null && auditableCampaigns.length > 0) {
+      setSelectedAuditId(auditableCampaigns[0].id);
+    }
+  }, [auditableCampaigns, selectedAuditId]);
+
+  const handleRunDiligence = async (overrideCampaignId?: number) => {
+    const cid = overrideCampaignId ?? selectedAuditId ?? auditableCampaigns[0]?.id;
+    if (!cid) {
+      setDiligenceError("Shortlist or back a research campaign first to run a technical audit.");
+      return;
+    }
+    if (overrideCampaignId != null) {
+      setSelectedAuditId(overrideCampaignId);
+      const el = document.getElementById("funder-diligence-panel");
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    setDiligencePending(true);
+    setDiligenceError("");
+    setDiligenceNeedPro(false);
+    try {
+      const res = await aiAuditGrantDiligence({ campaignId: cid });
+      setDiligenceResult(res);
+      void refreshSubscription();
+    } catch (e) {
+      if (e instanceof ApiError) {
+        if (e.status === 402 || e.status === 403) {
+          setDiligenceNeedPro(true);
+        }
+        setDiligenceError(e.message.replace(/\u2014/g, " - "));
+      } else {
+        setDiligenceError("Could not run technical due-diligence audit right now.");
+      }
+    } finally {
+      setDiligencePending(false);
+    }
+  };
 
   const shortlistedCount = useMemo(() => {
     const savedFundingCount = savedItems.items.filter(
@@ -505,6 +590,164 @@ export default function FunderPortal() {
           </div>
         ) : !workspace ? null : (
           <>
+            {/* Embedded Agent 3: Technical Due-Diligence & Milestone Audit Workspace Card */}
+            {auditableCampaigns.length > 0 && (
+              <section id="funder-diligence-panel" aria-label="Technical due-diligence audit">
+                <BezelCard innerClassName="p-6 sm:p-7 space-y-5">
+                  <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+                    <div className="space-y-1">
+                      <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                        Grantmaking Due-Diligence Studio
+                      </div>
+                      <h2 className="serif text-lg font-medium text-[var(--ink)] sm:text-xl">
+                        Technical milestone verifiability &amp; budget audit
+                      </h2>
+                      <p className="text-xs text-[var(--ink-soft)]">
+                        Evaluate protocol verifiability, tranche deliverables, and PI diligence questions across your backed, NDA, and shortlisted labs.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                      <select
+                        aria-label="Select campaign for due-diligence audit"
+                        value={selectedAuditId ?? ""}
+                        onChange={(e) => {
+                          setSelectedAuditId(Number(e.target.value));
+                          setDiligenceResult(null);
+                          setDiligenceError("");
+                        }}
+                        className="h-10 max-w-full rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-4 text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--oxford)] sm:max-w-[280px]"
+                      >
+                        {auditableCampaigns.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.title} ({c.source})
+                          </option>
+                        ))}
+                      </select>
+
+                      <PillButton
+                        variant="accent"
+                        withIcon={false}
+                        disabled={diligencePending}
+                        onClick={() => void handleRunDiligence()}
+                        className="shrink-0 !text-xs"
+                      >
+                        {diligencePending
+                          ? "Running due-diligence..."
+                          : "Run Technical Due-Diligence & Milestone Audit"}
+                      </PillButton>
+                    </div>
+                  </div>
+
+                  {diligenceError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-[color-mix(in_srgb,var(--oxblood)_35%,var(--rule))] bg-[color-mix(in_srgb,var(--oxblood)_8%,var(--paper))] px-4 py-3 text-xs text-[var(--oxblood)] flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <span>{diligenceError}</span>
+                      {diligenceNeedPro && (
+                        <a
+                          href="#/pricing"
+                          className="font-semibold text-[var(--oxford)] underline underline-offset-2"
+                        >
+                          Upgrade to Researcher Pro -&gt;
+                        </a>
+                      )}
+                    </div>
+                  )}
+
+                  {diligenceResult && (
+                    <div className="space-y-5 border-t border-[var(--rule)] pt-5">
+                      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+                        <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4">
+                          <div className="text-[11px] font-medium text-[var(--ink-faint)]">
+                            Diligence Verdict
+                          </div>
+                          <div className="mt-1 text-sm font-bold text-[var(--ink)]">
+                            {diligenceResult.diligenceVerdict.replace(/\u2014/g, " - ")}
+                          </div>
+                        </div>
+                        <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4">
+                          <div className="text-[11px] font-medium text-[var(--ink-faint)]">
+                            Verifiability Score
+                          </div>
+                          <div className="mt-1 font-mono text-2xl font-bold text-[var(--oxford)] tabular-nums">
+                            {diligenceResult.verifiabilityScore}
+                            <span className="text-xs font-normal text-[var(--ink-faint)]">/100</span>
+                          </div>
+                        </div>
+                        <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4">
+                          <div className="text-[11px] font-medium text-[var(--ink-faint)]">
+                            Budget Efficiency
+                          </div>
+                          <div className="mt-1 text-xs leading-relaxed text-[var(--ink-soft)]">
+                            {diligenceResult.budgetEfficiencyNote.replace(/\u2014/g, " - ")}
+                          </div>
+                        </div>
+                      </div>
+
+                      {diligenceResult.riskFlags.length > 0 && (
+                        <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)]/65 p-4 space-y-2">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
+                            <AlertTriangle className="h-3.5 w-3.5 text-[var(--oxblood)]" strokeWidth={1.75} />
+                            <span>Technical &amp; execution risk flags</span>
+                          </div>
+                          <ul className="space-y-1.5">
+                            {diligenceResult.riskFlags.map((flag, idx) => (
+                              <li key={idx} className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                                · {flag.replace(/\u2014/g, " - ")}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {diligenceResult.milestoneChecks.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="text-xs font-semibold text-[var(--ink)]">
+                            Milestone verification checks
+                          </div>
+                          <ul className="divide-y divide-[var(--rule)] rounded-2xl border border-[var(--rule)] bg-[var(--paper)] px-4">
+                            {diligenceResult.milestoneChecks.map((mc, idx) => (
+                              <li key={idx} className="py-3 text-xs">
+                                <div className="font-semibold text-[var(--ink)]">
+                                  {mc.milestoneTitle.replace(/\u2014/g, " - ")}
+                                </div>
+                                <div className="mt-0.5 text-[var(--ink-soft)]">
+                                  {mc.verificationCheck.replace(/\u2014/g, " - ")}
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {diligenceResult.funderQuestions.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="text-xs font-semibold text-[var(--ink)]">
+                            Questions for Principal Investigator
+                          </div>
+                          <ol className="space-y-1.5">
+                            {diligenceResult.funderQuestions.map((qText, idx) => (
+                              <li
+                                key={idx}
+                                className="flex items-start gap-2 text-xs leading-relaxed text-[var(--ink-soft)]"
+                              >
+                                <span className="font-mono font-semibold text-[var(--oxford)] tabular-nums">
+                                  {idx + 1}.
+                                </span>
+                                <span>{qText.replace(/\u2014/g, " - ")}</span>
+                              </li>
+                            ))}
+                          </ol>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </BezelCard>
+              </section>
+            )}
+
             {/* TAB 1: Active Grants & Ledger */}
             {tab === "grants" && (
               <section aria-label="Active grants and ledger" className="space-y-5">

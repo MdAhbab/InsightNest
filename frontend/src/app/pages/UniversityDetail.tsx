@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, Bookmark } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bookmark, Search } from "lucide-react";
 import { useRouter } from "../router";
 import { DetailShell, DataList, H2, Para } from "../components/DetailShell";
 import { UniversityRecommendations } from "../components/UniversityRecommendations";
@@ -21,6 +21,10 @@ import {
   type ProgramDto,
   type ResearchProjectDto,
 } from "../api/endpoints";
+import {
+  mlGetSimilarEntities,
+  type SimilarEntityItemDto,
+} from "../api/mlApi";
 
 const INSTITUTION_STOPWORDS = new Set([
   "university",
@@ -189,6 +193,8 @@ export default function UniversityDetail() {
   const [tab, setTab] = useState<DetailTab>("overview");
   const [inProgs, setInProgs] = useState<ProgramDto[]>([]);
   const [inResearch, setInResearch] = useState<ResearchProjectDto[]>([]);
+  const [peerInstitutions, setPeerInstitutions] = useState<SimilarEntityItemDto[]>([]);
+  const [deptFilter, setDeptFilter] = useState("");
 
   const loadDetail = useCallback(async () => {
     if (!id || Number.isNaN(id)) {
@@ -198,15 +204,18 @@ export default function UniversityDetail() {
     }
     setLoading(true);
     setError(null);
+    setDeptFilter("");
     try {
       const data = await universitiesGet(id);
       setU(data);
-      const [progsData, resData] = await Promise.all([
+      const [progsData, resData, peersData] = await Promise.all([
         programsList({ page: 0, size: 50, universityId: id }),
         researchList({ page: 0, size: 50 }),
+        mlGetSimilarEntities("UNIVERSITY", id, 4).catch(() => [] as SimilarEntityItemDto[]),
       ]);
       setInProgs(progsData.content);
       setInResearch(resData.content.filter((r) => matchesInstitution(r.institution, data.name)));
+      setPeerInstitutions(peersData ?? []);
     } catch (e) {
       if (e instanceof ApiError) {
         setError({ status: e.status, message: e.message });
@@ -437,6 +446,80 @@ export default function UniversityDetail() {
                 )}
               </div>
 
+              {/* Top 20 Catalogued Academic Departments & Faculties from UniversityDto */}
+              {u.departments && u.departments.length > 0 && (
+                <div className="space-y-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <H2>Academic departments &amp; faculties</H2>
+                      <span className="rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-xs font-semibold text-[var(--oxford)] tabular-nums">
+                        {u.departments.length} catalogued
+                      </span>
+                    </div>
+                    {u.departments.length > 6 && (
+                      <div className="relative w-full sm:max-w-[240px]">
+                        <Search
+                          className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-faint)]"
+                          strokeWidth={1.7}
+                          aria-hidden="true"
+                        />
+                        <input
+                          type="search"
+                          value={deptFilter}
+                          onChange={(e) => setDeptFilter(e.target.value)}
+                          placeholder="Filter departments..."
+                          aria-label="Filter academic departments"
+                          className="h-9 w-full rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] pl-8 pr-3 text-xs text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none focus:border-[var(--oxford)]"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <ul className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {u.departments
+                      .filter((dept) =>
+                        !deptFilter.trim()
+                          ? true
+                          : dept.toLowerCase().includes(deptFilter.trim().toLowerCase())
+                      )
+                      .map((dept, idx) => {
+                        const cleanDept = dept.replace(/\u2014/g, " - ").trim();
+                        const hasMatchingProgram = inProgs.some(
+                          (p) =>
+                            (p.department ?? "").toLowerCase().includes(cleanDept.toLowerCase()) ||
+                            cleanDept.toLowerCase().includes((p.department ?? "___").toLowerCase())
+                        );
+                        const targetHref = hasMatchingProgram
+                          ? `#/programs?universityId=${u.id}&q=${encodeURIComponent(cleanDept)}`
+                          : `#/explore?q=${encodeURIComponent(`${u.name} ${cleanDept}`)}`;
+
+                        return (
+                          <li key={`${cleanDept}-${idx}`}>
+                            <a
+                              href={targetHref}
+                              className="group flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--rule)] bg-[var(--paper-raised)] px-4 py-3 text-left transition-colors hover:border-[var(--oxford)]"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <span className="shrink-0 font-mono text-[11px] font-semibold text-[var(--ink-faint)] tabular-nums">
+                                  {String(idx + 1).padStart(2, "0")}
+                                </span>
+                                <span className="truncate text-xs font-semibold text-[var(--ink)] group-hover:text-[var(--oxford)] sm:text-[13px]">
+                                  {cleanDept}
+                                </span>
+                              </div>
+                              <ArrowRight
+                                className="h-3.5 w-3.5 shrink-0 text-[var(--ink-faint)] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-[var(--oxford)]"
+                                strokeWidth={1.7}
+                                aria-hidden="true"
+                              />
+                            </a>
+                          </li>
+                        );
+                      })}
+                  </ul>
+                </div>
+              )}
+
               {/* Real Dynamic Departments derived strictly from inProgs + inResearch */}
               {dynamicDepartments.length > 0 && (
                 <div className="space-y-4">
@@ -477,6 +560,61 @@ export default function UniversityDetail() {
 
               {/* Single canonical mount of UniversityRecommendations */}
               <UniversityRecommendations universityId={u.id} universityName={u.name} />
+
+              {/* Cosine k-NN Peer Institutions Strip */}
+              {peerInstitutions.length > 0 && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <H2>Peer institutions (Cosine k-NN)</H2>
+                    <span className="font-mono text-xs text-[var(--ink-faint)] tabular-nums">
+                      Manifold vector similarity
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                    {peerInstitutions.map((peer) => (
+                      <BezelCard
+                        key={`${peer.entityType}-${peer.entityId}`}
+                        interactive
+                        innerClassName="flex h-full flex-col justify-between gap-3 p-5"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-[var(--ink-faint)]">
+                              Peer University
+                            </span>
+                            <span className="rounded-full border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_10%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+                              {Math.round(peer.matchPercent)}% match
+                            </span>
+                          </div>
+                          <a
+                            href={peer.route || `#/universities/${peer.entityId}`}
+                            className="serif mt-2 block text-lg font-medium leading-snug text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                          >
+                            {peer.title.replace(/\u2014/g, " - ")}
+                          </a>
+                          {peer.subtitle && (
+                            <p className="mt-1 text-xs text-[var(--ink-soft)]">
+                              {peer.subtitle.replace(/\u2014/g, " - ")}
+                            </p>
+                          )}
+                        </div>
+                        {peer.sharedConcepts && peer.sharedConcepts.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 border-t border-[var(--rule)] pt-3">
+                            {peer.sharedConcepts.slice(0, 4).map((concept) => (
+                              <span
+                                key={concept}
+                                className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] text-[var(--ink-soft)]"
+                              >
+                                {concept}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </BezelCard>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

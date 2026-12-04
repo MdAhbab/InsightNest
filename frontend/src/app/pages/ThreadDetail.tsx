@@ -3,6 +3,8 @@ import { motion, useReducedMotion } from "motion/react";
 import {
   ArrowLeft,
   ArrowUp,
+  ArrowUpRight,
+  BookOpen,
   CheckCircle2,
   Eye,
   MessageSquare,
@@ -10,9 +12,14 @@ import {
   PenLine,
   Trash2,
 } from "lucide-react";
+import {
+  aiGroundForumThread,
+  type ForumGroundingResponse,
+} from "../api/aiWorkflowsApi";
 import { ApiError } from "../api/client";
 import { forumCommentsCreate, type ForumCommentDto } from "../api/endpoints";
 import { fmtDate } from "../api/format";
+import { useSubscription } from "../providers/SubscriptionProvider";
 import {
   type ForumQaThreadDto,
   forumCommentToggleAccept,
@@ -53,6 +60,7 @@ function safeThreadDate(iso?: string | null): string {
 export default function ThreadDetail() {
   const { params } = useRouter();
   const { session } = useSession();
+  const { refreshSubscription } = useSubscription();
   const toast = useToast();
   const reduceMotion = useReducedMotion();
   const id = Number(params.id);
@@ -68,6 +76,12 @@ export default function ThreadDetail() {
   const [replyError, setReplyError] = useState("");
   const [upvotePending, setUpvotePending] = useState(false);
   const [acceptPendingId, setAcceptPendingId] = useState<number | null>(null);
+
+  // Embedded Agent 4A: Archive Literature Grounding state
+  const [groundingPending, setGroundingPending] = useState(false);
+  const [groundingError, setGroundingError] = useState("");
+  const [groundingNeedPro, setGroundingNeedPro] = useState(false);
+  const [groundingResult, setGroundingResult] = useState<ForumGroundingResponse | null>(null);
 
   // Edit & Delete thread / comment state
   const [editOpen, setEditOpen] = useState(false);
@@ -90,6 +104,9 @@ export default function ThreadDetail() {
     }
     setLoading(true);
     setError(null);
+    setGroundingResult(null);
+    setGroundingError("");
+    setGroundingNeedPro(false);
     try {
       const [t, c] = await Promise.all([forumThreadsGetQa(id), forumCommentsListSafe(id)]);
       setThread(t);
@@ -160,6 +177,35 @@ export default function ThreadDetail() {
       toast(e instanceof ApiError ? e.message : "Could not update accepted solution.", "err");
     } finally {
       setAcceptPendingId(null);
+    }
+  };
+
+  const handleGroundReply = async () => {
+    if (!session.signedIn) {
+      window.location.hash = `#/login?next=/forums/${id}`;
+      return;
+    }
+    setGroundingPending(true);
+    setGroundingError("");
+    setGroundingNeedPro(false);
+    try {
+      const res = await aiGroundForumThread({
+        threadId: id,
+        draftPerspective: reply.trim() || undefined,
+      });
+      setGroundingResult(res);
+      void refreshSubscription();
+    } catch (e) {
+      if (e instanceof ApiError) {
+        if (e.status === 402 || e.status === 403) {
+          setGroundingNeedPro(true);
+        }
+        setGroundingError(e.message.replace(/\u2014/g, " - "));
+      } else {
+        setGroundingError("Could not retrieve archive literature grounding right now.");
+      }
+    } finally {
+      setGroundingPending(false);
     }
   };
 
@@ -647,7 +693,138 @@ export default function ThreadDetail() {
         </section>
 
         {/* Answer Composer */}
-        <section id="reply-composer" className="mt-12 scroll-mt-28">
+        <section id="reply-composer" className="mt-12 scroll-mt-28 space-y-5">
+          {session.signedIn && (
+            <BezelCard innerClassName="p-5 sm:p-6 space-y-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                    Vector-RAG Literature Grounding
+                  </div>
+                  <p className="mt-0.5 text-xs text-[var(--ink-soft)]">
+                    Retrieve semantically matched archive papers, faculty guides, and methodological checks before posting your reply.
+                  </p>
+                </div>
+                <PillButton
+                  type="button"
+                  variant="ghost"
+                  withIcon={false}
+                  disabled={groundingPending}
+                  onClick={() => void handleGroundReply()}
+                  className="shrink-0 !text-xs"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <BookOpen className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+                    <span>
+                      {groundingPending
+                        ? "Searching archive vectors..."
+                        : "Ground Reply in Archive Literature"}
+                    </span>
+                  </span>
+                </PillButton>
+              </div>
+
+              {groundingError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-[color-mix(in_srgb,var(--oxblood)_35%,var(--rule))] bg-[color-mix(in_srgb,var(--oxblood)_8%,var(--paper))] px-3.5 py-2.5 text-xs text-[var(--oxblood)] flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span>{groundingError}</span>
+                  {groundingNeedPro && (
+                    <a
+                      href="#/pricing"
+                      className="font-semibold text-[var(--oxford)] underline underline-offset-2"
+                    >
+                      Upgrade to Researcher Pro -&gt;
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {groundingResult && (
+                <div className="space-y-4 border-t border-[var(--rule)] pt-4">
+                  {groundingResult.citedSources.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-xs font-semibold text-[var(--ink)]">
+                        Retrieved archive sources
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {groundingResult.citedSources.map((src) => (
+                          <a
+                            key={`${src.entityType}-${src.entityId}-${src.index}`}
+                            href={src.route}
+                            className="group flex items-start justify-between gap-2.5 rounded-xl border border-[var(--rule)] bg-[var(--paper)] p-3 text-left transition-colors hover:border-[var(--oxford)]"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono text-[11px] font-bold text-[var(--oxford)] tabular-nums">
+                                  [{src.index}]
+                                </span>
+                                <span className="truncate text-xs font-semibold text-[var(--ink)] group-hover:text-[var(--oxford)]">
+                                  {src.title.replace(/\u2014/g, " - ")}
+                                </span>
+                              </div>
+                              {src.subtitle && (
+                                <div className="mt-0.5 truncate text-[11px] text-[var(--ink-soft)]">
+                                  {src.subtitle.replace(/\u2014/g, " - ")}
+                                </div>
+                              )}
+                            </div>
+                            <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[var(--paper-deep)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--oxford)] tabular-nums">
+                              {Math.round(src.similarityPercent)}%
+                              <ArrowUpRight className="h-3 w-3" strokeWidth={1.75} />
+                            </span>
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {groundingResult.methodologicalChecklist.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-semibold text-[var(--ink)]">
+                        Methodological checklist
+                      </div>
+                      <ul className="space-y-1">
+                        {groundingResult.methodologicalChecklist.map((chk, idx) => (
+                          <li key={idx} className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                            · {chk.replace(/\u2014/g, " - ")}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {groundingResult.synthesizedReply && (
+                    <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper)] p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[var(--ink)]">
+                          Literature-grounded draft reply
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReply(groundingResult.synthesizedReply.replace(/\u2014/g, " - "));
+                            setReplyTab("write");
+                            toast("Loaded literature-grounded draft into reply composer", "ok");
+                          }}
+                          className="rounded-full bg-[var(--oxford)] px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+                        >
+                          Use as Reply Draft
+                        </button>
+                      </div>
+                      <div className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                        <ScholarlyMarkdown
+                          content={groundingResult.synthesizedReply.replace(/\u2014/g, " - ")}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </BezelCard>
+          )}
+
           {session.signedIn ? (
             <BezelCard innerClassName="p-6 sm:p-7">
               <form onSubmit={handleReply} className="space-y-4">

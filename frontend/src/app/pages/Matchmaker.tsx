@@ -5,8 +5,8 @@ import {
   Bookmark,
   Check,
   ChevronDown,
+  Layers,
   Search,
-  Sparkles,
   X,
 } from "lucide-react";
 import { ApiError } from "../api/client";
@@ -18,6 +18,10 @@ import {
   type MatchmakerEntry,
   type ResearchProjectDto,
 } from "../api/endpoints";
+import {
+  mlGetResearchClusters,
+  type ResearchClusterDto,
+} from "../api/mlApi";
 import { fmtDate } from "../api/format";
 import { AcademicToolNav } from "../components/AcademicInsights";
 import { formatAffiliationLine } from "../components/AcademicPrimitives";
@@ -119,6 +123,47 @@ function scoreProjectAgainstQuery(
   };
 }
 
+function findClosestCluster(
+  project: ResearchProjectDto,
+  clusters: ResearchClusterDto[]
+): ResearchClusterDto | null {
+  if (clusters.length === 0) return null;
+  const hay = [
+    project.title,
+    project.field,
+    project.requiredSkills,
+    project.tags,
+    project.description,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  let best: ResearchClusterDto | null = null;
+  let bestScore = 0;
+
+  for (const c of clusters) {
+    let score = 0;
+    const labelTokens = c.label
+      .toLowerCase()
+      .split(/[\s,&/]+/)
+      .filter((t) => t.length >= 3);
+    for (const tok of labelTokens) {
+      if (hay.includes(tok)) score += 2;
+    }
+    for (const kw of c.topKeywords) {
+      const k = kw.trim().toLowerCase();
+      if (k && hay.includes(k)) score += 3;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
+
+  return best ?? clusters[project.id % clusters.length] ?? null;
+}
+
 export default function Matchmaker() {
   const { session } = useSession();
   const toast = useToast();
@@ -127,6 +172,9 @@ export default function Matchmaker() {
 
   const [agentMatches, setAgentMatches] = useState<MatchmakerEntry[]>([]);
   const [openCatalogue, setOpenCatalogue] = useState<ResearchProjectDto[]>([]);
+  const [clusters, setClusters] = useState<ResearchClusterDto[]>([]);
+  const [viewMode, setViewMode] = useState<"ranked" | "clustered">("ranked");
+  const [activeClusterId, setActiveClusterId] = useState<number | null>(null);
   const [topicQuery, setTopicQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -142,16 +190,18 @@ export default function Matchmaker() {
     setLoading(true);
     setError("");
     try {
-      const [matched, openRes] = await Promise.all([
+      const [matched, openRes, clustRes] = await Promise.all([
         agentMatchmaker().catch((err) => {
           // Graceful fallback across all roles if agent endpoint returns sparse/empty
           if (err instanceof ApiError && err.status === 403) return [] as MatchmakerEntry[];
           throw err;
         }),
         researchList({ status: "OPEN", page: 0, size: 30 }).catch(() => null),
+        mlGetResearchClusters(4).catch(() => [] as ResearchClusterDto[]),
       ]);
       setAgentMatches(matched);
       setOpenCatalogue(openRes?.content ?? []);
+      setClusters(clustRes ?? []);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not load project matches right now.");
     } finally {
@@ -237,7 +287,7 @@ export default function Matchmaker() {
             <BezelCard innerClassName="p-4 sm:p-5 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-[var(--oxford)]">
-                  <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  <Layers className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                   <span>
                     Active dossier: {session.name} ({session.role})
                   </span>
@@ -254,7 +304,10 @@ export default function Matchmaker() {
                 <Search className="h-4 w-4 shrink-0 text-[var(--ink-faint)]" strokeWidth={1.75} aria-hidden="true" />
                 <input
                   value={topicQuery}
-                  onChange={(e) => setTopicQuery(e.target.value)}
+                  onChange={(e) => {
+                    setTopicQuery(e.target.value);
+                    setActiveClusterId(null);
+                  }}
                   aria-label="Optional research topic or skill query"
                   placeholder="Optional: boost or filter by research topic, methodology, or skill (e.g. PyTorch, flood forecasting, genomics)..."
                   className="w-full min-w-0 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] outline-none"
@@ -263,7 +316,10 @@ export default function Matchmaker() {
                   <button
                     type="button"
                     aria-label="Clear topic query"
-                    onClick={() => setTopicQuery("")}
+                    onClick={() => {
+                      setTopicQuery("");
+                      setActiveClusterId(null);
+                    }}
                     className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-faint)] hover:bg-[var(--paper-raised)] hover:text-[var(--ink)]"
                   >
                     <X className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -281,7 +337,10 @@ export default function Matchmaker() {
                     <button
                       key={chip}
                       type="button"
-                      onClick={() => setTopicQuery(active ? "" : chip)}
+                      onClick={() => {
+                        setActiveClusterId(null);
+                        setTopicQuery(active ? "" : chip);
+                      }}
                       className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                         active
                           ? "bg-[var(--oxford)] text-white"
@@ -294,6 +353,123 @@ export default function Matchmaker() {
                 })}
               </div>
             </BezelCard>
+
+            {/* K-Means++ Thematic Clusters Panel */}
+            {clusters.length > 0 && (
+              <BezelCard innerClassName="p-5 sm:p-6 space-y-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                      K-Means++ Thematic Clusters
+                    </div>
+                    <p className="mt-0.5 text-xs text-[var(--ink-soft)]">
+                      Inspect emergent interdisciplinary research clusters across open laboratory calls or group your ranked matches by theme.
+                    </p>
+                  </div>
+
+                  <div
+                    role="group"
+                    aria-label="Matchmaker display mode"
+                    className="inline-flex self-start rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1 sm:self-center"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={viewMode === "ranked"}
+                      onClick={() => setViewMode("ranked")}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                        viewMode === "ranked"
+                          ? "bg-[var(--paper-elevated)] text-[var(--ink)] ring-1 ring-[var(--rule-strong)]"
+                          : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      Ranked list
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={viewMode === "clustered"}
+                      onClick={() => setViewMode("clustered")}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                        viewMode === "clustered"
+                          ? "bg-[var(--paper-elevated)] text-[var(--ink)] ring-1 ring-[var(--rule-strong)]"
+                          : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      Group by cluster
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {clusters.map((cluster) => {
+                    const isSelected = activeClusterId === cluster.clusterId;
+                    return (
+                      <div
+                        key={cluster.clusterId}
+                        className={`flex flex-col justify-between rounded-2xl border p-4 transition-colors ${
+                          isSelected
+                            ? "border-[var(--oxford)] bg-[color-mix(in_srgb,var(--oxford)_8%,var(--paper-raised))]"
+                            : "border-[var(--rule)] bg-[var(--paper)] hover:border-[var(--rule-strong)]"
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+                              Cluster #{cluster.clusterId + 1}
+                            </span>
+                            <span className="rounded-full bg-[var(--paper-deep)] px-2 py-0.5 font-mono text-[10.5px] font-medium text-[var(--ink-soft)] tabular-nums">
+                              {cluster.memberCount} records
+                            </span>
+                          </div>
+                          <div className="mt-1.5 text-sm font-semibold leading-snug text-[var(--ink)]">
+                            {cluster.label.replace(/\u2014/g, " - ")}
+                          </div>
+                          {cluster.topKeywords.length > 0 && (
+                            <div className="mt-2.5 flex flex-wrap gap-1">
+                              {cluster.topKeywords.slice(0, 4).map((kw) => (
+                                <span
+                                  key={kw}
+                                  className="rounded-full bg-[var(--paper-deep)] px-2 py-0.5 text-[10.5px] text-[var(--ink-soft)]"
+                                >
+                                  {kw}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="mt-3.5 border-t border-[var(--rule)] pt-2.5 flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isSelected) {
+                                setActiveClusterId(null);
+                                setTopicQuery("");
+                              } else {
+                                setActiveClusterId(cluster.clusterId);
+                                setTopicQuery(cluster.sampleQuery);
+                              }
+                            }}
+                            className="text-xs font-semibold text-[var(--oxford)] hover:underline"
+                          >
+                            {isSelected ? "Clear cluster focus" : "Focus matches"}
+                          </button>
+                          {cluster.exemplars[0] && (
+                            <a
+                              href={cluster.exemplars[0].route}
+                              className="inline-flex items-center gap-0.5 font-mono text-[11px] text-[var(--ink-faint)] hover:text-[var(--oxford)]"
+                              title={cluster.exemplars[0].title}
+                            >
+                              <span>Exemplar</span>
+                              <ArrowUpRight className="h-3 w-3" strokeWidth={1.75} />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </BezelCard>
+            )}
 
             {loading ? (
               <div className="space-y-4">
@@ -345,6 +521,63 @@ export default function Matchmaker() {
                   )
                 }
               />
+            ) : viewMode === "clustered" && clusters.length > 0 ? (
+              <div className="space-y-8">
+                {clusters.map((cluster) => {
+                  const groupEntries = rankedEntries.filter(
+                    (e) => findClosestCluster(e.project, clusters)?.clusterId === cluster.clusterId
+                  );
+                  if (groupEntries.length === 0) return null;
+                  return (
+                    <div key={cluster.clusterId} className="space-y-4">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--rule)] pb-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_11%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-xs font-semibold text-[var(--oxford)] tabular-nums">
+                            Cluster #{cluster.clusterId + 1}
+                          </span>
+                          <h2 className="serif text-lg font-medium text-[var(--ink)] sm:text-xl">
+                            {cluster.label.replace(/\u2014/g, " - ")}
+                          </h2>
+                        </div>
+                        <span className="font-mono text-xs text-[var(--ink-faint)] tabular-nums">
+                          {groupEntries.length} {groupEntries.length === 1 ? "project" : "projects"}
+                        </span>
+                      </div>
+                      <ul className="space-y-4">
+                        {groupEntries.map((entry) => {
+                          const r = entry.project;
+                          const saved = savedItems.isSaved("RESEARCH_PROJECT", r.id);
+                          return (
+                            <MatchRow
+                              key={r.id}
+                              entry={entry}
+                              clusterLabel={cluster.label.replace(/\u2014/g, " - ")}
+                              isLearner={isLearner}
+                              saved={saved}
+                              onDraft={() => setDraftFor(entry)}
+                              onToggleSave={() => {
+                                const wasSaved = savedItems.isSaved("RESEARCH_PROJECT", r.id);
+                                void savedItems.toggle("RESEARCH_PROJECT", r.id, {
+                                  title: r.title,
+                                  subtitle: formatAffiliationLine([r.institution, r.lab]),
+                                  deadline: r.deadline,
+                                  route: `#/research/${r.id}`,
+                                });
+                                toast(
+                                  wasSaved
+                                    ? "Removed project from shortlist"
+                                    : "Saved project to your shortlist",
+                                  wasSaved ? "info" : "ok"
+                                );
+                              }}
+                            />
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </div>
             ) : (
               <motion.ul
                 initial={reduceMotion ? false : { opacity: 0, y: 10 }}
@@ -355,10 +588,14 @@ export default function Matchmaker() {
                 {rankedEntries.map((entry) => {
                   const r = entry.project;
                   const saved = savedItems.isSaved("RESEARCH_PROJECT", r.id);
+                  const matchedCluster = findClosestCluster(r, clusters);
                   return (
                     <MatchRow
                       key={r.id}
                       entry={entry}
+                      clusterLabel={
+                        matchedCluster ? matchedCluster.label.replace(/\u2014/g, " - ") : null
+                      }
                       isLearner={isLearner}
                       saved={saved}
                       onDraft={() => setDraftFor(entry)}
@@ -404,12 +641,14 @@ export default function Matchmaker() {
 
 function MatchRow({
   entry,
+  clusterLabel,
   isLearner,
   saved,
   onDraft,
   onToggleSave,
 }: {
   entry: MatchmakerEntry;
+  clusterLabel?: string | null;
   isLearner: boolean;
   saved: boolean;
   onDraft: () => void;
@@ -482,6 +721,11 @@ function MatchRow({
               <span className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-2.5 py-0.5 text-xs font-semibold text-[var(--oxford)]">
                 {r.status ? r.status.charAt(0) + r.status.slice(1).toLowerCase() : "Open"}
               </span>
+              {clusterLabel && (
+                <span className="rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-soft)]">
+                  Theme: {clusterLabel}
+                </span>
+              )}
               {r.deadline && (
                 <span className="font-mono text-xs text-[var(--ink-faint)] tabular-nums">
                   Deadline {fmtDate(r.deadline)}

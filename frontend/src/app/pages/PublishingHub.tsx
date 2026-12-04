@@ -30,14 +30,24 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
+  Table,
   Tags,
   Target,
   Trash2,
   X,
 } from "lucide-react";
+import {
+  aiBuildRebuttalMatrix,
+  type RebuttalMatrixResponse,
+} from "../api/aiWorkflowsApi";
 import { ApiError } from "../api/client";
 import { fmtDate } from "../api/format";
+import {
+  mlClassifyAcademicText,
+  type TextClassificationDto,
+} from "../api/mlApi";
+import { useDebouncedValue } from "../hooks/useDebouncedValue";
+import { useSubscription } from "../providers/SubscriptionProvider";
 import {
   AcademicVenueDto,
   AssistMode,
@@ -797,9 +807,78 @@ function buildMarkdownChecklistExport(plan: SubmissionPlanDto): string {
   return lines.filter((l, idx) => l !== "" || (idx > 0 && lines[idx - 1] !== "")).join("\n");
 }
 
+function buildRebuttalMarkdownExport(
+  matrix: RebuttalMatrixResponse,
+  manuscriptTitle: string,
+  targetVenue: string
+): string {
+  const clean = (s: string) => s.replace(/\u2014/g, " - ").replace(/\|/g, "\\|").replace(/\r?\n+/g, " ");
+  const lines: string[] = [
+    `# Point-by-Point Reviewer Rebuttal: ${manuscriptTitle || "Untitled Manuscript"}`,
+    targetVenue ? `**Target Venue:** ${targetVenue}` : "",
+    "",
+    "## Cover Note to Editor",
+    matrix.coverNoteToEditor.replace(/\u2014/g, " - "),
+    "",
+    "## Executive Summary",
+    matrix.executiveSummary.replace(/\u2014/g, " - "),
+    "",
+    "## Rebuttal Matrix",
+    "| Point | Reviewer Concern | Diplomatic Author Response | Manuscript Action |",
+    "| :--- | :--- | :--- | :--- |",
+    ...matrix.rows.map(
+      (r) =>
+        `| **${clean(r.pointId)}** (${clean(r.severity)}) | ${clean(r.reviewerConcern)} | ${clean(
+          r.diplomaticResponse
+        )} | ${clean(r.manuscriptChange)} |`
+    ),
+    "",
+  ];
+  return lines.filter((l, idx) => l !== "" || (idx > 0 && lines[idx - 1] !== "")).join("\n");
+}
+
+function buildRebuttalLatexExport(
+  matrix: RebuttalMatrixResponse,
+  manuscriptTitle: string,
+  targetVenue: string
+): string {
+  const cleanTex = (s: string) => escapeLatex(s.replace(/\u2014/g, " - ").replace(/\r?\n+/g, " "));
+  return [
+    "% Point-by-Point Reviewer Rebuttal Matrix",
+    `% Manuscript: ${manuscriptTitle || "Untitled Manuscript"}`,
+    targetVenue ? `% Target Venue: ${targetVenue}` : "% Target Venue: Peer-Reviewed Venue",
+    "\\documentclass[11pt,a4paper]{article}",
+    "\\usepackage[utf8]{inputenc}",
+    "\\usepackage[margin=1in]{geometry}",
+    "\\usepackage{booktabs,tabularx}",
+    "\\begin{document}",
+    `\\section*{Response to Reviewers: ${cleanTex(manuscriptTitle || "Untitled Manuscript")}}`,
+    `\\subsection*{Cover Note to Editor}`,
+    cleanTex(matrix.coverNoteToEditor),
+    "",
+    "\\subsection*{Point-by-Point Rebuttal Matrix}",
+    "\\renewcommand{\\arraystretch}{1.35}",
+    "\\begin{tabularx}{\\textwidth}{@{}l X X X@{}}",
+    "\\toprule",
+    "\\textbf{Point} & \\textbf{Reviewer Concern} & \\textbf{Diplomatic Author Response} & \\textbf{Manuscript Action} \\\\",
+    "\\midrule",
+    ...matrix.rows.map(
+      (r) =>
+        `${cleanTex(r.pointId)} & ${cleanTex(r.reviewerConcern)} & ${cleanTex(
+          r.diplomaticResponse
+        )} & ${cleanTex(r.manuscriptChange)} \\\\`
+    ),
+    "\\bottomrule",
+    "\\end{tabularx}",
+    "\\end{document}",
+    "",
+  ].join("\n");
+}
+
 export default function PublishingHub() {
   const { query } = useRouter();
   const { session } = useSession();
+  const { refreshSubscription } = useSubscription();
   const toast = useToast();
   const reduceMotion = useReducedMotion();
   const { isSaved, toggle: toggleSaved } = useSavedItems();
@@ -884,6 +963,83 @@ export default function PublishingHub() {
   const [copiedOutput, setCopiedOutput] = useState(false);
   const [pushPlanId, setPushPlanId] = useState<number | "">("");
   const [pushingChecks, setPushingChecks] = useState(false);
+
+  // Stage 1: Multinomial Naive Bayes Discipline Classification state
+  const [nbClassification, setNbClassification] = useState<TextClassificationDto | null>(null);
+  const [nbPending, setNbPending] = useState(false);
+  const debouncedDraftTitle = useDebouncedValue(draft.title, 380);
+  const debouncedDraftAbstract = useDebouncedValue(draft.abstractText, 380);
+
+  useEffect(() => {
+    const abs = debouncedDraftAbstract.trim();
+    if (abs.length < 20) {
+      setNbClassification(null);
+      return;
+    }
+    let cancelled = false;
+    setNbPending(true);
+    mlClassifyAcademicText({
+      title: debouncedDraftTitle.trim() || undefined,
+      text: abs,
+    })
+      .then((res) => {
+        if (!cancelled) setNbClassification(res);
+      })
+      .catch(() => {
+        if (!cancelled) setNbClassification(null);
+      })
+      .finally(() => {
+        if (!cancelled) setNbPending(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedDraftTitle, debouncedDraftAbstract]);
+
+  // Embedded Agent 4B: Reviewer Point-by-Point Rebuttal Matrix state
+  const [reviewerComments, setReviewerComments] = useState("");
+  const [rebuttalPending, setRebuttalPending] = useState(false);
+  const [rebuttalError, setRebuttalError] = useState("");
+  const [rebuttalNeedPro, setRebuttalNeedPro] = useState(false);
+  const [rebuttalResult, setRebuttalResult] = useState<RebuttalMatrixResponse | null>(null);
+
+  const runRebuttalMatrix = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!reviewerComments.trim()) {
+      setRebuttalNeedPro(false);
+      setRebuttalError("Paste Reviewer #1 / #2 comments before building the rebuttal matrix.");
+      return;
+    }
+    if (!session.signedIn) {
+      setRebuttalNeedPro(false);
+      setRebuttalError("Sign in to generate a structured reviewer rebuttal matrix.");
+      return;
+    }
+    setRebuttalPending(true);
+    setRebuttalError("");
+    setRebuttalNeedPro(false);
+    try {
+      const res = await aiBuildRebuttalMatrix({
+        manuscriptTitle: draft.title.trim() || "Untitled Research Manuscript",
+        abstractText: draft.abstractText.trim() || undefined,
+        targetVenue: draft.targetVenueName.trim() || undefined,
+        reviewerComments: reviewerComments.trim(),
+      });
+      setRebuttalResult(res);
+      void refreshSubscription();
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 402 || err.status === 403) {
+          setRebuttalNeedPro(true);
+        }
+        setRebuttalError(err.message.replace(/\u2014/g, " - "));
+      } else {
+        setRebuttalError("Could not build rebuttal matrix right now.");
+      }
+    } finally {
+      setRebuttalPending(false);
+    }
+  };
 
   const loadDirectory = useCallback(async () => {
     setDirectoryLoading(true);
@@ -1457,6 +1613,11 @@ export default function PublishingHub() {
                     Shortlist {shortlistedVenues.length}/4
                   </span>
                 )}
+                {nbClassification && (
+                  <span className="rounded-full border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[var(--paper-raised)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+                    Naive Bayes: {nbClassification.primaryDiscipline.replace(/\u2014/g, " - ")} ({Math.round(nbClassification.confidencePercent)}%)
+                  </span>
+                )}
               </div>
 
               <div className="mt-1 whitespace-normal break-words text-sm font-semibold leading-snug text-[var(--ink)] sm:text-[15px]">
@@ -1693,6 +1854,69 @@ export default function PublishingHub() {
                       placeholder="Paste your draft abstract, core methods, dataset scale, and headline metrics..."
                       className={`${INPUT_CLASS} min-h-[148px] flex-1 resize-y leading-relaxed`}
                     />
+
+                    {/* Live Multinomial Naive Bayes Discipline Classification Badge */}
+                    {(nbClassification || nbPending) && (
+                      <div className="mt-3 rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)]/70 px-3.5 py-2.5 text-xs space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                              Multinomial Naive Bayes Discipline
+                            </span>
+                            {nbClassification ? (
+                              <span className="rounded-full border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[var(--paper-raised)] px-2.5 py-0.5 font-semibold text-[var(--ink)]">
+                                {nbClassification.primaryDiscipline.replace(/\u2014/g, " - ")}
+                              </span>
+                            ) : (
+                              <span className="font-mono text-[11px] text-[var(--ink-faint)]">
+                                Classifying abstract...
+                              </span>
+                            )}
+                          </div>
+                          {nbClassification && (
+                            <span className="font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+                              {Math.round(nbClassification.confidencePercent)}% confidence
+                            </span>
+                          )}
+                        </div>
+
+                        {nbClassification && nbClassification.suggestedTags.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] text-[var(--ink-faint)]">
+                              Suggested indexing terms:
+                            </span>
+                            {nbClassification.suggestedTags.slice(0, 5).map((tag) => {
+                              const exists = parsedKeywords.some(
+                                (k) => k.toLowerCase() === tag.toLowerCase()
+                              );
+                              return (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  onClick={() => {
+                                    if (exists) return;
+                                    updateDraft((prev) => ({
+                                      ...prev,
+                                      keywords: prev.keywords.trim()
+                                        ? `${prev.keywords.trim()}, ${tag}`
+                                        : tag,
+                                    }));
+                                    toast(`Added "${tag}" to manuscript keywords.`, "ok");
+                                  }}
+                                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                                    exists
+                                      ? "bg-[color-mix(in_srgb,var(--moss)_12%,var(--paper-raised))] text-[var(--moss)]"
+                                      : "border border-[var(--rule)] bg-[var(--paper-raised)] text-[var(--ink-soft)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+                                  }`}
+                                >
+                                  {exists ? `✓ ${tag}` : `+ ${tag}`}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {matchError && (
                       <div
@@ -2663,7 +2887,7 @@ export default function PublishingHub() {
                 ) : !assistResult ? (
                   <div className="flex min-h-[360px] flex-col items-center justify-center text-center">
                     <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--paper-deep)] text-[var(--oxford)]">
-                      <Sparkles className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+                      <FileSearch className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
                     </div>
                     <h3 className="serif mt-4 text-xl font-medium text-[var(--ink)]">
                       Editorial output ready when you are
@@ -2870,6 +3094,221 @@ export default function PublishingHub() {
                 )}
               </BezelCard>
             </div>
+
+            {/* Embedded Agent 4B: Reviewer Point-by-Point Rebuttal Matrix */}
+            <BezelCard innerClassName="p-5 sm:p-7 space-y-5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                    <Table className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Revision Studio · Reviewer Point-by-Point Rebuttal Matrix</span>
+                  </div>
+                  <h2 className="serif mt-1 text-xl font-medium text-[var(--ink)] sm:text-2xl">
+                    Reviewer Point-by-Point Rebuttal Matrix
+                  </h2>
+                  <p className="mt-1 max-w-[64ch] text-xs leading-relaxed text-[var(--ink-soft)] sm:text-sm">
+                    Paste peer-reviewer critiques from your decision letter to organize each concern into a diplomatic response, concrete manuscript revision, and copy-ready Markdown or LaTeX rebuttal table.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setReviewerComments(
+                      "Reviewer 1: (1) The baseline comparison omits recent calibration methods under covariate shift. (2) Clarify confidence intervals and random seed variance across Table 2.\nReviewer 2: (1) Discuss computational overhead and memory footprint on commodity hardware. (2) Expand the limitations section regarding out-of-region generalization."
+                    )
+                  }
+                  className="shrink-0 self-start rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-1.5 text-xs font-semibold text-[var(--oxford)] transition-colors hover:border-[var(--oxford)]"
+                >
+                  Load sample decision letter
+                </button>
+              </div>
+
+              <form onSubmit={runRebuttalMatrix} className="space-y-3.5">
+                <div>
+                  <label
+                    htmlFor="rebuttal-reviewer-comments"
+                    className="block text-xs font-semibold text-[var(--ink-soft)]"
+                  >
+                    Reviewer #1 / #2 / Associate Editor comments
+                  </label>
+                  <textarea
+                    id="rebuttal-reviewer-comments"
+                    rows={4}
+                    value={reviewerComments}
+                    onChange={(e) => setReviewerComments(e.target.value)}
+                    placeholder="Paste numbered or paragraph-level reviewer comments from your journal or conference decision letter..."
+                    className={`${INPUT_CLASS} resize-y leading-relaxed`}
+                  />
+                </div>
+
+                {rebuttalError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-[color-mix(in_srgb,var(--oxblood)_35%,var(--rule))] bg-[color-mix(in_srgb,var(--oxblood)_8%,var(--paper))] px-4 py-3 text-xs text-[var(--oxblood)] flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span>{rebuttalError}</span>
+                    {rebuttalNeedPro && (
+                      <a
+                        href="#/pricing"
+                        className="font-semibold text-[var(--oxford)] underline underline-offset-2"
+                      >
+                        Upgrade to Researcher Pro -&gt;
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-3">
+                  <PillButton
+                    type="submit"
+                    variant="accent"
+                    withIcon={false}
+                    disabled={rebuttalPending}
+                  >
+                    {rebuttalPending
+                      ? "Building rebuttal matrix..."
+                      : "Build Point-by-Point Rebuttal Matrix"}
+                  </PillButton>
+                </div>
+              </form>
+
+              {rebuttalResult && (
+                <div className="space-y-5 border-t border-[var(--rule)] pt-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-semibold text-[var(--ink)]">
+                        Structured academic rebuttal ({rebuttalResult.rows.length}{" "}
+                        {rebuttalResult.rows.length === 1 ? "point" : "points"})
+                      </div>
+                      <p className="text-xs text-[var(--ink-soft)]">
+                        {rebuttalResult.executiveSummary.replace(/\u2014/g, " - ")}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyText(
+                            buildRebuttalMarkdownExport(
+                              rebuttalResult,
+                              draft.title,
+                              draft.targetVenueName
+                            ),
+                            "Copied Markdown rebuttal matrix."
+                          )
+                        }
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--oxford)]"
+                      >
+                        <ClipboardCopy className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+                        <span>Copy Markdown</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyText(
+                            buildRebuttalLatexExport(
+                              rebuttalResult,
+                              draft.title,
+                              draft.targetVenueName
+                            ),
+                            "Copied LaTeX rebuttal matrix."
+                          )
+                        }
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--oxford)]"
+                      >
+                        <FileCode2 className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+                        <span>Copy LaTeX</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerTextDownload(
+                            `${slugifyFilename(draft.title, "manuscript")}-rebuttal-matrix.md`,
+                            buildRebuttalMarkdownExport(
+                              rebuttalResult,
+                              draft.title,
+                              draft.targetVenueName
+                            ),
+                            "text/markdown;charset=utf-8"
+                          )
+                        }
+                        className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper)] px-3 font-mono text-[11px] font-medium text-[var(--ink-soft)] hover:border-[var(--rule-strong)] hover:text-[var(--ink)]"
+                      >
+                        <Download className="h-3 w-3" strokeWidth={1.75} />
+                        <span>.md</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerTextDownload(
+                            `${slugifyFilename(draft.title, "manuscript")}-rebuttal-matrix.tex`,
+                            buildRebuttalLatexExport(
+                              rebuttalResult,
+                              draft.title,
+                              draft.targetVenueName
+                            ),
+                            "application/x-tex;charset=utf-8"
+                          )
+                        }
+                        className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper)] px-3 font-mono text-[11px] font-medium text-[var(--ink-soft)] hover:border-[var(--rule-strong)] hover:text-[var(--ink)]"
+                      >
+                        <Download className="h-3 w-3" strokeWidth={1.75} />
+                        <span>.tex</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {rebuttalResult.coverNoteToEditor && (
+                    <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)]/65 p-4">
+                      <div className="text-xs font-semibold text-[var(--oxford)]">
+                        Cover note to Associate Editor
+                      </div>
+                      <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-soft)]">
+                        {rebuttalResult.coverNoteToEditor.replace(/\u2014/g, " - ")}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="ledger-scroll overflow-x-auto rounded-2xl border border-[var(--rule)] bg-[var(--paper)]">
+                    <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-[var(--rule-strong)] bg-[var(--paper-deep)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-soft)]">
+                          <th className="w-[104px] px-4 py-3">Point</th>
+                          <th className="px-4 py-3">Reviewer Concern</th>
+                          <th className="px-4 py-3">Diplomatic Author Response</th>
+                          <th className="px-4 py-3">Manuscript Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--rule)]">
+                        {rebuttalResult.rows.map((row, idx) => (
+                          <tr key={`${row.pointId}-${idx}`} className="align-top">
+                            <td className="px-4 py-3.5 whitespace-nowrap">
+                              <div className="font-mono font-bold text-[var(--oxford)] tabular-nums">
+                                {row.pointId.replace(/\u2014/g, "-")}
+                              </div>
+                              <div className="mt-1 inline-flex rounded-full bg-[var(--paper-deep)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-soft)]">
+                                {row.severity.replace(/\u2014/g, "-")}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5 leading-relaxed text-[var(--ink)]">
+                              {row.reviewerConcern.replace(/\u2014/g, " - ")}
+                            </td>
+                            <td className="px-4 py-3.5 leading-relaxed text-[var(--ink-soft)]">
+                              {row.diplomaticResponse.replace(/\u2014/g, " - ")}
+                            </td>
+                            <td className="px-4 py-3.5 leading-relaxed font-medium text-[var(--ink)]">
+                              {row.manuscriptChange.replace(/\u2014/g, " - ")}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </BezelCard>
           </motion.div>
         )}
 

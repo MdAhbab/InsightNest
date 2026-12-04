@@ -10,11 +10,15 @@ import {
   MessageSquare,
   PenLine,
   Search,
-  Sparkles,
+  Tags,
   X,
 } from "lucide-react";
 import { ApiError } from "../api/client";
 import { fmtDate } from "../api/format";
+import {
+  mlClassifyAcademicText,
+  type TextClassificationDto,
+} from "../api/mlApi";
 import { PROTOTYPE_MODE } from "../api/prototype";
 import {
   type ForumQaThreadDto,
@@ -107,6 +111,49 @@ export default function Forums() {
   const [composeBody, setComposeBody] = useState("");
   const [composePending, setComposePending] = useState(false);
   const [composeError, setComposeError] = useState("");
+
+  // Multinomial Naive Bayes Auto-Tagger state
+  const [nbSuggestion, setNbSuggestion] = useState<TextClassificationDto | null>(null);
+  const [nbPending, setNbPending] = useState(false);
+  const debouncedComposeTitle = useDebouncedValue(composeTitle, 380);
+  const debouncedComposeBody = useDebouncedValue(composeBody, 380);
+
+  const runNaiveBayesClassify = useCallback(async (titleVal: string, bodyVal: string) => {
+    const combined = `${titleVal} ${bodyVal}`.trim();
+    if (!combined) return;
+    setNbPending(true);
+    try {
+      const res = await mlClassifyAcademicText({
+        title: titleVal.trim() || undefined,
+        text: bodyVal.trim() || titleVal.trim(),
+      });
+      setNbSuggestion(res);
+    } catch {
+      // Keep quiet on background auto-classify
+    } finally {
+      setNbPending(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!composing) return;
+    const combined = `${debouncedComposeTitle} ${debouncedComposeBody}`.trim();
+    if (combined.length < 18) {
+      setNbSuggestion(null);
+      return;
+    }
+    void runNaiveBayesClassify(debouncedComposeTitle, debouncedComposeBody);
+  }, [composing, debouncedComposeTitle, debouncedComposeBody, runNaiveBayesClassify]);
+
+  const applySuggestedTag = (tag: string) => {
+    const clean = tag.trim();
+    if (!clean) return;
+    setComposeTags((prev) => {
+      const existing = parseThreadTags(prev);
+      if (existing.some((t) => t.toLowerCase() === clean.toLowerCase())) return prev;
+      return existing.length > 0 ? `${existing.join(", ")}, ${clean}` : clean;
+    });
+  };
 
   useEffect(() => {
     const tagParam = routeQuery.get("tag");
@@ -794,7 +841,7 @@ export default function Forums() {
                   className="flex items-center justify-between rounded-xl border border-[var(--rule)] bg-[var(--paper)] px-3.5 py-2.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
                 >
                   <span className="inline-flex items-center gap-2">
-                    <Sparkles className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+                    <BookOpen className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
                     Ask the Archive Librarian
                   </span>
                   <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -888,9 +935,24 @@ export default function Forums() {
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="forum-tags" className="block text-[13px] font-medium text-[var(--ink-soft)]">
-              Topic tags
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="forum-tags" className="block text-[13px] font-medium text-[var(--ink-soft)]">
+                Topic tags
+              </label>
+              <button
+                type="button"
+                disabled={nbPending || (!composeTitle.trim() && !composeBody.trim())}
+                onClick={() => void runNaiveBayesClassify(composeTitle, composeBody)}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)] hover:underline disabled:opacity-45"
+              >
+                <Tags className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>
+                  {nbPending
+                    ? "Classifying..."
+                    : "Suggest Category & Tags (Naive Bayes)"}
+                </span>
+              </button>
+            </div>
             <input
               id="forum-tags"
               value={composeTags}
@@ -899,6 +961,56 @@ export default function Forums() {
               className="w-full rounded-xl bg-[var(--paper)] px-3.5 py-2.5 text-[16px] text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:outline-none focus:ring-2 focus:ring-[var(--oxford)] sm:text-sm"
             />
           </div>
+
+          {/* Multinomial Naive Bayes Auto-Suggestion Strip */}
+          {nbSuggestion && (
+            <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)]/70 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[var(--ink)]">
+                  Discipline: {nbSuggestion.primaryDiscipline.replace(/\u2014/g, " - ")}
+                </span>
+                <span className="rounded-full bg-[var(--paper-raised)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+                  {Math.round(nbSuggestion.confidencePercent)}% confidence
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {nbSuggestion.suggestedCategory && (
+                  <button
+                    type="button"
+                    onClick={() => setComposeCategory(nbSuggestion.suggestedCategory)}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      composeCategory.toLowerCase() ===
+                      nbSuggestion.suggestedCategory.toLowerCase()
+                        ? "border-[var(--moss)] bg-[color-mix(in_srgb,var(--moss)_12%,var(--paper-raised))] text-[var(--moss)]"
+                        : "border-[var(--oxford)] bg-[var(--paper-raised)] text-[var(--oxford)] hover:bg-[var(--oxford)] hover:text-white"
+                    }`}
+                  >
+                    Category: {nbSuggestion.suggestedCategory}
+                  </button>
+                )}
+
+                {nbSuggestion.suggestedTags.map((tag) => {
+                  const activeTags = parseThreadTags(composeTags).map((t) => t.toLowerCase());
+                  const added = activeTags.includes(tag.toLowerCase());
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => applySuggestedTag(tag)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        added
+                          ? "bg-[color-mix(in_srgb,var(--moss)_12%,var(--paper-raised))] text-[var(--moss)]"
+                          : "border border-[var(--rule-strong)] bg-[var(--paper)] text-[var(--ink-soft)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+                      }`}
+                    >
+                      {added ? `#${tag}` : `+ #${tag}`}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Write | Preview Markdown */}
           <div className="space-y-2.5">

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { ArrowRight, Bookmark, MapPin, Search, X } from "lucide-react";
+import { ArrowRight, Bookmark, Database, Layers, MapPin, Search, X } from "lucide-react";
 import { ApiError } from "../api/client";
 import {
   type DiscoveryEntityType,
@@ -9,6 +9,12 @@ import {
   type DiscoverySearchResultDto,
 } from "../api/discoveryApi";
 import type { SavedItemType } from "../api/endpoints";
+import {
+  mlGetResearchClusters,
+  mlGetVectorStatus,
+  type ResearchClusterDto,
+  type VectorStatusDto,
+} from "../api/mlApi";
 import {
   BezelCard,
   CleanEmptyState,
@@ -145,6 +151,23 @@ export default function Explore() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
+  const [vectorStatus, setVectorStatus] = useState<VectorStatusDto | null>(null);
+  const [clusters, setClusters] = useState<ResearchClusterDto[]>([]);
+  const [selectedClusterId, setSelectedClusterId] = useState<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.allSettled([mlGetVectorStatus(), mlGetResearchClusters(4)]).then(
+      ([vecRes, clustRes]) => {
+        if (cancelled) return;
+        if (vecRes.status === "fulfilled") setVectorStatus(vecRes.value);
+        if (clustRes.status === "fulfilled") setClusters(clustRes.value ?? []);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const qParam = routeQuery.get("q") ?? "";
@@ -229,8 +252,14 @@ export default function Explore() {
     setInputValue("");
     setActiveQuery("");
     setActiveType("ALL");
+    setSelectedClusterId(null);
     updateUrlHash("", "ALL");
   };
+
+  const selectedCluster =
+    selectedClusterId != null
+      ? clusters.find((c) => c.clusterId === selectedClusterId) ?? null
+      : null;
 
   const counts = response?.countsByType ?? {};
   const allCount =
@@ -255,6 +284,19 @@ export default function Explore() {
           transition={{ duration: 0.5, ease: EASE_FLUID }}
         >
           <BezelCard innerClassName="surface-academic-aura px-5 py-8 text-center sm:px-10 sm:py-10">
+            {vectorStatus && (
+              <div className="mb-4 inline-flex max-w-full flex-wrap items-center justify-center gap-2 rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3.5 py-1.5 font-mono text-[11px] font-medium text-[var(--ink-soft)] tabular-nums">
+                <Database
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--oxford)]"
+                  strokeWidth={1.7}
+                  aria-hidden="true"
+                />
+                <span className="break-words">
+                  Hybrid Vector Index · {vectorStatus.totalVectors.toLocaleString()} embeddings ({vectorStatus.provider}) + BM25 RRF
+                </span>
+              </div>
+            )}
+
             <h1 className="editorial-display mx-auto max-w-[20ch] text-3xl text-[var(--ink)] sm:text-5xl">
               Explore InsightNest
             </h1>
@@ -311,13 +353,100 @@ export default function Explore() {
                 <button
                   key={sample}
                   type="button"
-                  onClick={() => applyQuickQuery(sample)}
+                  onClick={() => {
+                    setSelectedClusterId(null);
+                    applyQuickQuery(sample);
+                  }}
                   className="rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 font-medium text-[var(--ink-soft)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
                 >
                   {sample}
                 </button>
               ))}
             </div>
+
+            {/* Interactive K-Means++ Research Themes Row */}
+            {clusters.length > 0 && (
+              <div className="mx-auto mt-5 max-w-4xl rounded-2xl border border-[var(--rule)] bg-[var(--paper-raised)]/85 p-3.5 text-left">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                    <Layers className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+                    <span>K-Means++ Research Themes</span>
+                  </div>
+                  {selectedCluster && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedClusterId(null)}
+                      className="text-[11px] font-medium text-[var(--ink-faint)] hover:text-[var(--oxford)]"
+                    >
+                      Close preview
+                    </button>
+                  )}
+                </div>
+
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  {clusters.map((cluster) => {
+                    const active = selectedClusterId === cluster.clusterId;
+                    return (
+                      <button
+                        key={cluster.clusterId}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setSelectedClusterId(active ? null : cluster.clusterId);
+                          applyQuickQuery(cluster.sampleQuery);
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          active
+                            ? "border-[var(--oxford)] bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-raised))] text-[var(--oxford)]"
+                            : "border-[var(--rule)] bg-[var(--paper)] text-[var(--ink-soft)] hover:border-[var(--oxford)] hover:text-[var(--ink)]"
+                        }`}
+                      >
+                        <span>{cluster.label.replace(/\u2014/g, " - ")}</span>
+                        <span className="font-mono text-[10.5px] text-[var(--ink-faint)] tabular-nums">
+                          {cluster.memberCount}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {selectedCluster && (
+                  <div className="mt-3 flex flex-col gap-2.5 border-t border-[var(--rule)] pt-3 text-xs sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-[11px] text-[var(--ink-faint)]">
+                        Top keywords:
+                      </span>
+                      {selectedCluster.topKeywords.map((kw) => (
+                        <button
+                          key={kw}
+                          type="button"
+                          onClick={() => applyQuickQuery(kw)}
+                          className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-soft)] hover:text-[var(--oxford)]"
+                        >
+                          {kw}
+                        </button>
+                      ))}
+                    </div>
+                    {selectedCluster.exemplars.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {selectedCluster.exemplars.slice(0, 2).map((ex) => (
+                          <a
+                            key={`${ex.entityType}-${ex.entityId}`}
+                            href={ex.route}
+                            className="inline-flex items-center gap-1 font-medium text-[var(--oxford)] hover:underline"
+                          >
+                            <span className="max-w-[180px] truncate">
+                              {ex.title.replace(/\u2014/g, " - ")}
+                            </span>
+                            <ArrowRight className="h-3 w-3 shrink-0" strokeWidth={1.7} />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* All 7 entity filters inside ScrollableTabRow */}
             <div className="mt-6 flex justify-center">
