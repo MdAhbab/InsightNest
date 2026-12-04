@@ -249,7 +249,7 @@ class FullPlatformQaRunner:
             )
             data = res.json_data
             require(isinstance(data, dict), "Expected PageResponse for /universities")
-            total = int(data.get("totalElements") or 0)
+            total = int(data.get("totalElements") or (data.get("page") or {}).get("totalElements") or 0)
             content = data.get("content") or []
             require(total >= 100, f"Expected universities >= 100, got {total}")
             require(len(content) > 0, "Expected non-empty university page content")
@@ -271,7 +271,7 @@ class FullPlatformQaRunner:
             )
             data = res.json_data
             require(isinstance(data, dict), "Expected PageResponse for /programs")
-            total = int(data.get("totalElements") or 0)
+            total = int(data.get("totalElements") or (data.get("page") or {}).get("totalElements") or 0)
             content = data.get("content") or []
             require(total >= 200, f"Expected programs >= 200, got {total}")
             require(len(content) > 0, "Expected non-empty program page content")
@@ -295,7 +295,7 @@ class FullPlatformQaRunner:
             )
             data = res.json_data
             require(isinstance(data, dict), "Expected PageResponse for /scholarships")
-            total = int(data.get("totalElements") or 0)
+            total = int(data.get("totalElements") or (data.get("page") or {}).get("totalElements") or 0)
             content = data.get("content") or []
             require(total >= 100, f"Expected scholarships >= 100, got {total}")
             require(len(content) > 0, "Expected non-empty scholarship page content")
@@ -1092,12 +1092,52 @@ class FullPlatformQaRunner:
                 f"digestBucketsOK=True, adminStatsUnis={stats.get('universities')}"
             )
 
+        def f7_admin_ai_cascade_and_security_headers() -> str:
+            arif_token = self.tokens.get(PERSONA_ARIF)
+            admin_token = self.tokens.get(PERSONA_ADMIN)
+
+            # Non-admin must be denied access to AI provider key vault
+            self.client.request(
+                "GET", "/admin/ai-config", token=arif_token, expected_statuses=(403,)
+            )
+
+            cfg_res = self.client.request(
+                "GET", "/admin/ai-config", token=admin_token, expected_statuses=(200,)
+            )
+            cfg = cfg_res.json_data or {}
+            nosniff = cfg_res.headers.get("x-content-type-options", "").lower()
+            require(nosniff == "nosniff", f"Expected X-Content-Type-Options=nosniff, got '{nosniff}'")
+
+            gem_cat = cfg.get("availableGeminiCatalog") or []
+            groq_cat = cfg.get("availableGroqCatalog") or []
+            require(len(gem_cat) >= 8 and "gemini-2.5-flash" in gem_cat, f"Unexpected Gemini catalog: {gem_cat}")
+            require(len(groq_cat) >= 5 and "llama-3.3-70b-versatile" in groq_cat, f"Unexpected Groq catalog: {groq_cat}")
+
+            if cfg.get("geminiPrimaryConfigured"):
+                masked = str(cfg.get("geminiPrimaryKeyMasked") or "")
+                require(
+                    ("..." in masked or "*" in masked or "\u2026" in masked) and len(masked) <= 24,
+                    f"Expected masked Gemini primary key, got length={len(masked)}",
+                )
+
+            probe = self.client.request(
+                "POST", "/admin/ai-config/test", token=admin_token, payload={}, expected_statuses=(200,)
+            ).json_data or {}
+            require(bool(probe.get("resolvedProvider")), f"Missing resolvedProvider in /admin/ai-config/test: {probe}")
+            require(bool(probe.get("sampleReply")), f"Missing sampleReply in /admin/ai-config/test: {probe}")
+
+            return (
+                f"nosniff={nosniff}, geminiCatalog={len(gem_cat)}, groqCatalog={len(groq_cat)}, "
+                f"maskedKey='{cfg.get('geminiPrimaryKeyMasked')}', probeResolved='{probe.get('resolvedProvider')}/{probe.get('resolvedModel')}'"
+            )
+
         self.check(suite, "GET /subscriptions/me differentiates Free Scholar vs Researcher Pro PPP", f1_subscriptions_free_vs_pro)
         self.check(suite, "POST /ai-workflows/paper-synthesis runs copyright-safe multi-step synthesis", f2_agent_paper_synthesis)
         self.check(suite, "POST /ai-workflows/{correspondence-copilot,application-critic} succeed", f3_agent_correspondence_and_critic)
         self.check(suite, "POST /ai-workflows/{grant-diligence,forum-grounding,rebuttal-matrix} succeed", f4_agent_grant_forum_rebuttal)
         self.check(suite, "SavedItems lifecycle (POST enriched -> 409 duplicate -> DELETE cleanup)", f5_saved_items_idempotent_lifecycle)
         self.check(suite, "FAQs, Contact 400 guard, Counsellor, Digest & Admin Stats contracts", f6_public_and_advisor_endpoints)
+        self.check(suite, "Admin AI Cascade Vault (403 non-admin, masked keys, 2.5-3.8 & Groq catalog, nosniff)", f7_admin_ai_cascade_and_security_headers)
 
 
 def _run_offline_self_test() -> int:

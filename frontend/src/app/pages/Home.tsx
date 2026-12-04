@@ -351,8 +351,7 @@ function LiveHome() {
                 key={slide.src}
                 src={slide.src}
                 alt=""
-                fetchPriority={index === 0 ? "high" : "low"}
-                loading={index === 0 ? undefined : "lazy"}
+                {...({ fetchpriority: index === 0 ? "high" : "low" } as Record<string, string>)}
                 decoding="async"
                 className={`hero-slide-photo absolute inset-0 h-full w-full object-cover ${slide.positionClass} ${scaleClass} ${
                   isActive ? "opacity-100" : "opacity-0"
