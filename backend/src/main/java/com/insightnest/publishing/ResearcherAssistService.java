@@ -1,5 +1,6 @@
 package com.insightnest.publishing;
 
+import com.insightnest.admin.ai.AiProviderCascadeService;
 import com.insightnest.agent.llm.GeminiChatModel;
 import com.insightnest.discovery.ClassicalMlSearchEngine;
 import com.insightnest.exception.ApiException;
@@ -10,6 +11,7 @@ import com.insightnest.user.User;
 import com.insightnest.user.UserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -34,15 +36,34 @@ public class ResearcherAssistService {
     private final GeminiChatModel geminiChatModel;
     private final ClassicalMlSearchEngine searchEngine;
     private final UserService userService;
+    private final AiProviderCascadeService cascadeService;
 
     public ResearcherAssistService(
             GeminiChatModel geminiChatModel,
             ClassicalMlSearchEngine searchEngine,
             UserService userService
     ) {
+        this(geminiChatModel, searchEngine, userService, null);
+    }
+
+    @Autowired
+    public ResearcherAssistService(
+            GeminiChatModel geminiChatModel,
+            ClassicalMlSearchEngine searchEngine,
+            UserService userService,
+            AiProviderCascadeService cascadeService
+    ) {
         this.geminiChatModel = geminiChatModel;
         this.searchEngine = searchEngine;
         this.userService = userService;
+        this.cascadeService = cascadeService;
+    }
+
+    private boolean isLiveLlmAvailable() {
+        if (cascadeService != null) {
+            return cascadeService.isConfigured();
+        }
+        return geminiChatModel != null && geminiChatModel.isConfigured();
     }
 
     public ResearcherAssistResponse assist(ResearcherAssistRequest req) {
@@ -65,22 +86,31 @@ public class ResearcherAssistService {
         List<String> suggestedKeywords = formatKeywords(extractedKeywords);
         List<String> defaultChecklist = buildChecklistForMode(req.mode(), venueName);
 
-        if (authenticated && geminiChatModel != null && geminiChatModel.isConfigured()) {
+        if (authenticated && isLiveLlmAvailable()) {
             try {
                 String systemPrompt = buildSystemPrompt(req.mode());
                 String userPrompt = buildUserPrompt(req.mode(), title, abstractText, venueName, notes, authorName);
-                String completion = geminiChatModel.complete(systemPrompt, userPrompt);
+                String completion;
+                String providerLabel;
+                if (cascadeService != null) {
+                    AiProviderCascadeService.CascadeOutcome out = cascadeService.executeCascade(systemPrompt, userPrompt);
+                    completion = out.text();
+                    providerLabel = out.provider();
+                } else {
+                    completion = geminiChatModel.complete(systemPrompt, userPrompt);
+                    providerLabel = "gemini";
+                }
                 if (completion != null && !completion.isBlank()) {
                     return new ResearcherAssistResponse(
                             req.mode(),
-                            "gemini",
+                            providerLabel,
                             completion.trim(),
                             defaultChecklist,
                             suggestedKeywords
                     );
                 }
             } catch (Exception ex) {
-                log.warn("Gemini assist call failed for mode {}; using deterministic academic fallback: {}",
+                log.warn("Live LLM assist call failed for mode {}; using deterministic academic fallback: {}",
                         req.mode(), ex.getMessage());
             }
         }

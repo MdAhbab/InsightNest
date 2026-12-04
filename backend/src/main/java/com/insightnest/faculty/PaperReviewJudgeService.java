@@ -2,6 +2,7 @@ package com.insightnest.faculty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.insightnest.admin.ai.AiProviderCascadeService;
 import com.insightnest.agent.llm.GeminiChatModel;
 import com.insightnest.agent.llm.LlmException;
 import com.insightnest.common.events.AuditEvent;
@@ -13,6 +14,7 @@ import com.insightnest.user.User;
 import com.insightnest.user.UserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -69,6 +71,7 @@ public class PaperReviewJudgeService {
     private final GeminiChatModel geminiChatModel;
     private final ObjectMapper objectMapper;
     private final ApplicationEventPublisher eventPublisher;
+    private final AiProviderCascadeService cascadeService;
 
     public PaperReviewJudgeService(FacultyMaterialRepository materialRepository,
                                    FacultyMaterialReadRepository readRepository,
@@ -77,6 +80,27 @@ public class PaperReviewJudgeService {
                                    GeminiChatModel geminiChatModel,
                                    ObjectMapper objectMapper,
                                    ApplicationEventPublisher eventPublisher) {
+        this(
+                materialRepository,
+                readRepository,
+                gateService,
+                userService,
+                geminiChatModel,
+                objectMapper,
+                eventPublisher,
+                null
+        );
+    }
+
+    @Autowired
+    public PaperReviewJudgeService(FacultyMaterialRepository materialRepository,
+                                   FacultyMaterialReadRepository readRepository,
+                                   FacultyGateService gateService,
+                                   UserService userService,
+                                   GeminiChatModel geminiChatModel,
+                                   ObjectMapper objectMapper,
+                                   ApplicationEventPublisher eventPublisher,
+                                   AiProviderCascadeService cascadeService) {
         this.materialRepository = materialRepository;
         this.readRepository = readRepository;
         this.gateService = gateService;
@@ -84,6 +108,14 @@ public class PaperReviewJudgeService {
         this.geminiChatModel = geminiChatModel;
         this.objectMapper = objectMapper;
         this.eventPublisher = eventPublisher;
+        this.cascadeService = cascadeService;
+    }
+
+    private boolean isLiveLlmAvailable() {
+        if (cascadeService != null) {
+            return cascadeService.isConfigured();
+        }
+        return geminiChatModel != null && geminiChatModel.isConfigured();
     }
 
     @Transactional
@@ -140,15 +172,15 @@ public class PaperReviewJudgeService {
             );
         }
 
-        // 2. Cross-Check Scoring (Gemini API when configured, deterministic section rubric fallback)
+        // 2. Cross-Check Scoring (Live AI cascade when configured, deterministic section rubric fallback)
         SectionMatchResult deterministicSections = matchSectionsDeterministically(reviewText, outline, material);
         JudgeOutcome outcome = null;
 
-        if (geminiChatModel != null && geminiChatModel.isConfigured()) {
+        if (isLiveLlmAvailable()) {
             try {
                 outcome = evaluateWithGemini(material, outline, reviewText, deterministicSections);
             } catch (Exception ex) {
-                log.warn("Gemini paper review judge failed for material {}; falling back to deterministic rubric: {}",
+                log.warn("Live LLM paper review judge failed for material {}; falling back to deterministic rubric: {}",
                         material.getId(), ex.getMessage());
             }
         }
@@ -253,23 +285,35 @@ public class PaperReviewJudgeService {
         userPrompt.append("Private Paper Digest: ").append(truncate(material.getContentText(), 3200)).append("\n\n");
         userPrompt.append("Student Review Submission:\n").append(reviewText);
 
-        String raw = geminiChatModel.complete(systemPrompt, userPrompt.toString());
+        String raw;
+        String providerUsed;
+        if (cascadeService != null) {
+            AiProviderCascadeService.CascadeOutcome cascadeOut = cascadeService.executeCascade(
+                    systemPrompt,
+                    userPrompt.toString()
+            );
+            raw = cascadeOut.text();
+            providerUsed = cascadeOut.provider();
+        } else {
+            raw = geminiChatModel.complete(systemPrompt, userPrompt.toString());
+            providerUsed = PROVIDER_GEMINI;
+        }
         Matcher matcher = JSON_BLOCK.matcher(raw);
         if (!matcher.find()) {
-            throw new LlmException("Gemini review verdict did not contain JSON object");
+            throw new LlmException("LLM review verdict did not contain JSON object");
         }
         JsonNode node = objectMapper.readTree(matcher.group());
         int score = clamp(node.path("comprehensionScore").asInt(-1), 0, 100);
         if (!node.has("comprehensionScore")) {
-            throw new LlmException("Gemini review verdict missing comprehensionScore");
+            throw new LlmException("LLM review verdict missing comprehensionScore");
         }
         List<String> matched = readStringList(node.path("matchedSections"), fallbackSections.matched());
         List<String> missing = readStringList(node.path("missingSections"), fallbackSections.missing());
         String feedback = node.path("feedback").asText("").replace("—", "-").trim();
         if (feedback.isBlank()) {
-            throw new LlmException("Gemini review verdict missing feedback");
+            throw new LlmException("LLM review verdict missing feedback");
         }
-        return new JudgeOutcome(score, matched, missing, feedback, PROVIDER_GEMINI);
+        return new JudgeOutcome(score, matched, missing, feedback, providerUsed);
     }
 
     private JudgeOutcome evaluateDeterministically(FacultyMaterial material,

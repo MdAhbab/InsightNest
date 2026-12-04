@@ -2,6 +2,7 @@ package com.insightnest.faculty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.insightnest.admin.ai.AiProviderCascadeService;
 import com.insightnest.agent.llm.GeminiChatModel;
 import com.insightnest.agent.llm.LlmException;
 import com.insightnest.common.events.AuditEvent;
@@ -18,6 +19,7 @@ import com.insightnest.user.User;
 import com.insightnest.user.UserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -71,6 +73,7 @@ public class FacultyInterviewService {
     private final GeminiChatModel geminiChatModel;
     private final ObjectMapper objectMapper;
     private final ApplicationEventPublisher eventPublisher;
+    private final AiProviderCascadeService cascadeService;
 
     public FacultyInterviewService(FacultyInterviewSessionRepository sessionRepository,
                                    FacultyInterviewTurnRepository turnRepository,
@@ -82,6 +85,33 @@ public class FacultyInterviewService {
                                    GeminiChatModel geminiChatModel,
                                    ObjectMapper objectMapper,
                                    ApplicationEventPublisher eventPublisher) {
+        this(
+                sessionRepository,
+                turnRepository,
+                materialRepository,
+                facultyProfileRepository,
+                researchProjectRepository,
+                gateService,
+                userService,
+                geminiChatModel,
+                objectMapper,
+                eventPublisher,
+                null
+        );
+    }
+
+    @Autowired
+    public FacultyInterviewService(FacultyInterviewSessionRepository sessionRepository,
+                                   FacultyInterviewTurnRepository turnRepository,
+                                   FacultyMaterialRepository materialRepository,
+                                   FacultyProfileRepository facultyProfileRepository,
+                                   ResearchProjectRepository researchProjectRepository,
+                                   FacultyGateService gateService,
+                                   UserService userService,
+                                   GeminiChatModel geminiChatModel,
+                                   ObjectMapper objectMapper,
+                                   ApplicationEventPublisher eventPublisher,
+                                   AiProviderCascadeService cascadeService) {
         this.sessionRepository = sessionRepository;
         this.turnRepository = turnRepository;
         this.materialRepository = materialRepository;
@@ -92,6 +122,32 @@ public class FacultyInterviewService {
         this.geminiChatModel = geminiChatModel;
         this.objectMapper = objectMapper;
         this.eventPublisher = eventPublisher;
+        this.cascadeService = cascadeService;
+    }
+
+    private record LiveCompletion(String text, String provider) {}
+
+    private boolean isLiveLlmAvailable() {
+        if (cascadeService != null) {
+            return cascadeService.isConfigured();
+        }
+        return geminiChatModel != null && geminiChatModel.isConfigured();
+    }
+
+    private LiveCompletion completeLiveChat(String systemPrompt, List<GeminiChatModel.ChatTurn> turns) {
+        if (cascadeService != null) {
+            AiProviderCascadeService.CascadeOutcome out = cascadeService.executeCascadeChat(systemPrompt, turns);
+            return new LiveCompletion(out.text(), out.provider());
+        }
+        return new LiveCompletion(geminiChatModel.completeChat(systemPrompt, turns), PROVIDER_GEMINI);
+    }
+
+    private LiveCompletion completeLiveSingle(String systemPrompt, String userPrompt) {
+        if (cascadeService != null) {
+            AiProviderCascadeService.CascadeOutcome out = cascadeService.executeCascade(systemPrompt, userPrompt);
+            return new LiveCompletion(out.text(), out.provider());
+        }
+        return new LiveCompletion(geminiChatModel.complete(systemPrompt, userPrompt), PROVIDER_GEMINI);
     }
 
     @Transactional
@@ -108,19 +164,20 @@ public class FacultyInterviewService {
 
         String openingMessage;
         String provider;
-        if (geminiChatModel.isConfigured()) {
+        if (isLiveLlmAvailable()) {
             try {
                 String openerPrompt = "Begin the screening interview with prospective researcher "
                         + candidate.getFullName() + "."
                         + (topicFocus != null ? " They chose to focus on: \"" + topicFocus + "\"." : "")
                         + " Greet them briefly in character, reference one concrete finding or methodology from your uploaded works, and ask your first focused screening question.";
-                openingMessage = geminiChatModel.completeChat(
+                LiveCompletion live = completeLiveChat(
                         systemPrompt,
                         List.of(new GeminiChatModel.ChatTurn("user", openerPrompt))
                 );
-                provider = PROVIDER_GEMINI;
-            } catch (LlmException ex) {
-                log.warn("Gemini startInterview failed for faculty {}; falling back to local simulator: {}",
+                openingMessage = live.text();
+                provider = live.provider();
+            } catch (RuntimeException ex) {
+                log.warn("Live LLM startInterview failed for faculty {}; falling back to local simulator: {}",
                         faculty.getId(), ex.getMessage());
                 openingMessage = generateLocalOpening(ctx, candidate, topicFocus);
                 provider = PROVIDER_LOCAL;
@@ -182,14 +239,15 @@ public class FacultyInterviewService {
 
         String facultyReply;
         String provider;
-        if (geminiChatModel.isConfigured()) {
+        if (isLiveLlmAvailable()) {
             try {
                 String systemPrompt = buildPersonaSystemPrompt(ctx, candidate, session.getTopicFocus());
                 List<GeminiChatModel.ChatTurn> chatTurns = buildGeminiHistory(candidate, session.getTopicFocus(), turns);
-                facultyReply = geminiChatModel.completeChat(systemPrompt, chatTurns);
-                provider = PROVIDER_GEMINI;
-            } catch (LlmException ex) {
-                log.warn("Gemini reply failed for session {}; falling back to local simulator: {}",
+                LiveCompletion live = completeLiveChat(systemPrompt, chatTurns);
+                facultyReply = live.text();
+                provider = live.provider();
+            } catch (RuntimeException ex) {
+                log.warn("Live LLM reply failed for session {}; falling back to local simulator: {}",
                         session.getId(), ex.getMessage());
                 facultyReply = generateLocalFollowUp(ctx, candidate, session.getTopicFocus(), turns, request.getMessage().trim());
                 provider = PROVIDER_LOCAL;
@@ -503,14 +561,14 @@ public class FacultyInterviewService {
                                                FacultyInterviewSession session,
                                                List<FacultyInterviewTurn> turns) {
         long candidateTurns = turns.stream().filter(t -> t.getSpeaker() == InterviewSpeaker.CANDIDATE).count();
-        if (geminiChatModel.isConfigured() && candidateTurns > 0) {
+        if (isLiveLlmAvailable() && candidateTurns > 0) {
             try {
                 EvaluationResult geminiEval = evaluateWithGemini(ctx, candidate, session, turns);
                 if (geminiEval != null) {
                     return geminiEval;
                 }
             } catch (Exception ex) {
-                log.warn("Gemini interview scorecard failed for session {}; falling back to deterministic rubric: {}",
+                log.warn("Live LLM interview scorecard failed for session {}; falling back to deterministic rubric: {}",
                         session.getId(), ex.getMessage());
             }
         }
@@ -544,10 +602,11 @@ public class FacultyInterviewService {
             userPrompt.append(who).append(": ").append(t.getMessage()).append("\n");
         }
 
-        String raw = geminiChatModel.complete(evalSystem, userPrompt.toString());
+        LiveCompletion live = completeLiveSingle(evalSystem, userPrompt.toString());
+        String raw = live.text();
         Matcher matcher = JSON_BLOCK.matcher(raw);
         if (!matcher.find()) {
-            throw new LlmException("Gemini evaluation did not contain JSON object");
+            throw new LlmException("LLM evaluation did not contain JSON object");
         }
         JsonNode node = objectMapper.readTree(matcher.group());
         int lit = clampScore(node.path("literatureScore").asInt(70));
@@ -559,9 +618,9 @@ public class FacultyInterviewService {
         String feedback = node.path("feedbackSummary").asText("").trim();
         String brief = node.path("readinessBrief").asText("").trim();
         if (feedback.isBlank() || brief.isBlank()) {
-            throw new LlmException("Gemini evaluation JSON missed feedbackSummary or readinessBrief");
+            throw new LlmException("LLM evaluation JSON missed feedbackSummary or readinessBrief");
         }
-        return new EvaluationResult(overall, lit, tech, align, feedback, brief, PROVIDER_GEMINI);
+        return new EvaluationResult(overall, lit, tech, align, feedback, brief, live.provider());
     }
 
     private EvaluationResult evaluateDeterministically(FacultyContext ctx,

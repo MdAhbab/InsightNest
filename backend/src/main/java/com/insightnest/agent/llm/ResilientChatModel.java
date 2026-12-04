@@ -1,7 +1,9 @@
 package com.insightnest.agent.llm;
 
+import com.insightnest.admin.ai.AiProviderCascadeService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -10,13 +12,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Calls the configured chat providers in {@code agent.llm.providers} order, skipping any
- * that aren't configured, and returns the first non-blank completion. Each provider failure
- * is logged and the next is tried; if every configured provider fails it throws
- * {@link LlmException} so the caller ({@code GemmaBrain}) can fall back to the heuristic.
- *
- * <p>Deliberately not a {@link ChatModel} itself, so injecting the concrete providers here
- * cannot pull this orchestrator back in on itself.
+ * Orchestrates LLM completions across configured providers. When {@link AiProviderCascadeService}
+ * is injected, delegates directly to the Admin-governed multi-key / multi-model cascade
+ * (Gemini 2.5–3.8 Flash/Flash-Lite -> Groq free-quota -> OpenAI -> Ollama) with smart cooldowns.
+ * Preserves the 4-argument constructor for existing unit tests.
  */
 @Component
 public class ResilientChatModel {
@@ -25,16 +24,37 @@ public class ResilientChatModel {
 
     private final List<ChatModel> providers;
     private final AgentLlmProperties props;
+    private final AiProviderCascadeService cascadeService;
 
     public ResilientChatModel(OllamaChatModel ollama,
                               OpenAiChatModel openai,
                               GeminiChatModel gemini,
                               AgentLlmProperties props) {
-        this.providers = List.of(ollama, openai, gemini);
+        this(ollama, openai, gemini, null, props, null);
+    }
+
+    @Autowired
+    public ResilientChatModel(OllamaChatModel ollama,
+                              OpenAiChatModel openai,
+                              GeminiChatModel gemini,
+                              GroqChatModel groq,
+                              AgentLlmProperties props,
+                              AiProviderCascadeService cascadeService) {
+        List<ChatModel> list = new ArrayList<>();
+        if (gemini != null) list.add(gemini);
+        if (groq != null) list.add(groq);
+        if (openai != null) list.add(openai);
+        if (ollama != null) list.add(ollama);
+        this.providers = List.copyOf(list);
         this.props = props;
+        this.cascadeService = cascadeService;
     }
 
     public String complete(String systemPrompt, String userPrompt) {
+        if (cascadeService != null) {
+            return cascadeService.complete(systemPrompt, userPrompt);
+        }
+
         List<ChatModel> ordered = ordered();
         LlmException last = null;
         boolean anyConfigured = false;
