@@ -13,6 +13,9 @@ public record BlogCommentResponse(
         Instant createdAt
 ) {
     public static BlogCommentResponse from(BlogComment comment) {
+        if (comment == null) {
+            return null;
+        }
         return new BlogCommentResponse(
                 comment.getId(),
                 comment.getPost() != null ? comment.getPost().getId() : null,

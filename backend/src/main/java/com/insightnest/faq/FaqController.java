@@ -31,23 +31,30 @@ public class FaqController {
     @PreAuthorize("hasRole('ADMIN')")
     public FaqResponse create(@Valid @RequestBody FaqRequest request) {
         Faq faq = new Faq();
-        applyRequest(faq, request);
+        applyRequest(faq, request, true);
         return FaqResponse.from(faqRepository.save(faq));
     }
 
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
     public FaqResponse update(@PathVariable Long id, @Valid @RequestBody FaqRequest request) {
+        if (id == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "FAQ id is required");
+        }
         Faq faq = faqRepository.findById(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "FAQ not found"));
-        applyRequest(faq, request);
+        applyRequest(faq, request, false);
         return FaqResponse.from(faqRepository.save(faq));
     }
 
-    private void applyRequest(Faq faq, FaqRequest request) {
-        faq.setQuestion(request.getQuestion());
-        faq.setAnswer(request.getAnswer());
-        faq.setActive(request.isActive());
+    private void applyRequest(Faq faq, FaqRequest request, boolean defaultActiveTrue) {
+        faq.setQuestion(request.getQuestion().trim());
+        faq.setAnswer(request.getAnswer().trim());
+        if (request.getActive() != null) {
+            faq.setActive(request.getActive());
+        } else if (defaultActiveTrue) {
+            faq.setActive(true);
+        }
     }
 
     private boolean isAdmin() {

@@ -7,8 +7,10 @@ import com.insightnest.user.UserService;
 import com.insightnest.webinar.dto.WebinarRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Set;
 
 @Service
 public class WebinarService {
@@ -24,53 +26,74 @@ public class WebinarService {
         this.userService = userService;
     }
 
+    @Transactional
     public Webinar create(WebinarRequest request) {
         User user = userService.getCurrentUser();
-        boolean canCreate = user.getRoles().contains(Role.FACULTY)
-                || user.getRoles().contains(Role.ADMIN)
-                || user.getRoles().contains(Role.UNIVERSITY_REP);
+        Set<Role> roles = user.getRoles() != null ? user.getRoles() : Set.of();
+        boolean canCreate = roles.contains(Role.FACULTY)
+                || roles.contains(Role.ADMIN)
+                || roles.contains(Role.UNIVERSITY_REP);
         if (!canCreate) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Only faculty, admin, or university reps can create webinars");
         }
+        validateDuration(request.getDurationMinutes());
         Webinar webinar = new Webinar();
-        webinar.setTitle(request.getTitle());
-        webinar.setDescription(request.getDescription());
+        webinar.setTitle(request.getTitle().trim());
+        webinar.setDescription(trimOrNull(request.getDescription()));
         webinar.setScheduledAt(request.getScheduledAt());
-        webinar.setMeetingLink(request.getMeetingLink());
-        webinar.setImageUrl(request.getImageUrl());
+        webinar.setMeetingLink(trimOrNull(request.getMeetingLink()));
+        webinar.setImageUrl(trimOrNull(request.getImageUrl()));
         webinar.setDurationMinutes(request.getDurationMinutes());
-        webinar.setSpeakerAffiliation(request.getSpeakerAffiliation());
+        webinar.setSpeakerAffiliation(trimOrNull(request.getSpeakerAffiliation()));
         webinar.setHost(user);
         return webinarRepository.save(webinar);
     }
 
+    @Transactional
     public Webinar update(Long id, WebinarRequest request) {
+        if (id == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Webinar id is required");
+        }
         User user = userService.getCurrentUser();
         Webinar webinar = webinarRepository.findById(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Webinar not found"));
-        boolean isHost = webinar.getHost() != null && webinar.getHost().getId().equals(user.getId());
-        boolean isPrivileged = user.getRoles().contains(Role.ADMIN) || user.getRoles().contains(Role.UNIVERSITY_REP);
+        Set<Role> roles = user.getRoles() != null ? user.getRoles() : Set.of();
+        boolean isHost = webinar.getHost() != null
+                && webinar.getHost().getId() != null
+                && webinar.getHost().getId().equals(user.getId());
+        boolean isPrivileged = roles.contains(Role.ADMIN) || roles.contains(Role.UNIVERSITY_REP);
         if (!isHost && !isPrivileged) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Only the webinar host, university rep, or admin can update this webinar");
         }
-        webinar.setTitle(request.getTitle());
-        webinar.setDescription(request.getDescription());
+        validateDuration(request.getDurationMinutes());
+        webinar.setTitle(request.getTitle().trim());
+        webinar.setDescription(trimOrNull(request.getDescription()));
         webinar.setScheduledAt(request.getScheduledAt());
-        webinar.setMeetingLink(request.getMeetingLink());
+        webinar.setMeetingLink(trimOrNull(request.getMeetingLink()));
         if (request.getImageUrl() != null) {
-            webinar.setImageUrl(request.getImageUrl());
+            webinar.setImageUrl(trimOrNull(request.getImageUrl()));
         }
         webinar.setDurationMinutes(request.getDurationMinutes());
-        webinar.setSpeakerAffiliation(request.getSpeakerAffiliation());
+        webinar.setSpeakerAffiliation(trimOrNull(request.getSpeakerAffiliation()));
         return webinarRepository.save(webinar);
     }
 
+    @Transactional
     public WebinarRegistration register(Long webinarId) {
+        if (webinarId == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Webinar id is required");
+        }
         User user = userService.getCurrentUser();
         Webinar webinar = webinarRepository.findById(webinarId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Webinar not found"));
+        if (webinar.getStatus() == WebinarStatus.CANCELED) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Cannot register for a canceled webinar");
+        }
         WebinarRegistration existing = registrationRepository.findByWebinarAndUser(webinar, user).orElse(null);
         if (existing != null) {
+            if (existing.getStatus() == WebinarRegistrationStatus.REGISTERED) {
+                return existing;
+            }
             existing.setStatus(WebinarRegistrationStatus.REGISTERED);
             return registrationRepository.save(existing);
         }
@@ -80,18 +103,40 @@ public class WebinarService {
         return registrationRepository.save(registration);
     }
 
+    @Transactional
     public WebinarRegistration cancel(Long webinarId) {
+        if (webinarId == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Webinar id is required");
+        }
         User user = userService.getCurrentUser();
         Webinar webinar = webinarRepository.findById(webinarId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Webinar not found"));
         WebinarRegistration registration = registrationRepository.findByWebinarAndUser(webinar, user)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Registration not found"));
+        if (registration.getStatus() == WebinarRegistrationStatus.CANCELED) {
+            return registration;
+        }
         registration.setStatus(WebinarRegistrationStatus.CANCELED);
         return registrationRepository.save(registration);
     }
 
+    @Transactional(readOnly = true)
     public List<WebinarRegistration> getMyRegistrations() {
         User user = userService.getCurrentUser();
         return registrationRepository.findByUser(user);
+    }
+
+    private static void validateDuration(Integer durationMinutes) {
+        if (durationMinutes != null && (durationMinutes <= 0 || durationMinutes > 1440)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Duration minutes must be between 1 and 1440");
+        }
+    }
+
+    private static String trimOrNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 }

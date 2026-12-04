@@ -38,6 +38,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -47,6 +48,7 @@ import java.util.stream.Collectors;
 
 @Service
 public class CommunityService {
+    private static final int MAX_TAGS_LENGTH = 500;
 
     private final BlogPostRepository blogPostRepository;
     private final BlogCommentRepository blogCommentRepository;
@@ -189,6 +191,9 @@ public class CommunityService {
 
     @Transactional(readOnly = true)
     public BlogPostResponse getBlog(Long id) {
+        if (id == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Blog post id is required");
+        }
         BlogPost post = blogPostRepository.findById(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Blog post not found"));
         Optional<User> currentUser = userService.findCurrentUser();
@@ -241,10 +246,13 @@ public class CommunityService {
 
     @Transactional
     public BlogPostResponse updateBlog(Long postId, BlogPostRequest request) {
+        if (postId == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Blog post id is required");
+        }
         User currentUser = userService.getCurrentUser();
         BlogPost post = blogPostRepository.findById(postId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Blog post not found"));
-        boolean isAuthor = post.getAuthor() != null && post.getAuthor().getId().equals(currentUser.getId());
+        boolean isAuthor = isSameUser(post.getAuthor(), currentUser);
         boolean isAdmin = currentUser.getRoles() != null && currentUser.getRoles().contains(Role.ADMIN);
         if (!isAuthor && !isAdmin) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Only the author or an admin can edit this post");
@@ -267,15 +275,22 @@ public class CommunityService {
         Long authorId = saved.getAuthor() != null ? saved.getAuthor().getId() : null;
         long followers = authorId != null ? userFollowRepository.countByTargetId(authorId) : 0L;
         boolean liked = currentUser.getId() != null && blogLikeRepository.existsByPostIdAndUserId(saved.getId(), currentUser.getId());
-        return toPostResponse(saved, followers, liked, false, true);
+        boolean following = currentUser.getId() != null
+                && authorId != null
+                && !authorId.equals(currentUser.getId())
+                && userFollowRepository.existsByFollowerIdAndTargetId(currentUser.getId(), authorId);
+        return toPostResponse(saved, followers, liked, following, true);
     }
 
     @Transactional
     public void deleteBlog(Long postId) {
+        if (postId == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Blog post id is required");
+        }
         User currentUser = userService.getCurrentUser();
         BlogPost post = blogPostRepository.findById(postId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Blog post not found"));
-        boolean isAuthor = post.getAuthor() != null && post.getAuthor().getId().equals(currentUser.getId());
+        boolean isAuthor = isSameUser(post.getAuthor(), currentUser);
         boolean isAdmin = currentUser.getRoles() != null && currentUser.getRoles().contains(Role.ADMIN);
         if (!isAuthor && !isAdmin) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Only the author or an admin can delete this post");
@@ -288,6 +303,9 @@ public class CommunityService {
 
     @Transactional
     public void deleteComment(Long postId, Long commentId) {
+        if (postId == null || commentId == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Post id and comment id are required");
+        }
         User currentUser = userService.getCurrentUser();
         BlogPost post = blogPostRepository.findById(postId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Blog post not found"));
@@ -296,8 +314,8 @@ public class CommunityService {
         if (comment.getPost() == null || !postId.equals(comment.getPost().getId())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Comment does not belong to this post");
         }
-        boolean isCommentAuthor = comment.getAuthor() != null && comment.getAuthor().getId().equals(currentUser.getId());
-        boolean isPostAuthor = post.getAuthor() != null && post.getAuthor().getId().equals(currentUser.getId());
+        boolean isCommentAuthor = isSameUser(comment.getAuthor(), currentUser);
+        boolean isPostAuthor = isSameUser(post.getAuthor(), currentUser);
         boolean isAdmin = currentUser.getRoles() != null && currentUser.getRoles().contains(Role.ADMIN);
         if (!isCommentAuthor && !isPostAuthor && !isAdmin) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Not allowed to delete this comment");
@@ -309,6 +327,9 @@ public class CommunityService {
 
     @Transactional(readOnly = true)
     public UserNetworkResponse getUserNetwork(Long userId) {
+        if (userId == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "User id is required");
+        }
         if (!userRepository.existsById(userId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "User not found");
         }
@@ -327,6 +348,9 @@ public class CommunityService {
 
     @Transactional
     public BlogLikeToggleResponse toggleLike(Long postId) {
+        if (postId == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Blog post id is required");
+        }
         User user = userService.getCurrentUser();
         BlogPost post = blogPostRepository.findById(postId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Blog post not found"));
@@ -351,6 +375,9 @@ public class CommunityService {
 
     @Transactional(readOnly = true)
     public List<BlogCommentResponse> listComments(Long postId) {
+        if (postId == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Blog post id is required");
+        }
         if (!blogPostRepository.existsById(postId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "Blog post not found");
         }
@@ -361,6 +388,9 @@ public class CommunityService {
 
     @Transactional
     public BlogCommentResponse addComment(Long postId, BlogCommentRequest request) {
+        if (postId == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Blog post id is required");
+        }
         User author = userService.getCurrentUser();
         BlogPost post = blogPostRepository.findById(postId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Blog post not found"));
@@ -375,7 +405,7 @@ public class CommunityService {
         blogPostRepository.save(post);
 
         if (notificationService != null && post.getAuthor() != null
-                && (author.getId() == null || !author.getId().equals(post.getAuthor().getId()))) {
+                && !isSameUser(author, post.getAuthor())) {
             notificationService.notify(
                     post.getAuthor(),
                     "New comment on your research note",
@@ -388,6 +418,9 @@ public class CommunityService {
 
     @Transactional
     public FollowStatusResponse followUser(Long targetUserId) {
+        if (targetUserId == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Target user id is required");
+        }
         User follower = userService.getCurrentUser();
         if (follower.getId() != null && follower.getId().equals(targetUserId)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "You cannot follow yourself");
@@ -424,6 +457,9 @@ public class CommunityService {
 
     @Transactional
     public FollowStatusResponse unfollowUser(Long targetUserId) {
+        if (targetUserId == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Target user id is required");
+        }
         User follower = userService.getCurrentUser();
         if (!userRepository.existsById(targetUserId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "User not found");
@@ -665,16 +701,27 @@ public class CommunityService {
         if (raw == null || raw.isBlank()) {
             return List.of();
         }
-        return Arrays.stream(raw.split(","))
-                .map(String::trim)
-                .filter(s -> !s.isEmpty())
-                .distinct()
-                .toList();
+        Map<String, String> unique = new LinkedHashMap<>();
+        for (String part : raw.split(",")) {
+            String cleaned = part.trim().replaceAll("^#+", "").trim();
+            if (!cleaned.isEmpty()) {
+                unique.putIfAbsent(cleaned.toLowerCase(Locale.ROOT), cleaned);
+            }
+        }
+        return List.copyOf(unique.values());
     }
 
     private String normalizeTags(String raw) {
         List<String> list = parseTags(raw);
-        return list.isEmpty() ? null : String.join(", ", list);
+        if (list.isEmpty()) {
+            return null;
+        }
+        String joined = String.join(", ", list);
+        return joined.length() <= MAX_TAGS_LENGTH ? joined : joined.substring(0, MAX_TAGS_LENGTH);
+    }
+
+    private static boolean isSameUser(User a, User b) {
+        return a != null && b != null && a.getId() != null && a.getId().equals(b.getId());
     }
 
     private static String trimOrNull(String s) {

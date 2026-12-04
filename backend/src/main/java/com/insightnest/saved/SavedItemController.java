@@ -3,12 +3,14 @@ package com.insightnest.saved;
 import com.insightnest.saved.dto.SavedItemRequest;
 import com.insightnest.saved.dto.SavedItemResponse;
 import jakarta.validation.Valid;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/saved-items")
+@PreAuthorize("isAuthenticated()")
 public class SavedItemController {
     private final SavedItemService savedItemService;
 

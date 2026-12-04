@@ -71,6 +71,7 @@ public class SavedItemService {
         this.academicVenueRepository = academicVenueRepository;
     }
 
+    @Transactional(readOnly = true)
     public List<SavedItem> listMine() {
         return savedItemRepository.findByUserOrderByCreatedAtDesc(userService.getCurrentUser());
     }
@@ -82,13 +83,20 @@ public class SavedItemService {
 
     @Transactional(readOnly = true)
     public List<SavedItemResponse> listEnrichedForUser(User user) {
+        if (user == null) {
+            return List.of();
+        }
         return savedItemRepository.findByUserOrderByCreatedAtDesc(user).stream()
                 .map(this::enrich)
+                .filter(Objects::nonNull)
                 .toList();
     }
 
     @Transactional
     public SavedItem save(SavedItemRequest request) {
+        if (request == null || request.getItemType() == null || request.getItemId() == null || request.getItemId() <= 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Valid itemType and positive itemId are required");
+        }
         User user = userService.getCurrentUser();
         if (!targetExists(request.getItemType(), request.getItemId())) {
             throw new ApiException(HttpStatus.NOT_FOUND, "Item to save not found");
@@ -108,7 +116,11 @@ public class SavedItemService {
         return enrich(save(request));
     }
 
+    @Transactional
     public void delete(Long id) {
+        if (id == null || id <= 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Valid saved item id is required");
+        }
         SavedItem item = savedItemRepository.findByIdAndUser(id, userService.getCurrentUser())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Saved item not found"));
         savedItemRepository.delete(item);
@@ -117,6 +129,9 @@ public class SavedItemService {
     public SavedItemResponse enrich(SavedItem item) {
         if (item == null) {
             return null;
+        }
+        if (item.getItemType() == null || item.getItemId() == null) {
+            return SavedItemResponse.from(item);
         }
         Long id = item.getItemId();
         return switch (item.getItemType()) {

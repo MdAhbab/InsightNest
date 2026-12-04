@@ -10,11 +10,13 @@ public class ContactRequestDto {
     private String name;
     @NotBlank
     @Email
+    @Size(max = 254)
     private String email;
     @NotBlank
     @Size(max = 200)
     private String subject;
     @NotBlank
+    @Size(max = 5000)
     private String message;
 
     public String getName() {
