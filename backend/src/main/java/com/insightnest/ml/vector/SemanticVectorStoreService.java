@@ -43,6 +43,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
 /**
@@ -113,6 +114,7 @@ public class SemanticVectorStoreService {
     private final AcademicVenueRepository academicVenueRepository;
 
     private final ConcurrentHashMap<String, IndexedVectorEntry> hotIndex = new ConcurrentHashMap<>();
+    private final AtomicLong indexEpoch = new AtomicLong(0L);
     private final Object indexLock = new Object();
     private volatile Instant lastIndexedAt;
 
@@ -200,7 +202,9 @@ public class SemanticVectorStoreService {
                         && notBlank(persisted.getVectorJson())) {
                     vec = EmbeddingClient.deserializeVector(persisted.getVectorJson());
                     if (vec.length != EmbeddingClient.DIMENSION) {
-                        vec = embeddingClient.embedLocal256d(item.searchableText());
+                        vec = ensureUnitNormalized(embeddingClient.embedLocal256d(item.searchableText()));
+                    } else {
+                        vec = ensureUnitNormalized(vec);
                     }
                     provider = notBlank(persisted.getProvider()) ? persisted.getProvider() : EmbeddingClient.LOCAL_PROVIDER;
 
@@ -215,7 +219,7 @@ public class SemanticVectorStoreService {
                         dirtyDocs.add(persisted);
                     }
                 } else {
-                    vec = embeddingClient.embedLocal256d(item.searchableText());
+                    vec = ensureUnitNormalized(embeddingClient.embedLocal256d(item.searchableText()));
                     provider = EmbeddingClient.LOCAL_PROVIDER;
 
                     if (vectorRepository != null) {
@@ -255,6 +259,7 @@ public class SemanticVectorStoreService {
 
             hotIndex.clear();
             hotIndex.putAll(nextHot);
+            indexEpoch.incrementAndGet();
             lastIndexedAt = Instant.now();
         }
     }
@@ -263,8 +268,57 @@ public class SemanticVectorStoreService {
         return embeddingClient;
     }
 
+    public long getIndexEpoch() {
+        return indexEpoch.get();
+    }
+
+    public int getIndexedVectorCount() {
+        return hotIndex.size();
+    }
+
+    /**
+     * Guarantees an in-memory vector has unit L2 norm ({@code ||v||_2 == 1.0}) on insert
+     * so hot cosine similarity requires zero {@code Math.sqrt} operations per candidate.
+     */
+    public static float[] ensureUnitNormalized(float[] vec) {
+        if (vec == null || vec.length == 0) {
+            float[] fallback = new float[EmbeddingClient.DIMENSION];
+            fallback[0] = 1.0f;
+            return fallback;
+        }
+        return EmbeddingClient.l2Normalize(vec);
+    }
+
+    /**
+     * Tight 4-way loop-unrolled dot-product cosine similarity over unit-L2-normalized vectors
+     * with zero {@code Math.sqrt} calls per candidate.
+     */
+    public static double unitDotProductCosine(float[] a, float[] b) {
+        if (a == null || b == null || a.length == 0 || b.length == 0) {
+            return 0.0;
+        }
+        int len = Math.min(a.length, b.length);
+        int unrolledLimit = len & ~3;
+        double s0 = 0.0;
+        double s1 = 0.0;
+        double s2 = 0.0;
+        double s3 = 0.0;
+        int i = 0;
+        for (; i < unrolledLimit; i += 4) {
+            s0 += (double) a[i] * b[i];
+            s1 += (double) a[i + 1] * b[i + 1];
+            s2 += (double) a[i + 2] * b[i + 2];
+            s3 += (double) a[i + 3] * b[i + 3];
+        }
+        double dot = (s0 + s1) + (s2 + s3);
+        for (; i < len; i++) {
+            dot += (double) a[i] * b[i];
+        }
+        return Math.max(-1.0, Math.min(1.0, dot));
+    }
+
     public double cosineSimilarity(float[] a, float[] b) {
-        return EmbeddingClient.cosineSimilarity(a, b);
+        return unitDotProductCosine(a, b);
     }
 
     public double hybridRrfScore(Integer lexicalRank, Integer vectorRank) {
@@ -284,10 +338,10 @@ public class SemanticVectorStoreService {
     }
 
     /**
-     * Embeds a query in the 256d {@code local-semantic-256d} vector space for hot cosine retrieval.
+     * Embeds a query in the 256d {@code local-semantic-256d} vector space (unit-L2-normalized) for hot cosine retrieval.
      */
     public float[] embedQuery256d(String query) {
-        return embeddingClient.embedLocal256d(query);
+        return ensureUnitNormalized(embeddingClient.embedLocal256d(query));
     }
 
     public VectorStatusDto getVectorStatus() {
@@ -363,31 +417,39 @@ public class SemanticVectorStoreService {
     public List<VectorSearchHit> knnSearch(String query, Set<String> types, int topK) {
         ensureIndexed();
         int limit = Math.max(1, Math.min(100, topK));
-        float[] queryVec = embeddingClient.embedLocal256d(query);
+        float[] queryVec = embedQuery256d(query);
         Set<String> normalizedFilter = normalizeTypeSet(types);
 
-        List<VectorSearchHit> scored = new ArrayList<>();
+        record RawHit(IndexedVectorEntry entry, double rawCos, double roundedCos) {
+        }
+        List<RawHit> candidates = new ArrayList<>();
         for (IndexedVectorEntry entry : hotIndex.values()) {
             if (!normalizedFilter.isEmpty() && !normalizedFilter.contains(entry.entityType())) {
                 continue;
             }
-            double cos = EmbeddingClient.cosineSimilarity(queryVec, entry.vector());
+            double cos = unitDotProductCosine(queryVec, entry.vector());
             if (cos <= 0.01) {
                 continue;
             }
-            List<String> shared = buildSharedConcepts(queryVec, List.of(), entry);
-            scored.add(new VectorSearchHit(
-                    entry,
-                    round4(cos),
-                    calibrateSimilarityPercent(cos),
-                    shared
-            ));
+            candidates.add(new RawHit(entry, cos, round4(cos)));
         }
 
-        scored.sort(Comparator
-                .comparingDouble(VectorSearchHit::cosineSimilarity).reversed()
+        candidates.sort(Comparator
+                .comparingDouble(RawHit::roundedCos).reversed()
                 .thenComparing(h -> h.entry().docKey()));
-        return scored.size() <= limit ? scored : scored.subList(0, limit);
+
+        int take = Math.min(limit, candidates.size());
+        List<VectorSearchHit> topHits = new ArrayList<>(take);
+        for (int i = 0; i < take; i++) {
+            RawHit rh = candidates.get(i);
+            topHits.add(new VectorSearchHit(
+                    rh.entry(),
+                    rh.roundedCos(),
+                    calibrateSimilarityPercent(rh.rawCos()),
+                    buildSharedConcepts(queryVec, List.of(), rh.entry())
+            ));
+        }
+        return topHits;
     }
 
     /**
@@ -407,7 +469,7 @@ public class SemanticVectorStoreService {
         }
         IndexedVectorEntry anchor = anchorOpt.get();
 
-        List<SimilarEntityItemDto> sameTypeCandidates = scoreNeighbors(anchor, normType, entityId, true);
+        List<SimilarEntityItemDto> sameTypeCandidates = scoreNeighbors(anchor, normType, entityId, true, safeLimit);
         if (sameTypeCandidates.size() >= safeLimit) {
             return sameTypeCandidates.subList(0, safeLimit);
         }
@@ -416,7 +478,7 @@ public class SemanticVectorStoreService {
         Set<String> seenKeys = combined.stream()
                 .map(d -> d.entityType() + ":" + d.entityId())
                 .collect(Collectors.toSet());
-        for (SimilarEntityItemDto cross : scoreNeighbors(anchor, normType, entityId, false)) {
+        for (SimilarEntityItemDto cross : scoreNeighbors(anchor, normType, entityId, false, safeLimit)) {
             if (seenKeys.add(cross.entityType() + ":" + cross.entityId())) {
                 combined.add(cross);
                 if (combined.size() >= safeLimit) {
@@ -431,9 +493,12 @@ public class SemanticVectorStoreService {
             IndexedVectorEntry anchor,
             String normType,
             Long excludeId,
-            boolean sameTypeOnly
+            boolean sameTypeOnly,
+            int maxResults
     ) {
-        List<SimilarEntityItemDto> list = new ArrayList<>();
+        record RawNeighbor(IndexedVectorEntry candidate, double rawCos, double roundedCos) {
+        }
+        List<RawNeighbor> rawList = new ArrayList<>();
         for (IndexedVectorEntry candidate : hotIndex.values()) {
             if (candidate.entityType().equals(normType) && Objects.equals(candidate.entityId(), excludeId)) {
                 continue;
@@ -444,25 +509,33 @@ public class SemanticVectorStoreService {
             if (!sameTypeOnly && candidate.entityType().equals(normType)) {
                 continue;
             }
-            double cos = EmbeddingClient.cosineSimilarity(anchor.vector(), candidate.vector());
+            double cos = unitDotProductCosine(anchor.vector(), candidate.vector());
             if (cos <= 0.0) {
                 continue;
             }
+            rawList.add(new RawNeighbor(candidate, cos, round4(cos)));
+        }
+        rawList.sort(Comparator
+                .comparingDouble(RawNeighbor::roundedCos).reversed()
+                .thenComparing(n -> n.candidate().entityId()));
+
+        int take = Math.min(maxResults, rawList.size());
+        List<SimilarEntityItemDto> list = new ArrayList<>(take);
+        for (int i = 0; i < take; i++) {
+            RawNeighbor rn = rawList.get(i);
+            IndexedVectorEntry candidate = rn.candidate();
             List<String> sharedConcepts = buildSharedConcepts(anchor.vector(), anchor.keywords(), candidate);
             list.add(new SimilarEntityItemDto(
                     candidate.entityType(),
                     candidate.entityId(),
                     candidate.title(),
                     candidate.subtitle(),
-                    round4(cos),
-                    calibrateSimilarityPercent(cos),
+                    rn.roundedCos(),
+                    calibrateSimilarityPercent(rn.rawCos()),
                     sharedConcepts,
                     candidate.route()
             ));
         }
-        list.sort(Comparator
-                .comparingDouble(SimilarEntityItemDto::cosineSimilarity).reversed()
-                .thenComparing(SimilarEntityItemDto::entityId));
         return list;
     }
 
@@ -907,10 +980,11 @@ public class SemanticVectorStoreService {
                 route,
                 keywords,
                 EmbeddingClient.LOCAL_PROVIDER,
-                embeddingClient.embedLocal256d(text),
+                ensureUnitNormalized(embeddingClient.embedLocal256d(text)),
                 activeForClustering
         );
         hotIndex.put(entry.docKey(), entry);
+        indexEpoch.incrementAndGet();
         return entry;
     }
 

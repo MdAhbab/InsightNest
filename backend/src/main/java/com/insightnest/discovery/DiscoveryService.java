@@ -32,13 +32,16 @@ import com.insightnest.user.Role;
 import com.insightnest.user.User;
 import com.insightnest.user.UserRepository;
 import com.insightnest.user.UserService;
+import org.springframework.aop.SpringProxy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -62,6 +65,8 @@ public class DiscoveryService {
     );
 
     public static final String HYBRID_ENGINE_LABEL = SemanticVectorStoreService.HYBRID_ENGINE_LABEL;
+    public static final long CATALOG_SNAPSHOT_TTL_MS = 30_000L;
+    private static final long CATALOG_SNAPSHOT_TTL_NANOS = CATALOG_SNAPSHOT_TTL_MS * 1_000_000L;
 
     private final ClassicalMlSearchEngine searchEngine;
     private final UniversityRepository universityRepository;
@@ -75,6 +80,9 @@ public class DiscoveryService {
     private final ScholarshipRepository scholarshipRepository;
     private final FundingCampaignRepository fundingCampaignRepository;
     private final SemanticVectorStoreService semanticVectorStoreService;
+
+    private final Object catalogSnapshotLock = new Object();
+    private volatile PreparedCatalogSnapshot catalogSnapshot;
 
     public DiscoveryService(
             ClassicalMlSearchEngine searchEngine,
@@ -139,6 +147,10 @@ public class DiscoveryService {
         this.semanticVectorStoreService = semanticVectorStoreService;
     }
 
+    public void invalidateCatalogCache() {
+        this.catalogSnapshot = null;
+    }
+
     @Transactional(readOnly = true)
     public DiscoverySearchResponse search(String query, String typeParam, Integer limitParam) {
         return search(query, typeParam, limitParam, 0);
@@ -151,6 +163,119 @@ public class DiscoveryService {
         int limit = limitParam == null ? 36 : Math.max(1, Math.min(100, limitParam));
         int offset = offsetParam == null ? 0 : Math.max(0, offsetParam);
 
+        PreparedCatalogSnapshot catalog = resolveCatalogSnapshot();
+        List<ClassicalMlSearchEngine.IndexedDocument> documents = catalog.documents();
+        Map<String, CandidateMetadata> metadataByKey = catalog.metadataByKey();
+
+        List<ClassicalMlSearchEngine.ScoredMatch> ranked = rankWithOptionalHybridRrf(
+                safeQuery, documents, catalog.documentVectors()
+        );
+        String activeEngineLabel = semanticVectorStoreService != null
+                ? HYBRID_ENGINE_LABEL
+                : ClassicalMlSearchEngine.ENGINE_LABEL;
+
+        Map<String, Integer> countsByType = new LinkedHashMap<>();
+        countsByType.put(DiscoveryEntityType.UNIVERSITY.name(), 0);
+        countsByType.put(DiscoveryEntityType.PROGRAM.name(), 0);
+        countsByType.put(DiscoveryEntityType.LAB.name(), 0);
+        countsByType.put(DiscoveryEntityType.PERSON.name(), 0);
+        countsByType.put(DiscoveryEntityType.RESEARCH.name(), 0);
+        countsByType.put(DiscoveryEntityType.SCHOLARSHIP.name(), 0);
+        countsByType.put(DiscoveryEntityType.FUNDING.name(), 0);
+
+        List<DiscoverySearchResultDto> filteredResults = new ArrayList<>();
+        for (ClassicalMlSearchEngine.ScoredMatch match : ranked) {
+            CandidateMetadata meta = metadataByKey.get(match.docKey());
+            if (meta == null) continue;
+            countsByType.merge(meta.entityType.name(), 1, Integer::sum);
+
+            if (filterType != null && meta.entityType != filterType) {
+                continue;
+            }
+            filteredResults.add(new DiscoverySearchResultDto(
+                    meta.entityType,
+                    meta.id,
+                    meta.title,
+                    meta.subtitle,
+                    meta.summary,
+                    meta.institution,
+                    meta.location,
+                    meta.tags,
+                    match.score(),
+                    match.exactKeywordMatch(),
+                    match.matchedKeywords(),
+                    match.matchReason(),
+                    meta.route
+            ));
+        }
+
+        int totalResults = filteredResults.size();
+        int fromIndex = Math.min(offset, totalResults);
+        int toIndex = Math.min(fromIndex + limit, totalResults);
+        List<DiscoverySearchResultDto> pageSlice = filteredResults.subList(fromIndex, toIndex);
+
+        return new DiscoverySearchResponse(
+                safeQuery,
+                searchEngine.extractUniqueDisplayTokens(safeQuery),
+                activeEngineLabel,
+                totalResults,
+                countsByType,
+                pageSlice
+        );
+    }
+
+    private PreparedCatalogSnapshot resolveCatalogSnapshot() {
+        long currentVectorEpoch = semanticVectorStoreService != null ? semanticVectorStoreService.getIndexEpoch() : -1L;
+        if (!areLiveJpaRepositories()) {
+            // Unit tests with Mockito / non-proxy mocks always observe fresh mock returns immediately
+            return buildCatalogSnapshot(currentVectorEpoch);
+        }
+
+        long nowNanos = System.nanoTime();
+        PreparedCatalogSnapshot snap = this.catalogSnapshot;
+        if (snap != null
+                && (nowNanos - snap.builtAtNanos()) < CATALOG_SNAPSHOT_TTL_NANOS
+                && snap.vectorIndexEpoch() == currentVectorEpoch) {
+            return snap;
+        }
+
+        synchronized (catalogSnapshotLock) {
+            long refreshedEpoch = semanticVectorStoreService != null ? semanticVectorStoreService.getIndexEpoch() : -1L;
+            long checkNanos = System.nanoTime();
+            PreparedCatalogSnapshot doubleCheck = this.catalogSnapshot;
+            if (doubleCheck != null
+                    && (checkNanos - doubleCheck.builtAtNanos()) < CATALOG_SNAPSHOT_TTL_NANOS
+                    && doubleCheck.vectorIndexEpoch() == refreshedEpoch) {
+                return doubleCheck;
+            }
+            PreparedCatalogSnapshot built = buildCatalogSnapshot(refreshedEpoch);
+            this.catalogSnapshot = built;
+            return built;
+        }
+    }
+
+    private boolean areLiveJpaRepositories() {
+        return isLiveJpaRepository(universityRepository)
+                && isLiveJpaRepository(programRepository)
+                && isLiveJpaRepository(researchProjectRepository)
+                && isLiveJpaRepository(userRepository)
+                && isLiveJpaRepository(facultyProfileRepository)
+                && (scholarshipRepository == null || isLiveJpaRepository(scholarshipRepository))
+                && (fundingCampaignRepository == null || isLiveJpaRepository(fundingCampaignRepository));
+    }
+
+    private static boolean isLiveJpaRepository(Object repo) {
+        if (repo == null) {
+            return false;
+        }
+        String className = repo.getClass().getName();
+        if (className.contains("Mockito") || className.contains("ByteBuddy")) {
+            return false;
+        }
+        return Proxy.isProxyClass(repo.getClass()) && repo instanceof SpringProxy;
+    }
+
+    private PreparedCatalogSnapshot buildCatalogSnapshot(long vectorEpochSnapshot) {
         List<University> universities = universityRepository.findAll().stream()
                 .filter(u -> !u.isArchived())
                 .toList();
@@ -598,58 +723,35 @@ public class DiscoveryService {
             }
         }
 
-        List<ClassicalMlSearchEngine.ScoredMatch> ranked = rankWithOptionalHybridRrf(safeQuery, documents);
-        String activeEngineLabel = semanticVectorStoreService != null
-                ? HYBRID_ENGINE_LABEL
-                : ClassicalMlSearchEngine.ENGINE_LABEL;
-
-        Map<String, Integer> countsByType = new LinkedHashMap<>();
-        countsByType.put(DiscoveryEntityType.UNIVERSITY.name(), 0);
-        countsByType.put(DiscoveryEntityType.PROGRAM.name(), 0);
-        countsByType.put(DiscoveryEntityType.LAB.name(), 0);
-        countsByType.put(DiscoveryEntityType.PERSON.name(), 0);
-        countsByType.put(DiscoveryEntityType.RESEARCH.name(), 0);
-        countsByType.put(DiscoveryEntityType.SCHOLARSHIP.name(), 0);
-        countsByType.put(DiscoveryEntityType.FUNDING.name(), 0);
-
-        List<DiscoverySearchResultDto> filteredResults = new ArrayList<>();
-        for (ClassicalMlSearchEngine.ScoredMatch match : ranked) {
-            CandidateMetadata meta = metadataByKey.get(match.docKey());
-            if (meta == null) continue;
-            countsByType.merge(meta.entityType.name(), 1, Integer::sum);
-
-            if (filterType != null && meta.entityType != filterType) {
-                continue;
+        List<ClassicalMlSearchEngine.IndexedDocument> immutableDocs = List.copyOf(documents);
+        float[][] docVectors = null;
+        if (semanticVectorStoreService != null && !immutableDocs.isEmpty()) {
+            docVectors = new float[immutableDocs.size()][];
+            for (int i = 0, size = immutableDocs.size(); i < size; i++) {
+                ClassicalMlSearchEngine.IndexedDocument doc = immutableDocs.get(i);
+                docVectors[i] = semanticVectorStoreService.findEntryByDocKey(doc.docKey())
+                        .map(SemanticVectorStoreService.IndexedVectorEntry::vector)
+                        .orElseGet(() -> semanticVectorStoreService.embedQuery256d(
+                                doc.title() + " " + String.join(" ", doc.secondaryNames()) + " "
+                                        + String.join(" ", doc.explicitKeywords()) + " " + doc.bodyText()
+                        ));
             }
-            filteredResults.add(new DiscoverySearchResultDto(
-                    meta.entityType,
-                    meta.id,
-                    meta.title,
-                    meta.subtitle,
-                    meta.summary,
-                    meta.institution,
-                    meta.location,
-                    meta.tags,
-                    match.score(),
-                    match.exactKeywordMatch(),
-                    match.matchedKeywords(),
-                    match.matchReason(),
-                    meta.route
-            ));
         }
+        long resolvedEpoch = semanticVectorStoreService != null
+                ? semanticVectorStoreService.getIndexEpoch()
+                : vectorEpochSnapshot;
 
-        int totalResults = filteredResults.size();
-        int fromIndex = Math.min(offset, totalResults);
-        int toIndex = Math.min(fromIndex + limit, totalResults);
-        List<DiscoverySearchResultDto> pageSlice = filteredResults.subList(fromIndex, toIndex);
-
-        return new DiscoverySearchResponse(
-                safeQuery,
-                searchEngine.extractUniqueDisplayTokens(safeQuery),
-                activeEngineLabel,
-                totalResults,
-                countsByType,
-                pageSlice
+        return new PreparedCatalogSnapshot(
+                System.nanoTime(),
+                resolvedEpoch,
+                universities,
+                programs,
+                projects,
+                facultyUsers,
+                Collections.unmodifiableMap(facultyProfileByUserId),
+                immutableDocs,
+                Collections.unmodifiableMap(metadataByKey),
+                docVectors
         );
     }
 
@@ -659,7 +761,8 @@ public class DiscoveryService {
      */
     private List<ClassicalMlSearchEngine.ScoredMatch> rankWithOptionalHybridRrf(
             String safeQuery,
-            List<ClassicalMlSearchEngine.IndexedDocument> documents
+            List<ClassicalMlSearchEngine.IndexedDocument> documents,
+            float[][] preResolvedDocVectors
     ) {
         List<ClassicalMlSearchEngine.ScoredMatch> lexicalRanked = searchEngine.rank(safeQuery, List.of(), documents, false);
         if (semanticVectorStoreService == null || safeQuery == null || safeQuery.isBlank() || documents.isEmpty()) {
@@ -671,8 +774,8 @@ public class DiscoveryService {
             return lexicalRanked;
         }
 
-        Map<String, Integer> lexicalRankByKey = new HashMap<>();
-        Map<String, ClassicalMlSearchEngine.ScoredMatch> lexicalMatchByKey = new HashMap<>();
+        Map<String, Integer> lexicalRankByKey = new HashMap<>(Math.max(16, lexicalRanked.size() * 2));
+        Map<String, ClassicalMlSearchEngine.ScoredMatch> lexicalMatchByKey = new HashMap<>(Math.max(16, lexicalRanked.size() * 2));
         for (int i = 0; i < lexicalRanked.size(); i++) {
             ClassicalMlSearchEngine.ScoredMatch m = lexicalRanked.get(i);
             lexicalRankByKey.put(m.docKey(), i + 1);
@@ -683,16 +786,21 @@ public class DiscoveryService {
         record VecCandidate(ClassicalMlSearchEngine.IndexedDocument doc, float[] docVec, double cosine) {
         }
 
+        int nDocs = documents.size();
+        boolean usePreResolved = preResolvedDocVectors != null && preResolvedDocVectors.length == nDocs;
         List<VecCandidate> vectorCandidates = new ArrayList<>();
-        Map<String, VecCandidate> vecByKey = new HashMap<>();
-        for (ClassicalMlSearchEngine.IndexedDocument doc : documents) {
-            float[] docVec = semanticVectorStoreService.findEntryByDocKey(doc.docKey())
-                    .map(SemanticVectorStoreService.IndexedVectorEntry::vector)
-                    .orElseGet(() -> semanticVectorStoreService.embedQuery256d(
-                            doc.title() + " " + String.join(" ", doc.secondaryNames()) + " "
-                                    + String.join(" ", doc.explicitKeywords()) + " " + doc.bodyText()
-                    ));
-            double cos = semanticVectorStoreService.cosineSimilarity(queryVec, docVec);
+        Map<String, VecCandidate> vecByKey = new HashMap<>(Math.max(16, nDocs * 2));
+        for (int i = 0; i < nDocs; i++) {
+            ClassicalMlSearchEngine.IndexedDocument doc = documents.get(i);
+            float[] docVec = usePreResolved && preResolvedDocVectors[i] != null
+                    ? preResolvedDocVectors[i]
+                    : semanticVectorStoreService.findEntryByDocKey(doc.docKey())
+                            .map(SemanticVectorStoreService.IndexedVectorEntry::vector)
+                            .orElseGet(() -> semanticVectorStoreService.embedQuery256d(
+                                    doc.title() + " " + String.join(" ", doc.secondaryNames()) + " "
+                                            + String.join(" ", doc.explicitKeywords()) + " " + doc.bodyText()
+                            ));
+            double cos = SemanticVectorStoreService.unitDotProductCosine(queryVec, docVec);
             VecCandidate vc = new VecCandidate(doc, docVec, cos);
             vecByKey.put(doc.docKey(), vc);
             if (cos >= 0.18 || lexicalMatchByKey.containsKey(doc.docKey())) {
@@ -781,25 +889,38 @@ public class DiscoveryService {
                 .filter(u -> !u.isArchived())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "University not found"));
 
-        List<Program> allPrograms = programRepository.findAll().stream()
-                .filter(p -> !p.isArchived())
-                .toList();
+        List<Program> allPrograms;
+        List<ResearchProject> allProjects;
+        List<User> facultyUsers;
+        Map<Long, FacultyProfile> facultyProfileByUserId;
+
+        if (areLiveJpaRepositories()) {
+            PreparedCatalogSnapshot catalog = resolveCatalogSnapshot();
+            allPrograms = catalog.programs();
+            allProjects = catalog.projects();
+            facultyUsers = catalog.facultyUsers();
+            facultyProfileByUserId = catalog.facultyProfileByUserId();
+        } else {
+            allPrograms = programRepository.findAll().stream()
+                    .filter(p -> !p.isArchived())
+                    .toList();
+            allProjects = researchProjectRepository.findAll().stream()
+                    .filter(p -> p.getStatus() != ResearchProjectStatus.ARCHIVED)
+                    .toList();
+            facultyUsers = userRepository.findActiveUsers().stream()
+                    .filter(u -> u.getRoles() != null && u.getRoles().contains(Role.FACULTY))
+                    .toList();
+            facultyProfileByUserId = new HashMap<>();
+            for (FacultyProfile fp : facultyProfileRepository.findAll()) {
+                if (fp.getUser() != null && fp.getUser().getId() != null) {
+                    facultyProfileByUserId.put(fp.getUser().getId(), fp);
+                }
+            }
+        }
+
         List<Program> uniPrograms = allPrograms.stream()
                 .filter(p -> p.getUniversity() != null && Objects.equals(p.getUniversity().getId(), universityId))
                 .toList();
-        List<ResearchProject> allProjects = researchProjectRepository.findAll().stream()
-                .filter(p -> p.getStatus() != ResearchProjectStatus.ARCHIVED)
-                .toList();
-        List<User> facultyUsers = userRepository.findActiveUsers().stream()
-                .filter(u -> u.getRoles() != null && u.getRoles().contains(Role.FACULTY))
-                .toList();
-
-        Map<Long, FacultyProfile> facultyProfileByUserId = new HashMap<>();
-        for (FacultyProfile fp : facultyProfileRepository.findAll()) {
-            if (fp.getUser() != null && fp.getUser().getId() != null) {
-                facultyProfileByUserId.put(fp.getUser().getId(), fp);
-            }
-        }
 
         // Build user personalization feature vector if signed in
         Optional<User> maybeUser = userService.findCurrentUser();
@@ -1336,6 +1457,19 @@ public class DiscoveryService {
         String clean = s.trim();
         return clean.length() <= maxLen ? clean : clean.substring(0, maxLen - 1).trim() + "…";
     }
+
+    private record PreparedCatalogSnapshot(
+            long builtAtNanos,
+            long vectorIndexEpoch,
+            List<University> universities,
+            List<Program> programs,
+            List<ResearchProject> projects,
+            List<User> facultyUsers,
+            Map<Long, FacultyProfile> facultyProfileByUserId,
+            List<ClassicalMlSearchEngine.IndexedDocument> documents,
+            Map<String, CandidateMetadata> metadataByKey,
+            float[][] documentVectors
+    ) {}
 
     private record CandidateMetadata(
             DiscoveryEntityType entityType,

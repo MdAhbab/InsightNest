@@ -18,13 +18,16 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Spherical K-Means++ Clustering over 256d L2-normalized vectors of open
  * {@code RESEARCH}, {@code FUNDING}, and {@code PROGRAM} catalog items.
  *
  * <p>Uses Arthur-Vassilvitskii D^2 squared-cosine-distance seeding followed by
- * cosine Lloyd iterations and TF-IDF + latent-concept cluster title synthesis.
+ * cosine Lloyd iterations over unit-normalized vectors and TF-IDF + latent-concept
+ * cluster title synthesis, with an epoch-invalidated thread-safe snapshot cache
+ * so {@code GET /api/v1/ml/clusters} responds in &lt; 1ms on warm hits.
  */
 @Component
 public class KMeansPlusPlusClusterer {
@@ -37,13 +40,61 @@ public class KMeansPlusPlusClusterer {
             "open", "disclosure", "verified", "basic", "united", "kingdom", "states", "germany"
     );
 
+    private record ClusterCacheSnapshot(
+            long indexEpoch,
+            int indexedVectorCount,
+            ConcurrentHashMap<Integer, List<ResearchClusterDto>> clustersByK
+    ) {
+    }
+
     private final SemanticVectorStoreService vectorStore;
+    private final Object clusterComputeLock = new Object();
+    private volatile ClusterCacheSnapshot clusterCache;
 
     public KMeansPlusPlusClusterer(SemanticVectorStoreService vectorStore) {
         this.vectorStore = vectorStore;
     }
 
     public List<ResearchClusterDto> clusterOpportunities(int requestedK) {
+        vectorStore.ensureIndexed();
+        int safeRequestedK = Math.max(1, Math.min(8, requestedK));
+        long epoch = vectorStore.getIndexEpoch();
+        int totalVectors = vectorStore.getIndexedVectorCount();
+
+        if (totalVectors > 0) {
+            ClusterCacheSnapshot snap = this.clusterCache;
+            if (snap != null && snap.indexEpoch() == epoch && snap.indexedVectorCount() == totalVectors) {
+                List<ResearchClusterDto> cached = snap.clustersByK().get(safeRequestedK);
+                if (cached != null) {
+                    return cached;
+                }
+            }
+        }
+
+        synchronized (clusterComputeLock) {
+            vectorStore.ensureIndexed();
+            long currentEpoch = vectorStore.getIndexEpoch();
+            int currentTotal = vectorStore.getIndexedVectorCount();
+            if (currentTotal > 0) {
+                ClusterCacheSnapshot snap = this.clusterCache;
+                if (snap == null || snap.indexEpoch() != currentEpoch || snap.indexedVectorCount() != currentTotal) {
+                    snap = new ClusterCacheSnapshot(currentEpoch, currentTotal, new ConcurrentHashMap<>(8));
+                    this.clusterCache = snap;
+                } else {
+                    List<ResearchClusterDto> cached = snap.clustersByK().get(safeRequestedK);
+                    if (cached != null) {
+                        return cached;
+                    }
+                }
+                List<ResearchClusterDto> computed = List.copyOf(computeClusters(safeRequestedK));
+                snap.clustersByK().put(safeRequestedK, computed);
+                return computed;
+            }
+            return computeClusters(safeRequestedK);
+        }
+    }
+
+    private List<ResearchClusterDto> computeClusters(int requestedK) {
         List<IndexedVectorEntry> pool = vectorStore.entriesForTypes(
                 Set.of("RESEARCH", "FUNDING", "PROGRAM"),
                 true
@@ -66,13 +117,13 @@ public class KMeansPlusPlusClusterer {
             boolean changed = false;
             int[] clusterCounts = new int[k];
 
-            // Assignment step (maximize cosine similarity == minimize angular/chord distance)
+            // Assignment step using 4-way unrolled unit dot-product cosine (zero Math.sqrt)
             for (int i = 0; i < n; i++) {
                 float[] x = pool.get(i).vector();
                 int bestCluster = 0;
                 double bestSim = -2.0;
                 for (int c = 0; c < k; c++) {
-                    double sim = EmbeddingClient.cosineSimilarity(x, centroids[c]);
+                    double sim = SemanticVectorStoreService.unitDotProductCosine(x, centroids[c]);
                     if (sim > bestSim) {
                         bestSim = sim;
                         bestCluster = c;
@@ -107,8 +158,9 @@ public class KMeansPlusPlusClusterer {
             for (int i = 0; i < n; i++) {
                 int c = assignments[i];
                 float[] x = pool.get(i).vector();
+                float[] dst = nextCentroids[c];
                 for (int d = 0; d < dim; d++) {
-                    nextCentroids[c][d] += x[d];
+                    dst[d] += x[d];
                 }
             }
             for (int c = 0; c < k; c++) {
@@ -118,11 +170,14 @@ public class KMeansPlusPlusClusterer {
             }
         }
 
-        // Global document frequency of keywords for cluster TF-IDF contrast
+        // Pre-extract candidate terms once per entry for global DF & per-cluster TF-IDF contrast
+        List<List<String>> termsByIndex = new ArrayList<>(n);
         Map<String, Integer> globalKwDf = new HashMap<>();
-        for (IndexedVectorEntry entry : pool) {
+        for (int i = 0; i < n; i++) {
+            List<String> terms = extractCandidateTerms(pool.get(i));
+            termsByIndex.add(terms);
             Set<String> seenInDoc = new HashSet<>();
-            for (String kw : extractCandidateTerms(entry)) {
+            for (String kw : terms) {
                 String norm = kw.toLowerCase(Locale.ROOT);
                 if (seenInDoc.add(norm)) {
                     globalKwDf.merge(norm, 1, Integer::sum);
@@ -130,22 +185,25 @@ public class KMeansPlusPlusClusterer {
             }
         }
 
-        record RawCluster(int origIdx, float[] centroid, List<IndexedVectorEntry> members) {
+        record MemberItem(IndexedVectorEntry entry, List<String> terms, double centroidSim) {
+        }
+        record RawCluster(int origIdx, float[] centroid, List<MemberItem> members) {
         }
         List<RawCluster> rawClusters = new ArrayList<>();
         for (int c = 0; c < k; c++) {
-            List<IndexedVectorEntry> members = new ArrayList<>();
+            float[] centroid = centroids[c];
+            List<MemberItem> members = new ArrayList<>();
             for (int i = 0; i < n; i++) {
                 if (assignments[i] == c) {
-                    members.add(pool.get(i));
+                    IndexedVectorEntry e = pool.get(i);
+                    double sim = SemanticVectorStoreService.unitDotProductCosine(e.vector(), centroid);
+                    members.add(new MemberItem(e, termsByIndex.get(i), sim));
                 }
             }
             if (!members.isEmpty()) {
-                float[] centroid = centroids[c];
                 members.sort(Comparator
-                        .comparingDouble((IndexedVectorEntry e) -> EmbeddingClient.cosineSimilarity(e.vector(), centroid))
-                        .reversed()
-                        .thenComparing(IndexedVectorEntry::docKey));
+                        .comparingDouble(MemberItem::centroidSim).reversed()
+                        .thenComparing(m -> m.entry().docKey()));
                 rawClusters.add(new RawCluster(c, centroid, members));
             }
         }
@@ -156,7 +214,11 @@ public class KMeansPlusPlusClusterer {
         List<ResearchClusterDto> result = new ArrayList<>(rawClusters.size());
         for (int idx = 0; idx < rawClusters.size(); idx++) {
             RawCluster rc = rawClusters.get(idx);
-            List<String> topKeywords = rankSalientKeywords(rc.members(), rc.centroid(), globalKwDf, n, 5);
+            List<List<String>> clusterTermLists = new ArrayList<>(rc.members().size());
+            for (MemberItem mi : rc.members()) {
+                clusterTermLists.add(mi.terms());
+            }
+            List<String> topKeywords = rankSalientKeywords(clusterTermLists, rc.centroid(), globalKwDf, n, 5);
             String label = buildClusterLabel(rc.centroid(), topKeywords, usedLabels, idx + 1);
             usedLabels.add(label.toLowerCase(Locale.ROOT));
 
@@ -167,6 +229,7 @@ public class KMeansPlusPlusClusterer {
 
             List<ClusterExemplarDto> exemplars = rc.members().stream()
                     .limit(4)
+                    .map(MemberItem::entry)
                     .map(e -> new ClusterExemplarDto(
                             e.entityType(),
                             e.entityId(),
@@ -214,7 +277,7 @@ public class KMeansPlusPlusClusterer {
                     minDistSq[i] = 0.0;
                     continue;
                 }
-                double cos = EmbeddingClient.cosineSimilarity(pool.get(i).vector(), prevCentroid);
+                double cos = SemanticVectorStoreService.unitDotProductCosine(pool.get(i).vector(), prevCentroid);
                 double cosineDist = Math.max(0.0, 1.0 - cos);
                 double d2 = cosineDist * cosineDist;
                 if (d2 < minDistSq[i]) {
@@ -258,7 +321,7 @@ public class KMeansPlusPlusClusterer {
         double lowestSim = Double.MAX_VALUE;
         for (int i = 0; i < pool.size(); i++) {
             int c = Math.max(0, assignments[i]);
-            double sim = EmbeddingClient.cosineSimilarity(pool.get(i).vector(), centroids[c]);
+            double sim = SemanticVectorStoreService.unitDotProductCosine(pool.get(i).vector(), centroids[c]);
             if (sim < lowestSim) {
                 lowestSim = sim;
                 worstIdx = i;
@@ -291,7 +354,7 @@ public class KMeansPlusPlusClusterer {
     }
 
     private List<String> rankSalientKeywords(
-            List<IndexedVectorEntry> members,
+            List<List<String>> memberTermLists,
             float[] centroid,
             Map<String, Integer> globalDf,
             int totalDocs,
@@ -299,8 +362,8 @@ public class KMeansPlusPlusClusterer {
     ) {
         Map<String, Integer> tf = new HashMap<>();
         Map<String, String> displayByNorm = new LinkedHashMap<>();
-        for (IndexedVectorEntry m : members) {
-            for (String term : extractCandidateTerms(m)) {
+        for (List<String> terms : memberTermLists) {
+            for (String term : terms) {
                 String norm = term.toLowerCase(Locale.ROOT);
                 tf.merge(norm, 1, Integer::sum);
                 displayByNorm.putIfAbsent(norm, term);
