@@ -10,9 +10,16 @@ import {
   PillLink,
 } from "../components/DesignPrimitives";
 import { QuartileBadge, ScrollableTabRow } from "../components/AcademicPrimitives";
+import {
+  fallbackCampusImageBySeed,
+  fallbackLabImageBySeed,
+  resolveCampusEditorialImage,
+  resolveDisciplineEditorialImage,
+  sanitizeExternalHttpUrl,
+} from "../components/EditorialMedia";
 import { useSavedItems } from "../hooks/useSavedItems";
 import { ApiError } from "../api/client";
-import { fmtDate, normalizeMediaUrl } from "../api/format";
+import { fmtDate } from "../api/format";
 import {
   universitiesGet,
   programsList,
@@ -80,11 +87,6 @@ function matchesInstitution(
   return distinctiveTokens.some((tok) => proj.includes(tok));
 }
 
-function normalizeUrl(raw: string): string {
-  const trimmed = raw.trim();
-  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-}
-
 function DetailSkeleton() {
   return (
     <main className="mx-auto max-w-[1280px] px-5 pt-28 pb-24 sm:px-8">
@@ -99,83 +101,70 @@ function DetailSkeleton() {
 }
 
 function CampusHero({
+  id,
   imageUrl,
   name,
   location,
   foundedYear,
   ranking,
 }: {
+  id: number;
   imageUrl?: string | null;
   name: string;
   location: string;
   foundedYear?: number | null;
   ranking?: number | null;
 }) {
-  const normalized = normalizeMediaUrl(imageUrl);
-  const [failed, setFailed] = useState(false);
+  const primarySrc = resolveCampusEditorialImage(imageUrl, id);
+  const fallbackSrc = fallbackCampusImageBySeed(id);
+  const [imgSrc, setImgSrc] = useState(primarySrc);
 
   useEffect(() => {
-    setFailed(false);
-  }, [normalized]);
+    setImgSrc(primarySrc);
+  }, [primarySrc]);
 
   const monogram = getCrestMonogram(name);
 
   return (
     <BezelCard innerClassName="overflow-hidden p-0">
       <div className="relative aspect-[16/9] w-full overflow-hidden rounded-[18px] bg-[var(--paper-deep)] sm:aspect-[21/9]">
-        {normalized && !failed ? (
-          <>
-            <img
-              src={normalized}
-              alt={`${name} campus`}
-              decoding="async"
-              referrerPolicy="no-referrer"
-              onError={() => setFailed(true)}
-              className="h-full w-full object-cover"
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-24"
-              style={{
-                background:
-                  "linear-gradient(to top, rgba(6, 10, 18, 0.72) 0%, rgba(6, 10, 18, 0.25) 55%, transparent 100%)",
-              }}
-            />
-            <div className="absolute right-4 bottom-3.5 left-4 flex flex-wrap items-center justify-between gap-2">
-              <span className="rounded-full border border-white/15 bg-black/45 px-3 py-1 font-mono text-[11px] font-medium text-[#F8FAFC] backdrop-blur-xs">
-                {location || "Research Campus"}
-              </span>
-              {ranking != null && (
-                <span className="rounded-full border border-white/15 bg-black/55 px-3 py-1 font-mono text-[11px] font-semibold text-[#F8FAFC] backdrop-blur-xs tabular-nums">
-                  World Rank #{ranking}
-                </span>
-              )}
-            </div>
-          </>
-        ) : (
-          <div className="surface-academic-aura flex h-full w-full flex-col justify-between p-6 sm:p-10">
-            <div className="flex items-center justify-between gap-4">
-              <span className="inline-flex h-14 min-w-14 items-center justify-center rounded-2xl border border-[color-mix(in_srgb,var(--oxford)_30%,var(--rule))] bg-[var(--paper-raised)] px-3.5 font-mono text-lg font-bold text-[var(--oxford)] shadow-xs">
-                {monogram}
-              </span>
-              <div className="flex flex-wrap items-center gap-2">
-                {ranking != null && <QuartileBadge tier={`World Rank #${ranking}`} />}
-                {foundedYear && (
-                  <span className="rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 font-mono text-xs text-[var(--ink-soft)] tabular-nums">
-                    Est. {foundedYear}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div>
-              <div className="serif text-2xl font-medium text-[var(--ink)] sm:text-3xl">{name}</div>
-              {location && (
-                <div className="mt-1 text-sm font-medium text-[var(--ink-soft)]">{location}</div>
-              )}
-            </div>
+        <img
+          src={imgSrc}
+          alt={`${name} campus`}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => {
+            if (imgSrc !== fallbackSrc) setImgSrc(fallbackSrc);
+          }}
+          className="h-full w-full object-cover"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-28"
+          style={{
+            background:
+              "linear-gradient(to top, rgba(6, 10, 18, 0.74) 0%, rgba(6, 10, 18, 0.28) 56%, transparent 100%)",
+          }}
+        />
+        <div className="absolute right-4 bottom-3.5 left-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/50 px-3 py-1 font-mono text-[11px] font-medium text-[#F8FAFC] backdrop-blur-xs">
+            <span className="font-bold">{monogram}</span>
+            <span aria-hidden="true">·</span>
+            <span>{location || "Research Campus"}</span>
           </div>
-        )}
+          <div className="flex flex-wrap items-center gap-2">
+            {foundedYear != null && (
+              <span className="rounded-full border border-white/15 bg-black/45 px-3 py-1 font-mono text-[11px] font-medium text-[#F8FAFC] backdrop-blur-xs tabular-nums">
+                Est. {foundedYear}
+              </span>
+            )}
+            {ranking != null && (
+              <span className="rounded-full border border-white/15 bg-black/60 px-3 py-1 font-mono text-[11px] font-semibold text-[#F8FAFC] backdrop-blur-xs tabular-nums">
+                World Rank #{ranking}
+              </span>
+            )}
+          </div>
+        </div>
       </div>
     </BezelCard>
   );
@@ -393,6 +382,7 @@ export default function UniversityDetail() {
       lede={ledeText}
       hero={
         <CampusHero
+          id={u.id}
           imageUrl={u.imageUrl}
           name={u.name}
           location={locationLabel}
@@ -431,7 +421,7 @@ export default function UniversityDetail() {
             <div className="space-y-10">
               <div className="space-y-4">
                 <H2>About {u.name}</H2>
-                <Para>{u.description || fallbackDescription}</Para>
+                <Para>{(u.description || fallbackDescription).replace(/\u2014/g, " - ")}</Para>
                 {u.tags && u.tags.length > 0 && (
                   <div className="flex flex-wrap gap-2 pt-1">
                     {u.tags.map((tag) => (
@@ -637,24 +627,52 @@ export default function UniversityDetail() {
                     const details = [p.department, p.type, p.duration, p.tuition]
                       .filter(Boolean)
                       .join(" · ");
+                    const progImg = resolveDisciplineEditorialImage(
+                      `${p.department ?? ""} ${p.name}`,
+                      p.id,
+                      p.imageUrl
+                    );
+                    const progFallback = fallbackLabImageBySeed(p.id);
                     return (
                       <li key={p.id}>
                         <BezelCard
                           interactive
                           innerClassName="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"
                         >
-                          <div className="min-w-0">
+                          <div className="flex min-w-0 items-center gap-4">
                             <a
                               href={`#/programs/${p.id}`}
-                              className="serif text-lg font-medium text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                              aria-hidden="true"
+                              tabIndex={-1}
+                              className="hidden h-14 w-24 shrink-0 overflow-hidden rounded-xl border border-[var(--rule)] bg-[var(--paper-deep)] sm:block"
                             >
-                              {p.name}
+                              <img
+                                src={progImg}
+                                alt=""
+                                loading="lazy"
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  if (e.currentTarget.src !== progFallback) {
+                                    e.currentTarget.src = progFallback;
+                                  }
+                                }}
+                                className="h-full w-full object-cover"
+                              />
                             </a>
-                            {details && (
-                              <div className="mt-1 text-xs font-medium text-[var(--ink-soft)]">
-                                {details}
-                              </div>
-                            )}
+                            <div className="min-w-0">
+                              <a
+                                href={`#/programs/${p.id}`}
+                                className="serif text-lg font-medium text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                              >
+                                {p.name.replace(/\u2014/g, " - ")}
+                              </a>
+                              {details && (
+                                <div className="mt-1 text-xs font-medium text-[var(--ink-soft)]">
+                                  {details.replace(/\u2014/g, " - ")}
+                                </div>
+                              )}
+                            </div>
                           </div>
                           <div className="flex shrink-0 items-center gap-4">
                             {p.applicationDeadline && (
@@ -698,55 +716,85 @@ export default function UniversityDetail() {
                 />
               ) : (
                 <ul className="space-y-4">
-                  {inResearch.map((r) => (
-                    <li key={r.id}>
-                      <BezelCard
-                        interactive
-                        innerClassName="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"
-                      >
-                        <div className="min-w-0">
-                          <a
-                            href={`#/research/${r.id}`}
-                            className="serif text-lg font-medium text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
-                          >
-                            {r.title}
-                          </a>
-                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-[var(--ink-soft)]">
-                            {r.lab && <span>{r.lab}</span>}
-                            {r.lab && (r.pi || r.createdBy?.fullName) && <span aria-hidden="true">·</span>}
-                            {r.createdBy?.id ? (
-                              <a
-                                href={`#/faculty/${r.createdBy.id}`}
-                                className="text-[var(--oxford)] underline-offset-2 hover:underline"
-                              >
-                                {r.pi ?? r.createdBy.fullName}
-                              </a>
-                            ) : (
-                              <span>{r.pi ?? "Research team"}</span>
-                            )}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-4">
-                          {r.openings != null && (
-                            <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 font-mono text-xs font-medium text-[var(--ink-soft)] tabular-nums">
-                              {r.openings} {r.openings === 1 ? "opening" : "openings"}
-                            </span>
-                          )}
-                          <a
-                            href={`#/research/${r.id}`}
-                            className="group inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--oxford)]"
-                          >
-                            <span>View</span>
-                            <ArrowRight
-                              className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1"
-                              strokeWidth={1.65}
+                  {inResearch.map((r) => {
+                    const resImg = resolveDisciplineEditorialImage(
+                      r.field || r.title,
+                      r.id,
+                      r.imageUrl
+                    );
+                    const resFallback = fallbackLabImageBySeed(r.id);
+                    return (
+                      <li key={r.id}>
+                        <BezelCard
+                          interactive
+                          innerClassName="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <div className="flex min-w-0 items-center gap-4">
+                            <a
+                              href={`#/research/${r.id}`}
                               aria-hidden="true"
-                            />
-                          </a>
-                        </div>
-                      </BezelCard>
-                    </li>
-                  ))}
+                              tabIndex={-1}
+                              className="hidden h-14 w-24 shrink-0 overflow-hidden rounded-xl border border-[var(--rule)] bg-[var(--paper-deep)] sm:block"
+                            >
+                              <img
+                                src={resImg}
+                                alt=""
+                                loading="lazy"
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  if (e.currentTarget.src !== resFallback) {
+                                    e.currentTarget.src = resFallback;
+                                  }
+                                }}
+                                className="h-full w-full object-cover"
+                              />
+                            </a>
+                            <div className="min-w-0">
+                              <a
+                                href={`#/research/${r.id}`}
+                                className="serif text-lg font-medium text-[var(--ink)] transition-colors hover:text-[var(--oxford)]"
+                              >
+                                {r.title.replace(/\u2014/g, " - ")}
+                              </a>
+                              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-[var(--ink-soft)]">
+                                {r.lab && <span>{r.lab.replace(/\u2014/g, " - ")}</span>}
+                                {r.lab && (r.pi || r.createdBy?.fullName) && <span aria-hidden="true">·</span>}
+                                {r.createdBy?.id ? (
+                                  <a
+                                    href={`#/faculty/${r.createdBy.id}`}
+                                    className="text-[var(--oxford)] underline-offset-2 hover:underline"
+                                  >
+                                    {r.pi ?? r.createdBy.fullName}
+                                  </a>
+                                ) : (
+                                  <span>{r.pi ?? "Research team"}</span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-4">
+                            {r.openings != null && (
+                              <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 font-mono text-xs font-medium text-[var(--ink-soft)] tabular-nums">
+                                {r.openings} {r.openings === 1 ? "opening" : "openings"}
+                              </span>
+                            )}
+                            <a
+                              href={`#/research/${r.id}`}
+                              className="group inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--oxford)]"
+                            >
+                              <span>View</span>
+                              <ArrowRight
+                                className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1"
+                                strokeWidth={1.65}
+                                aria-hidden="true"
+                              />
+                            </a>
+                          </div>
+                        </BezelCard>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>
@@ -832,9 +880,9 @@ export default function UniversityDetail() {
               <PillLink href="#/messages" variant="ghost" className="w-full justify-center">
                 Write to admissions
               </PillLink>
-              {u.website && (
+              {sanitizeExternalHttpUrl(u.website) && (
                 <PillLink
-                  href={normalizeUrl(u.website)}
+                  href={sanitizeExternalHttpUrl(u.website)!}
                   variant="ghost"
                   external
                   className="w-full justify-center"

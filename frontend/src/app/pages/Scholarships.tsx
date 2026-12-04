@@ -14,6 +14,11 @@ import {
   PillButton,
   PillLink,
 } from "../components/DesignPrimitives";
+import {
+  EDITORIAL_GALLERY,
+  fallbackCampusImageBySeed,
+  resolveDisciplineEditorialImage,
+} from "../components/EditorialMedia";
 import { PageIntro } from "../components/PageIntro";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useSavedItems } from "../hooks/useSavedItems";
@@ -324,7 +329,8 @@ export default function Scholarships() {
             aria-label="Loading scholarships"
           >
             {[0, 1, 2, 3, 4, 5].map((i) => (
-              <BezelCard key={i} innerClassName="space-y-4 p-6 motion-safe:animate-pulse">
+              <BezelCard key={i} innerClassName="space-y-4 p-5 sm:p-6 motion-safe:animate-pulse">
+                <div className="aspect-[16/9] w-full rounded-[14px] bg-[var(--paper-deep)]" />
                 <div className="flex items-center justify-between">
                   <div className="h-5 w-24 rounded-full bg-[var(--paper-deep)]" />
                   <div className="h-9 w-9 rounded-full bg-[var(--paper-deep)]" />
@@ -379,6 +385,12 @@ export default function Scholarships() {
               const saved = isSaved("SCHOLARSHIP", s.id);
               const amountText =
                 s.amount != null ? fmtMoney(s.amount, s.currency ?? "USD") : "Full / partial stipend";
+              const primaryImg = resolveDisciplineEditorialImage(
+                `${s.title} ${s.eligibility ?? ""} ${s.description ?? ""}`,
+                s.id,
+                s.imageUrl
+              );
+              const fallbackImg = fallbackCampusImageBySeed(s.id);
 
               return (
                 <motion.article
@@ -392,10 +404,31 @@ export default function Scholarships() {
                     ease: [0.32, 0.72, 0, 1],
                   }}
                 >
-                  <BezelCard interactive className="h-full" innerClassName="flex flex-col p-6">
+                  <BezelCard interactive className="h-full" innerClassName="flex flex-col p-5 sm:p-6">
+                    {/* Documentary Award Thumbnail */}
+                    <a
+                      href={`#/scholarships/${s.id}`}
+                      aria-label={`Inspect ${s.title}`}
+                      className="group relative mb-4 block aspect-[16/9] w-full overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)]"
+                    >
+                      <img
+                        src={primaryImg}
+                        alt={`${s.title} fellowship`}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          if (e.currentTarget.src !== fallbackImg) {
+                            e.currentTarget.src = fallbackImg;
+                          }
+                        }}
+                        className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.02]"
+                      />
+                    </a>
+
                     {/* Top Row: Level + Bookmark */}
                     <div className="flex items-center justify-between gap-3">
-                      <span className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_10%,transparent)] px-3 py-1 text-xs font-semibold text-[var(--oxford)]">
+                      <span className="font-mono text-xs font-semibold text-[var(--oxford)]">
                         {s.level ?? "Scholarship"}
                       </span>
                       <button
@@ -425,33 +458,35 @@ export default function Scholarships() {
                     </div>
 
                     {/* Title & Funder */}
-                    <h2 className="serif mt-4 text-xl font-medium leading-snug tracking-tight text-[var(--ink)]">
+                    <h2 className="serif mt-3 text-xl font-medium leading-snug tracking-tight text-[var(--ink)]">
                       <a
                         href={`#/scholarships/${s.id}`}
                         className="transition-colors hover:text-[var(--oxford)]"
                       >
-                        {s.title}
+                        {s.title.replace(/\u2014/g, " - ")}
                       </a>
                     </h2>
 
                     <div className="mt-1.5 truncate text-xs font-medium text-[var(--ink-soft)]">
-                      {s.funder ?? "Awarding Trust"}
-                      {s.region ? ` · ${s.region}` : ""}
+                      {(s.funder ?? "Awarding Trust").replace(/\u2014/g, " - ")}
+                      {s.region ? ` · ${s.region.replace(/\u2014/g, " - ")}` : ""}
                     </div>
 
                     {/* Mono Award Value */}
-                    <div className="mt-4 font-mono text-2xl font-bold tracking-tight text-[var(--ink)] tabular-nums">
+                    <div className="mt-3.5 font-mono text-2xl font-bold tracking-tight text-[var(--ink)] tabular-nums">
                       {amountText}
                     </div>
 
-                    <p className="mt-2.5 line-clamp-2 text-sm leading-relaxed text-[var(--ink-soft)]">
-                      {s.eligibility ??
+                    <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-[var(--ink-soft)]">
+                      {(
+                        s.eligibility ??
                         s.description ??
-                        "Review full eligibility criteria and application timeline."}
+                        "Review full eligibility criteria and application timeline."
+                      ).replace(/\u2014/g, " - ")}
                     </p>
 
                     {/* Footer: Urgency Countdown Pill & View details */}
-                    <div className="mt-auto pt-6">
+                    <div className="mt-auto pt-5">
                       <div className="flex items-center justify-between gap-2 border-t border-[var(--rule)] pt-4">
                         <UrgencyPill deadline={s.deadline} />
                         <PillLink href={`#/scholarships/${s.id}`} variant="ghost" className="!px-3.5 !py-1.5 !text-xs">
@@ -494,22 +529,35 @@ export default function Scholarships() {
 
         {/* Cross-Link Banner to Research Funding */}
         <aside className="mt-12" aria-label="Research funding marketplace">
-          <BezelCard innerClassName="surface-academic-aura flex flex-col justify-between gap-6 p-6 sm:p-8 md:flex-row md:items-center">
-            <div className="max-w-[62ch]">
-              <div className="font-mono text-xs font-semibold uppercase tracking-wider text-[var(--oxford)]">
-                Research Grant Marketplace
+          <BezelCard innerClassName="surface-academic-aura p-6 sm:p-8">
+            <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
+              <div className="lg:col-span-4">
+                <div className="aspect-[16/9] w-full overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)]">
+                  <img
+                    src={EDITORIAL_GALLERY.grantLab}
+                    alt="Experimental research laboratory equipment"
+                    loading="lazy"
+                    decoding="async"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
               </div>
-              <h2 className="serif mt-2 text-xl font-medium tracking-tight text-[var(--ink)] sm:text-2xl">
-                Looking to back or fund active laboratory projects?
-              </h2>
-              <p className="mt-2 text-sm leading-relaxed text-[var(--ink-soft)]">
-                Explore InsightNest&apos;s disclosure-driven funding marketplace to compare lab transparency scores, itemized budgets, NDA technical dossiers, and milestone tranches alongside degree fellowships.
-              </p>
-            </div>
-            <div className="shrink-0">
-              <PillLink href="#/funding" variant="accent">
-                Explore research funding
-              </PillLink>
+              <div className="lg:col-span-8">
+                <div className="font-mono text-xs font-semibold text-[var(--oxford)]">
+                  Research Grant Marketplace
+                </div>
+                <h2 className="serif mt-1.5 text-xl font-medium tracking-tight text-[var(--ink)] sm:text-2xl">
+                  Looking to back or fund active laboratory projects?
+                </h2>
+                <p className="mt-2 max-w-[62ch] text-sm leading-relaxed text-[var(--ink-soft)]">
+                  Explore InsightNest&apos;s disclosure-driven funding marketplace to compare lab transparency scores, itemized budgets, NDA technical dossiers, and milestone tranches alongside degree fellowships.
+                </p>
+                <div className="mt-5">
+                  <PillLink href="#/funding" variant="accent">
+                    Explore research funding
+                  </PillLink>
+                </div>
+              </div>
             </div>
           </BezelCard>
         </aside>

@@ -15,7 +15,6 @@ import {
 import { useSavedItems } from "../hooks/useSavedItems";
 import { useToast } from "../components/Toast";
 import { ApiError } from "../api/client";
-import { normalizeMediaUrl } from "../api/format";
 import { universitiesList, type UniversityDto } from "../api/endpoints";
 import {
   discoverySearch,
@@ -28,7 +27,10 @@ import {
   PillButton,
   PillLink,
 } from "../components/DesignPrimitives";
-import { QuartileBadge } from "../components/AcademicPrimitives";
+import {
+  fallbackCampusImageBySeed,
+  resolveCampusEditorialImage,
+} from "../components/EditorialMedia";
 import { useRouter } from "../router";
 
 const SUGGESTED_SEARCHES = [
@@ -292,10 +294,10 @@ export default function Universities() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, ease: EASE_FLUID }}
         >
-          <span className="inline-flex items-center rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-1 font-mono text-xs font-medium text-[var(--oxford)]">
-            Global Academic Institutions
-          </span>
-          <h1 className="editorial-display mt-4 text-3xl text-[var(--ink)] sm:text-5xl">
+          <div className="font-mono text-xs font-medium text-[var(--oxford)]">
+            Global academic institutions · 16 regions
+          </div>
+          <h1 className="editorial-display mt-3 text-3xl text-[var(--ink)] sm:text-5xl">
             Universities
           </h1>
           <p className="mt-3 max-w-[56ch] text-base leading-relaxed text-[var(--ink-soft)]">
@@ -611,12 +613,13 @@ function UniversityDirectoryCard({
   onToggleSave: () => void;
   onToggleCompare: () => void;
 }) {
-  const normalizedImg = normalizeMediaUrl(u.imageUrl);
-  const [imgFailed, setImgFailed] = useState(false);
+  const primaryImg = resolveCampusEditorialImage(u.imageUrl, u.id);
+  const fallbackImg = fallbackCampusImageBySeed(u.id);
+  const [imgSrc, setImgSrc] = useState(primaryImg);
 
   useEffect(() => {
-    setImgFailed(false);
-  }, [normalizedImg]);
+    setImgSrc(primaryImg);
+  }, [primaryImg]);
 
   const location = [u.city, u.country].filter(Boolean).join(", ");
   const monogram = getCrestMonogram(u.name);
@@ -628,45 +631,38 @@ function UniversityDirectoryCard({
   return (
     <article className="h-full">
       <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col p-5 sm:p-6">
-        {/* Uniform 16:9 Media or Architectural Monograph Crest Fallback */}
+        {/* Uniform 16:9 Collegiate Architecture Media with Seeded Editorial Fallback */}
         <a
           href={`#/universities/${u.id}`}
-          className="relative mb-4 block aspect-[16/9] w-full overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)]"
+          className="group relative mb-4 block aspect-[16/9] w-full overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)]"
           aria-label={`View ${u.name}`}
         >
-          {normalizedImg && !imgFailed ? (
-            <img
-              src={normalizedImg}
-              alt={`${u.name} campus`}
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              onError={() => setImgFailed(true)}
-              className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] hover:scale-[1.02]"
-            />
-          ) : (
-            <div className="surface-academic-aura flex h-full w-full flex-col justify-between p-5">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex h-11 min-w-11 items-center justify-center rounded-2xl border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[var(--paper-raised)] px-2.5 font-mono text-sm font-bold tracking-tight text-[var(--oxford)] shadow-2xs">
-                  {monogram}
-                </span>
-                <span className="font-mono text-[11px] font-medium text-[var(--ink-faint)] tabular-nums">
-                  {u.foundedYear ? `Est. ${u.foundedYear}` : "Research University"}
-                </span>
-              </div>
-              <div>
-                <div className="serif line-clamp-1 text-lg font-medium text-[var(--ink)]">
-                  {u.name}
-                </div>
-                {location && (
-                  <div className="mt-0.5 text-xs text-[var(--ink-soft)]">{location}</div>
-                )}
-              </div>
-            </div>
-          )}
+          <img
+            src={imgSrc}
+            alt={`${u.name} campus`}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => {
+              if (imgSrc !== fallbackImg) setImgSrc(fallbackImg);
+            }}
+            className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.02]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-16"
+            style={{
+              background:
+                "linear-gradient(to top, rgba(6, 10, 18, 0.56) 0%, rgba(6, 10, 18, 0.14) 60%, transparent 100%)",
+            }}
+          />
+
+          <span className="absolute top-3 left-3 rounded-lg border border-white/15 bg-black/55 px-2.5 py-1 font-mono text-[11px] font-semibold text-white backdrop-blur-xs">
+            {monogram}
+          </span>
 
           {u.ranking != null && (
-            <span className="absolute top-3 left-3 rounded-full border border-white/15 bg-black/60 px-2.5 py-1 font-mono text-[11px] font-semibold text-white backdrop-blur-xs tabular-nums">
+            <span className="absolute top-3 right-3 rounded-full border border-white/15 bg-black/60 px-2.5 py-1 font-mono text-[11px] font-semibold text-white backdrop-blur-xs tabular-nums">
               World Rank #{u.ranking}
             </span>
           )}
@@ -674,14 +670,18 @@ function UniversityDirectoryCard({
 
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {location && (
                 <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ink-faint)]">
                   <MapPin className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} aria-hidden="true" />
                   <span>{location}</span>
                 </span>
               )}
-              {u.ranking != null && <QuartileBadge tier={`Rank #${u.ranking}`} />}
+              {u.foundedYear && (
+                <span className="font-mono text-[11.5px] text-[var(--ink-faint)] tabular-nums">
+                  · Est. {u.foundedYear}
+                </span>
+              )}
               {exactMatch && (
                 <span className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--moss)_12%,transparent)] px-2.5 py-0.5 text-xs font-semibold text-[var(--moss)]">
                   Exact match
@@ -691,7 +691,7 @@ function UniversityDirectoryCard({
 
             <h2 className="serif mt-2 text-xl font-medium leading-snug tracking-tight text-[var(--ink)]">
               <a href={`#/universities/${u.id}`} className="transition-colors hover:text-[var(--oxford)]">
-                {u.name}
+                {u.name.replace(/\u2014/g, " - ")}
               </a>
             </h2>
           </div>
@@ -717,7 +717,10 @@ function UniversityDirectoryCard({
         </div>
 
         <p className="mt-2.5 line-clamp-2 text-sm leading-relaxed text-[var(--ink-soft)]">
-          {u.description || "Explore degree programmes, active labs, and personalized recommendations."}
+          {(u.description || "Explore degree programmes, active labs, and personalized recommendations.").replace(
+            /\u2014/g,
+            " - "
+          )}
         </p>
 
         {u.tags && u.tags.length > 0 && (
@@ -818,9 +821,9 @@ function UniversityCompareModal({
 
         <header className="flex items-center justify-between gap-4 border-b border-[var(--rule)] px-5 pt-4 pb-4 sm:px-7 sm:pt-6">
           <div>
-            <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
-              Side-by-Side Matrix · {universities.length}{" "}
-              {universities.length === 1 ? "Institution" : "Institutions"}
+            <div className="font-mono text-xs font-medium text-[var(--oxford)] tabular-nums">
+              Side-by-side comparison · {universities.length}{" "}
+              {universities.length === 1 ? "institution" : "institutions"}
             </div>
             <h2 id={titleId} className="serif mt-1 text-xl font-medium text-[var(--ink)] sm:text-2xl">
               Compare Universities
@@ -843,27 +846,44 @@ function UniversityCompareModal({
                 <th className="w-36 py-3 pr-4 text-xs font-semibold text-[var(--ink-faint)]">
                   Attribute
                 </th>
-                {universities.map((u) => (
-                  <th key={u.id} className="py-3 pr-4 align-top">
-                    <div className="flex items-start justify-between gap-2">
-                      <a
-                        href={`#/universities/${u.id}`}
-                        onClick={onClose}
-                        className="serif text-base font-medium text-[var(--ink)] hover:text-[var(--oxford)]"
-                      >
-                        {u.name}
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => onRemove(u.id)}
-                        aria-label={`Remove ${u.name}`}
-                        className="rounded-full p-1 text-[var(--ink-faint)] hover:bg-[var(--paper-deep)] hover:text-[var(--oxblood)]"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </th>
-                ))}
+                {universities.map((u) => {
+                  const primary = resolveCampusEditorialImage(u.imageUrl, u.id);
+                  const fallback = fallbackCampusImageBySeed(u.id);
+                  return (
+                    <th key={u.id} className="py-3 pr-4 align-top">
+                      <div className="mb-2.5 h-20 w-36 overflow-hidden rounded-xl border border-[var(--rule)] bg-[var(--paper-deep)]">
+                        <img
+                          src={primary}
+                          alt={`${u.name} campus`}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            if (e.currentTarget.src !== fallback) e.currentTarget.src = fallback;
+                          }}
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <div className="flex items-start justify-between gap-2">
+                        <a
+                          href={`#/universities/${u.id}`}
+                          onClick={onClose}
+                          className="serif text-base font-medium text-[var(--ink)] hover:text-[var(--oxford)]"
+                        >
+                          {u.name}
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => onRemove(u.id)}
+                          aria-label={`Remove ${u.name}`}
+                          className="rounded-full p-1 text-[var(--ink-faint)] hover:bg-[var(--paper-deep)] hover:text-[var(--oxblood)]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--rule)]">

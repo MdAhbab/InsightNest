@@ -36,6 +36,11 @@ import {
 } from "../components/DesignPrimitives";
 import { DetailShell, H2, Para } from "../components/DetailShell";
 import { InstitutionTag } from "../components/AcademicPrimitives";
+import {
+  fallbackCampusImageBySeed,
+  resolveDisciplineEditorialImage,
+  sanitizeExternalHttpUrl,
+} from "../components/EditorialMedia";
 import { useSavedItems } from "../hooks/useSavedItems";
 import { useToast } from "../components/Toast";
 import { useSession } from "../providers/SessionProvider";
@@ -84,12 +89,6 @@ function Skeleton() {
   );
 }
 
-function normalizeOfficialUrl(raw?: string | null): string | null {
-  const trimmed = (raw ?? "").trim();
-  if (!trimmed) return null;
-  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-}
-
 function parseProcedureSteps(raw?: string | null): string[] {
   if (!raw || !raw.trim()) return [];
   const cleaned = raw.replace(/\u2014/g, " - ").trim();
@@ -105,7 +104,10 @@ function parseProcedureSteps(raw?: string | null): string[] {
           .split(/;\s+/)
           .map((s) => s.trim())
           .filter(Boolean)
-      : cleaned.split(/(?=(?:^|\s)(?:Step\s*\d+[:.)]|\(\d+\)|\d+[.)]\s+[A-Z]))/i).map((s) => s.trim()).filter(Boolean);
+      : cleaned
+          .split(/(?=(?:^|\s)(?:Step\s*\d+[:.)]|\(\d+\)|\d+[.)]\s+[A-Za-z"']))/i)
+          .map((s) => s.trim())
+          .filter(Boolean);
 
   return parts
     .map((step) => step.replace(/^(?:Step\s*\d+\s*[:.)-]?\s*|\(\d+\)\s*|\d+[.)]\s*)/i, "").trim())
@@ -396,13 +398,19 @@ export default function ScholarshipDetail() {
   ];
 
   const canApplyRole = !session.signedIn || session.role === "Learner";
+  const heroPrimaryImg = resolveDisciplineEditorialImage(
+    `${s.title} ${s.eligibility ?? ""} ${s.description ?? ""}`,
+    s.id,
+    s.imageUrl
+  );
+  const heroFallbackImg = fallbackCampusImageBySeed(s.id);
 
   return (
     <div className="pb-24 md:pb-0">
       <DetailShell
         back={{ href: "#/scholarships", label: "Scholarships" }}
         kicker={`Scholarship · ${refCode}`}
-        title={s.title}
+        title={s.title.replace(/\u2014/g, " - ")}
         meta={
           <span className="inline-flex flex-wrap items-center gap-2">
             <span className="font-mono text-xs tabular-nums">
@@ -418,17 +426,17 @@ export default function ScholarshipDetail() {
         }
         lede={
           <>
-            An award of {amountText}, offered by {funderText} to {levelText} candidates{" "}
+            An award of {amountText}, offered by {funderText.replace(/\u2014/g, " - ")} to {levelText} candidates{" "}
             {regionText.toLowerCase() === "worldwide" ? "worldwide" : `from ${regionText}`}.
           </>
         }
         hero={
-          /* Above-the-Fold Award Summary Banner (replaces oversized stock photo) */
-          <BezelCard innerClassName="surface-academic-aura p-5 sm:p-7">
+          /* Documentary Fellowship Plate + Above-the-Fold Award Summary */
+          <BezelCard innerClassName="surface-academic-aura p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--rule)] pb-4">
               <InstitutionTag
-                name={funderText}
-                subtitle={`Eligible region: ${regionText}`}
+                name={funderText.replace(/\u2014/g, " - ")}
+                subtitle={`Eligible region: ${regionText.replace(/\u2014/g, " - ")}`}
               />
 
               <div className="flex flex-wrap items-center gap-2">
@@ -460,29 +468,58 @@ export default function ScholarshipDetail() {
               </div>
             </div>
 
-            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)]/90 p-4">
-                <div className="text-[11px] font-medium text-[var(--ink-faint)]">Award Value</div>
-                <div className="mt-1 font-mono text-xl font-bold text-[var(--oxford)] tabular-nums sm:text-2xl">
-                  {amountText}
-                </div>
+            <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch">
+              <div className="relative aspect-[16/9] w-full overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)] lg:col-span-4 lg:aspect-auto lg:min-h-[152px]">
+                <img
+                  src={heroPrimaryImg}
+                  alt={`${s.title} academic fellowship`}
+                  loading="lazy"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    if (e.currentTarget.src !== heroFallbackImg) {
+                      e.currentTarget.src = heroFallbackImg;
+                    }
+                  }}
+                  className="h-full w-full object-cover"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-16"
+                  style={{
+                    background:
+                      "linear-gradient(to top, rgba(6, 10, 18, 0.65) 0%, rgba(6, 10, 18, 0.18) 60%, transparent 100%)",
+                  }}
+                />
+                <span className="absolute bottom-2.5 left-3 rounded-full border border-white/15 bg-black/50 px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-[#F8FAFC] backdrop-blur-xs">
+                  {levelText} · {regionText}
+                </span>
               </div>
-              <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)]/90 p-4">
-                <div className="text-[11px] font-medium text-[var(--ink-faint)]">Degree Level</div>
-                <div className="mt-1 text-sm font-semibold text-[var(--ink)] sm:text-base">
-                  {levelText}
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 lg:col-span-8">
+                <div className="flex flex-col justify-center rounded-2xl border border-[var(--rule)] bg-[var(--paper)]/90 p-4">
+                  <div className="text-[11px] font-medium text-[var(--ink-faint)]">Award Value</div>
+                  <div className="mt-1 font-mono text-lg font-bold text-[var(--oxford)] tabular-nums sm:text-xl">
+                    {amountText}
+                  </div>
                 </div>
-              </div>
-              <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)]/90 p-4">
-                <div className="text-[11px] font-medium text-[var(--ink-faint)]">Eligible Region</div>
-                <div className="mt-1 text-sm font-semibold text-[var(--ink)] sm:text-base">
-                  {regionText}
+                <div className="flex flex-col justify-center rounded-2xl border border-[var(--rule)] bg-[var(--paper)]/90 p-4">
+                  <div className="text-[11px] font-medium text-[var(--ink-faint)]">Degree Level</div>
+                  <div className="mt-1 text-sm font-semibold text-[var(--ink)] sm:text-base">
+                    {levelText}
+                  </div>
                 </div>
-              </div>
-              <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)]/90 p-4">
-                <div className="text-[11px] font-medium text-[var(--ink-faint)]">Closing Date</div>
-                <div className="mt-1 font-mono text-sm font-semibold text-[var(--ink)] tabular-nums sm:text-base">
-                  {deadlineText}
+                <div className="flex flex-col justify-center rounded-2xl border border-[var(--rule)] bg-[var(--paper)]/90 p-4">
+                  <div className="text-[11px] font-medium text-[var(--ink-faint)]">Eligible Region</div>
+                  <div className="mt-1 text-sm font-semibold text-[var(--ink)] sm:text-base">
+                    {regionText}
+                  </div>
+                </div>
+                <div className="flex flex-col justify-center rounded-2xl border border-[var(--rule)] bg-[var(--paper)]/90 p-4">
+                  <div className="text-[11px] font-medium text-[var(--ink-faint)]">Closing Date</div>
+                  <div className="mt-1 font-mono text-sm font-semibold text-[var(--ink)] tabular-nums sm:text-base">
+                    {deadlineText}
+                  </div>
                 </div>
               </div>
             </div>
@@ -494,7 +531,7 @@ export default function ScholarshipDetail() {
             <BezelCard innerClassName="p-5 sm:p-6 space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                  <div className="font-mono text-xs font-semibold text-[var(--oxford)]">
                     Calibrated Logistic Regression Readiness
                   </div>
                   <h2 className="serif mt-1 text-lg font-medium text-[var(--ink)] sm:text-xl">
@@ -794,17 +831,17 @@ export default function ScholarshipDetail() {
             <section className="space-y-4">
               <H2>About the award</H2>
               {s.description ? (
-                <Para>{s.description}</Para>
+                <Para>{s.description.replace(/\u2014/g, " - ")}</Para>
               ) : (
                 <Para>
-                  The {s.title} is awarded annually by {funderText}. It supports tuition, a living stipend, return travel, and research expenses. Recipients participate in the trust&apos;s scholarly seminar series throughout their tenure.
+                  The {s.title.replace(/\u2014/g, " - ")} is awarded annually by {funderText.replace(/\u2014/g, " - ")}. It supports tuition, a living stipend, return travel, and research expenses. Recipients participate in the trust&apos;s scholarly seminar series throughout their tenure.
                 </Para>
               )}
             </section>
 
             <section className="space-y-4">
               <H2>Eligibility criteria</H2>
-              {s.eligibility && <Para>{s.eligibility}</Para>}
+              {s.eligibility && <Para>{s.eligibility.replace(/\u2014/g, " - ")}</Para>}
               <ul className="divide-y divide-[var(--rule)]">
                 {eligibilityItems.map((item, i) => (
                   <li
@@ -844,9 +881,9 @@ export default function ScholarshipDetail() {
             <section className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <H2>Official application procedure</H2>
-                {normalizeOfficialUrl(s.officialUrl) && (
+                {sanitizeExternalHttpUrl(s.officialUrl) && (
                   <PillLink
-                    href={normalizeOfficialUrl(s.officialUrl)!}
+                    href={sanitizeExternalHttpUrl(s.officialUrl)!}
                     variant="ghost"
                     external
                     className="!text-xs"

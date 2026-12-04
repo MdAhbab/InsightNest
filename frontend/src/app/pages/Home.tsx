@@ -17,6 +17,13 @@ import {
 } from "../components/DesignPrimitives";
 import { QuartileBadge, ScrollableTabRow } from "../components/AcademicPrimitives";
 import {
+  EDITORIAL_GALLERY,
+  fallbackCampusImageBySeed,
+  fallbackLabImageBySeed,
+  resolveCampusEditorialImage,
+  resolveDisciplineEditorialImage,
+} from "../components/EditorialMedia";
+import {
   programsList,
   researchList,
   type ResearchProjectDto,
@@ -78,7 +85,42 @@ type OpportunityCardItem = {
   description: string;
   footnote?: string;
   cta: string;
+  imageSrc: string;
+  fallbackSrc: string;
+  imageAlt: string;
 };
+
+function OpportunityThumb({
+  src,
+  fallbackSrc,
+  alt,
+}: {
+  src: string;
+  fallbackSrc: string;
+  alt: string;
+}) {
+  const [currentSrc, setCurrentSrc] = useState(src);
+
+  useEffect(() => {
+    setCurrentSrc(src);
+  }, [src]);
+
+  return (
+    <div className="relative mb-4 aspect-[16/9] w-full overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)]">
+      <img
+        src={currentSrc}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => {
+          if (currentSrc !== fallbackSrc) setCurrentSrc(fallbackSrc);
+        }}
+        className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.02]"
+      />
+    </div>
+  );
+}
 
 export default function Home() {
   if (PROTOTYPE_MODE) return <PrototypeLanding />;
@@ -214,6 +256,9 @@ function LiveHome() {
             u.description || "Explore degree programmes, active labs, and personalized scholar matches.",
           footnote: u.foundedYear ? `Founded ${u.foundedYear}` : undefined,
           cta: "View university",
+          imageSrc: resolveCampusEditorialImage(u.imageUrl, u.id),
+          fallbackSrc: fallbackCampusImageBySeed(u.id),
+          imageAlt: `${u.name} campus`,
         }))
       : tab === "Research"
       ? research.slice(0, 3).map((project) => ({
@@ -232,6 +277,13 @@ function LiveHome() {
               .filter(Boolean)
               .join(" · ") || "Research team",
           cta: "View project",
+          imageSrc: resolveDisciplineEditorialImage(
+            project.field || project.title,
+            project.id,
+            project.imageUrl
+          ),
+          fallbackSrc: fallbackLabImageBySeed(project.id),
+          imageAlt: `${project.title} laboratory`,
         }))
       : tab === "Scholarships"
       ? scholarships.slice(0, 3).map((s) => ({
@@ -248,6 +300,13 @@ function LiveHome() {
             "Review eligibility criteria, stipend coverage, and application timeline.",
           footnote: [s.funder, s.region].filter(Boolean).join(" · ") || "Funding award",
           cta: "View scholarship",
+          imageSrc: resolveDisciplineEditorialImage(
+            `${s.title} ${s.eligibility ?? ""} ${s.description ?? ""}`,
+            s.id,
+            s.imageUrl
+          ),
+          fallbackSrc: fallbackCampusImageBySeed(s.id),
+          imageAlt: `${s.title} fellowship`,
         }))
       : funding.slice(0, 3).map((c) => ({
           key: c.id,
@@ -262,6 +321,9 @@ function LiveHome() {
             "Inspect itemized budgets, milestone deliverables, and lab progress disclosures.",
           footnote: [c.institution, c.lab].filter(Boolean).join(" · ") || "Verified research lab",
           cta: "Inspect campaign",
+          imageSrc: resolveDisciplineEditorialImage(c.field || c.title, c.id, c.imageUrl),
+          fallbackSrc: fallbackLabImageBySeed(c.id),
+          imageAlt: `${c.title} research campaign`,
         }));
 
   const autoPlayPaused = Boolean(reduceMotion || heroPaused || docHidden);
@@ -433,24 +495,33 @@ function LiveHome() {
             <BezelCard
               interactive
               className="h-full"
-              innerClassName="surface-academic-aura flex h-full flex-col justify-between p-6 sm:p-8"
+              innerClassName="surface-academic-aura flex h-full flex-col justify-between p-6 sm:p-7"
             >
               <div>
+                <div className="relative mb-5 aspect-[16/9] w-full overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)] md:aspect-auto md:h-48">
+                  <img
+                    src={EDITORIAL_GALLERY.supervision}
+                    alt="Doctoral supervision and prerequisite paper discussion"
+                    loading="lazy"
+                    decoding="async"
+                    className="h-full w-full object-cover object-[center_36%] transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.02]"
+                  />
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <QuartileBadge tier="Accepting Students" />
                   <span className="font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
                     Reading Gate + Viva Prep
                   </span>
                 </div>
-                <h3 className="serif mt-4 text-2xl font-medium tracking-tight text-[var(--ink)]">
+                <h3 className="serif mt-3.5 text-2xl font-medium tracking-tight text-[var(--ink)]">
                   Faculty Reading &amp; Mock Interviews
                 </h3>
-                <p className="mt-2.5 max-w-[50ch] text-sm leading-relaxed text-[var(--ink-soft)]">
+                <p className="mt-2 max-w-[50ch] text-sm leading-relaxed text-[var(--ink-soft)]">
                   Read a professor&apos;s prerequisite publications to unlock direct correspondence, then rehearse focused mock interviews grounded in their research.
                 </p>
 
                 {/* Concrete Scholarly Micro-Preview */}
-                <div className="mt-6 rounded-2xl border border-[var(--rule)] bg-[var(--paper)]/85 p-3.5">
+                <div className="mt-5 rounded-2xl border border-[var(--rule)] bg-[var(--paper)]/85 p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink)]">
                       <CheckCircle2 className="h-3.5 w-3.5 text-[var(--moss)]" strokeWidth={2} />
@@ -466,7 +537,7 @@ function LiveHome() {
                 </div>
               </div>
 
-              <div className="mt-7 inline-flex items-center gap-2 text-sm font-semibold text-[var(--oxford)]">
+              <div className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[var(--oxford)]">
                 <span>Open faculty directory</span>
                 <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" strokeWidth={1.65} aria-hidden="true" />
               </div>
@@ -482,20 +553,29 @@ function LiveHome() {
             transition={{ duration: 0.55, delay: reduceMotion ? 0 : 0.05, ease: EASE_FLUID }}
             className="group block md:col-span-5"
           >
-            <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col justify-between p-6 sm:p-8">
+            <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col justify-between p-6 sm:p-7">
               <div>
+                <div className="relative mb-5 aspect-[16/9] w-full overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)] md:aspect-auto md:h-48">
+                  <img
+                    src={EDITORIAL_GALLERY.grantLab}
+                    alt="Photonics and experimental research laboratory instrumentation"
+                    loading="lazy"
+                    decoding="async"
+                    className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.02]"
+                  />
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <QuartileBadge tier="Open Science · 94%" />
                   <span className="font-mono text-[11px] text-[var(--ink-faint)]">0% F&amp;A Overhead</span>
                 </div>
-                <h3 className="serif mt-4 text-2xl font-medium tracking-tight text-[var(--ink)]">
+                <h3 className="serif mt-3.5 text-2xl font-medium tracking-tight text-[var(--ink)]">
                   Transparent Research Funding
                 </h3>
-                <p className="mt-2.5 text-sm leading-relaxed text-[var(--ink-soft)]">
+                <p className="mt-2 text-sm leading-relaxed text-[var(--ink-soft)]">
                   Inspect itemized lab budgets, unlock NDA-protected technical dossiers, and back verified milestone tranches.
                 </p>
 
-                <div className="mt-6 space-y-2 rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-3.5">
+                <div className="mt-5 space-y-2 rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-3.5">
                   <div className="flex items-center justify-between font-mono text-xs tabular-nums">
                     <span className="font-medium text-[var(--ink)]">Milestone Tranche 2/3</span>
                     <span className="font-semibold text-[var(--moss)]">95% to Lab</span>
@@ -513,7 +593,7 @@ function LiveHome() {
                 </div>
               </div>
 
-              <div className="mt-7 inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink)] transition-colors group-hover:text-[var(--oxford)]">
+              <div className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink)] transition-colors group-hover:text-[var(--oxford)]">
                 <span>View funding campaigns</span>
                 <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" strokeWidth={1.65} aria-hidden="true" />
               </div>
@@ -529,25 +609,35 @@ function LiveHome() {
             transition={{ duration: 0.55, delay: reduceMotion ? 0 : 0.1, ease: EASE_FLUID }}
             className="group block md:col-span-5"
           >
-            <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col justify-between p-6 sm:p-8">
+            <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col justify-between p-6 sm:p-7">
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <QuartileBadge tier="Q1" />
-                  <QuartileBadge tier="CORE A*" />
-                  <QuartileBadge tier="Diamond OA" />
+                <div className="relative mb-5 aspect-[16/9] w-full overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)] md:aspect-auto md:h-48">
+                  <img
+                    src={EDITORIAL_GALLERY.publishingDesk}
+                    alt="Scholarly manuscript preparation and editorial desk"
+                    loading="lazy"
+                    decoding="async"
+                    className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.02]"
+                  />
                 </div>
-                <h3 className="serif mt-4 text-2xl font-medium tracking-tight text-[var(--ink)]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <QuartileBadge tier="Q1 · CORE A*" />
+                  <span className="font-mono text-[11px] text-[var(--ink-faint)]">
+                    Diamond OA &amp; APC waivers
+                  </span>
+                </div>
+                <h3 className="serif mt-3.5 text-2xl font-medium tracking-tight text-[var(--ink)]">
                   Journal &amp; Conference Studio
                 </h3>
-                <p className="mt-2.5 text-sm leading-relaxed text-[var(--ink-soft)]">
+                <p className="mt-2 text-sm leading-relaxed text-[var(--ink-soft)]">
                   Match your manuscript abstract to indexed venues, compare APC waivers, and export LaTeX preambles with a 7-stage roadmap.
                 </p>
 
-                <div className="mt-6 rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-3.5">
+                <div className="mt-5 rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-3.5">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink)]">
                       <FileText className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
-                      <span>32 Indexed Venues</span>
+                      <span>50+ Indexed Venues</span>
                     </span>
                     <span className="font-mono text-[11px] text-[var(--oxford)]">
                       IEEEtran · acmart · .bib
@@ -559,7 +649,7 @@ function LiveHome() {
                 </div>
               </div>
 
-              <div className="mt-7 inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink)] transition-colors group-hover:text-[var(--oxford)]">
+              <div className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink)] transition-colors group-hover:text-[var(--oxford)]">
                 <span>Open publishing studio</span>
                 <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" strokeWidth={1.65} aria-hidden="true" />
               </div>
@@ -575,22 +665,31 @@ function LiveHome() {
             transition={{ duration: 0.55, delay: reduceMotion ? 0 : 0.14, ease: EASE_FLUID }}
             className="group block md:col-span-7"
           >
-            <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col justify-between p-6 sm:p-8">
+            <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col justify-between p-6 sm:p-7">
               <div>
+                <div className="relative mb-5 aspect-[16/9] w-full overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)] md:aspect-auto md:h-48">
+                  <img
+                    src={EDITORIAL_GALLERY.colloquium}
+                    alt="Academic colloquium and research seminar discussion"
+                    loading="lazy"
+                    decoding="async"
+                    className="h-full w-full object-cover object-[center_38%] transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.02]"
+                  />
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <QuartileBadge tier="Field Notes" />
                   <span className="font-mono text-[11px] text-[var(--ink-faint)]">
                     APA &amp; BibTeX Citable
                   </span>
                 </div>
-                <h3 className="serif mt-4 text-2xl font-medium tracking-tight text-[var(--ink)]">
+                <h3 className="serif mt-3.5 text-2xl font-medium tracking-tight text-[var(--ink)]">
                   Academic Blogs, Lab Notes &amp; Q&amp;A Circles
                 </h3>
-                <p className="mt-2.5 max-w-[50ch] text-sm leading-relaxed text-[var(--ink-soft)]">
+                <p className="mt-2 max-w-[50ch] text-sm leading-relaxed text-[var(--ink-soft)]">
                   Read methodological notes written by active investigators, follow scholars in your discipline, and discuss open problems in peer-moderated forums.
                 </p>
 
-                <div className="mt-6 grid grid-cols-1 gap-2.5 rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-3.5 sm:grid-cols-2">
+                <div className="mt-5 grid grid-cols-1 gap-2.5 rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-3.5 sm:grid-cols-2">
                   <div className="flex items-center gap-2.5">
                     <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--oxford)_12%,transparent)] font-mono text-xs font-semibold text-[var(--oxford)]">
                       FR
@@ -620,7 +719,7 @@ function LiveHome() {
                 </div>
               </div>
 
-              <div className="mt-7 inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink)] transition-colors group-hover:text-[var(--oxford)]">
+              <div className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink)] transition-colors group-hover:text-[var(--oxford)]">
                 <span>Read academic field notes</span>
                 <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" strokeWidth={1.65} aria-hidden="true" />
               </div>
@@ -696,6 +795,7 @@ function LiveHome() {
                 {[0, 1, 2].map((i) => (
                   <BezelCard key={i}>
                     <div className="space-y-4 motion-safe:animate-pulse">
+                      <div className="aspect-[16/9] w-full rounded-[14px] bg-[var(--paper-deep)]" />
                       <div className="h-4 w-24 rounded-full bg-[var(--paper-deep)]" />
                       <div className="h-6 w-4/5 rounded-lg bg-[var(--paper-deep)]" />
                       <div className="h-12 w-full rounded-lg bg-[var(--paper-deep)]" />
@@ -723,7 +823,13 @@ function LiveHome() {
               <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
                 {activeItems.map((item) => (
                   <a key={item.key} href={item.href} className="group block h-full">
-                    <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col p-6">
+                    <BezelCard interactive className="h-full" innerClassName="flex h-full flex-col p-5 sm:p-6">
+                      <OpportunityThumb
+                        src={item.imageSrc}
+                        fallbackSrc={item.fallbackSrc}
+                        alt={item.imageAlt}
+                      />
+
                       <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--ink-faint)]">
                         <span className="truncate">{item.eyebrow}</span>
                         {item.badge && (
@@ -733,27 +839,27 @@ function LiveHome() {
                         )}
                       </div>
 
-                      <h3 className="serif mt-3 text-xl font-medium tracking-tight text-[var(--ink)] transition-colors group-hover:text-[var(--oxford)]">
+                      <h3 className="serif mt-2.5 text-xl font-medium tracking-tight text-[var(--ink)] transition-colors group-hover:text-[var(--oxford)]">
                         {item.title}
                       </h3>
 
                       {item.amountHighlight && (
-                        <div className="mt-2 font-mono text-base font-semibold text-[var(--oxford)] tabular-nums">
+                        <div className="mt-1.5 font-mono text-base font-semibold text-[var(--oxford)] tabular-nums">
                           {item.amountHighlight}
                         </div>
                       )}
 
-                      <p className="mt-2.5 line-clamp-2 text-sm leading-relaxed text-[var(--ink-soft)]">
+                      <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-[var(--ink-soft)]">
                         {item.description}
                       </p>
 
                       {item.footnote && (
-                        <div className="mt-4 truncate text-xs text-[var(--ink-faint)]">
+                        <div className="mt-3.5 truncate text-xs text-[var(--ink-faint)]">
                           {item.footnote}
                         </div>
                       )}
 
-                      <div className="mt-auto flex items-center gap-1.5 pt-6 text-sm font-semibold text-[var(--oxford)]">
+                      <div className="mt-auto flex items-center gap-1.5 pt-5 text-sm font-semibold text-[var(--oxford)]">
                         <span>{item.cta}</span>
                         <ArrowRight
                           className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1"
@@ -770,32 +876,62 @@ function LiveHome() {
         </div>
       </section>
 
-      {/* Section 4: Calm Closing CTA Band */}
+      {/* Section 4: Editorial Closing Dossier Band */}
       <section className="mx-auto max-w-[1280px] px-5 pt-6 pb-28 sm:px-8">
         <motion.div
           initial={reduceMotion ? false : { opacity: 0, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.3 }}
           transition={{ duration: 0.6, ease: EASE_FLUID }}
-          className="mx-auto max-w-[960px]"
         >
-          <BezelCard innerClassName="surface-academic-aura px-7 py-14 text-center sm:px-14 sm:py-16">
-            <h2 className="editorial-display mx-auto max-w-[22ch] text-3xl text-[var(--ink)] sm:text-4xl">
-              Ready to find your next research home?
-            </h2>
-            <p className="mx-auto mt-4 max-w-[48ch] text-base leading-relaxed text-[var(--ink-soft)]">
-              Shortlist universities, prepare for faculty conversations, and manage every application and deadline in one scholarly dossier.
-            </p>
-            <div className="mt-8 flex flex-wrap justify-center gap-3">
-              <PillLink
-                href={session.signedIn ? roleHome(session.role) : "#/register"}
-                variant="accent"
-              >
-                {session.signedIn ? "Open your workspace" : "Create free scholar account"}
-              </PillLink>
-              <PillLink href="#/explore" variant="ghost">
-                Explore the archive
-              </PillLink>
+          <BezelCard innerClassName="surface-academic-aura p-6 sm:p-10 lg:p-12">
+            <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-10">
+              <div className="lg:col-span-7">
+                <div className="font-mono text-xs font-medium text-[var(--oxford)] tabular-nums">
+                  {[
+                    counts.universities != null ? `${counts.universities} universities` : null,
+                    counts.programs != null ? `${counts.programs} degree programmes` : null,
+                    counts.research != null ? `${counts.research} open labs` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || "Global academic dossier · 16 regions"}
+                </div>
+                <h2 className="editorial-display mt-3 max-w-[22ch] text-3xl text-[var(--ink)] sm:text-4xl">
+                  Ready to find your next research home?
+                </h2>
+                <p className="mt-3.5 max-w-[50ch] text-base leading-relaxed text-[var(--ink-soft)]">
+                  Shortlist universities, prepare for faculty conversations, and manage every application and deadline in one scholarly dossier.
+                </p>
+                <div className="mt-7 flex flex-wrap gap-3">
+                  <PillLink
+                    href={session.signedIn ? roleHome(session.role) : "#/register"}
+                    variant="accent"
+                  >
+                    {session.signedIn ? "Open your workspace" : "Create free scholar account"}
+                  </PillLink>
+                  <PillLink href="#/explore" variant="ghost">
+                    Explore the archive
+                  </PillLink>
+                </div>
+              </div>
+
+              <div className="lg:col-span-5">
+                <figure className="overflow-hidden rounded-[16px] border border-[var(--rule)] bg-[var(--paper-deep)]">
+                  <div className="aspect-[16/10] w-full overflow-hidden">
+                    <img
+                      src={EDITORIAL_GALLERY.archive}
+                      alt="University reading room and archival reference collection"
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <figcaption className="flex items-center justify-between gap-2 border-t border-[var(--rule)] bg-[var(--paper)]/90 px-4 py-2.5 font-mono text-[11px] text-[var(--ink-faint)]">
+                    <span>InsightNest Archive</span>
+                    <span>Universities · Papers · Grants</span>
+                  </figcaption>
+                </figure>
+              </div>
             </div>
           </BezelCard>
         </motion.div>

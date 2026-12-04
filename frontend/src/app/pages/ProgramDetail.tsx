@@ -21,6 +21,11 @@ import {
   type ApplyFlowStep,
 } from "../components/ApplyFlow";
 import { InstitutionTag } from "../components/AcademicPrimitives";
+import {
+  fallbackLabImageBySeed,
+  resolveDisciplineEditorialImage,
+  sanitizeExternalHttpUrl,
+} from "../components/EditorialMedia";
 import { ApiError } from "../api/client";
 import { fmtDate, statusLabel } from "../api/format";
 import {
@@ -180,12 +185,6 @@ function Skeleton() {
   );
 }
 
-function normalizeOfficialUrl(raw?: string | null): string | null {
-  const trimmed = (raw ?? "").trim();
-  if (!trimmed) return null;
-  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-}
-
 function parseProcedureSteps(raw?: string | null): string[] {
   if (!raw || !raw.trim()) return [];
   const cleaned = raw.replace(/\u2014/g, " - ").trim();
@@ -201,7 +200,10 @@ function parseProcedureSteps(raw?: string | null): string[] {
           .split(/;\s+/)
           .map((s) => s.trim())
           .filter(Boolean)
-      : cleaned.split(/(?=(?:^|\s)(?:Step\s*\d+[:.)]|\(\d+\)|\d+[.)]\s+[A-Z]))/i).map((s) => s.trim()).filter(Boolean);
+      : cleaned
+          .split(/(?=(?:^|\s)(?:Step\s*\d+[:.)]|\(\d+\)|\d+[.)]\s+[A-Za-z"']))/i)
+          .map((s) => s.trim())
+          .filter(Boolean);
 
   return parts
     .map((step) => step.replace(/^(?:Step\s*\d+\s*[:.)-]?\s*|\(\d+\)\s*|\d+[.)]\s*)/i, "").trim())
@@ -712,13 +714,19 @@ export default function ProgramDetail() {
   ];
 
   const canApplyRole = !session.signedIn || session.role === "Learner";
+  const heroPrimaryImg = resolveDisciplineEditorialImage(
+    `${p.department ?? ""} ${p.name}`,
+    p.id,
+    p.imageUrl
+  );
+  const heroFallbackImg = fallbackLabImageBySeed(p.id);
 
   return (
     <div className="pb-24 md:pb-0">
       <DetailShell
         back={{ href: "#/programs", label: "Degree programmes" }}
         kicker={`Programme · ${deptFormatted}`}
-        title={p.name}
+        title={p.name.replace(/\u2014/g, " - ")}
         meta={
           <span className="inline-flex flex-wrap items-center gap-2">
             <span className="font-mono text-xs text-[var(--oxford)] tabular-nums">{refCode}</span>
@@ -743,7 +751,7 @@ export default function ProgramDetail() {
           </>
         }
         hero={
-          /* 6-Cell Academic Key-Facts Strip (replaces oversized stock photo above the fold) */
+          /* Documentary Discipline Plate + 6-Cell Academic Key-Facts Specification */
           <BezelCard innerClassName="surface-academic-aura p-5 sm:p-6">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-3.5">
               {p.university?.name ? (
@@ -785,31 +793,60 @@ export default function ProgramDetail() {
               ) : null}
             </div>
 
-            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-              {[
-                { k: "Degree Level", v: p.type ?? "Graduate", mono: false },
-                { k: "Department", v: deptFormatted, mono: false },
-                { k: "Duration", v: p.duration ?? "Full-time", mono: true },
-                { k: "Tuition & Fees", v: p.tuition ?? "See department", mono: true },
-                { k: "Location", v: locationText || "International", mono: false },
-                { k: "Deadline", v: safeDate(p.applicationDeadline), mono: true },
-              ].map((cell) => (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch">
+              <div className="relative aspect-[16/9] w-full overflow-hidden rounded-[14px] border border-[var(--rule)] bg-[var(--paper-deep)] lg:col-span-4 lg:aspect-auto lg:min-h-[156px]">
+                <img
+                  src={heroPrimaryImg}
+                  alt={`${deptFormatted} laboratory and seminar setting`}
+                  loading="lazy"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    if (e.currentTarget.src !== heroFallbackImg) {
+                      e.currentTarget.src = heroFallbackImg;
+                    }
+                  }}
+                  className="h-full w-full object-cover"
+                />
                 <div
-                  key={cell.k}
-                  className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)]/90 p-3.5"
-                >
-                  <dt className="text-[11px] font-medium text-[var(--ink-faint)]">{cell.k}</dt>
-                  <dd
-                    className={`mt-1 truncate text-sm font-semibold text-[var(--ink)] ${
-                      cell.mono ? "font-mono tabular-nums" : ""
-                    }`}
-                    title={cell.v}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-16"
+                  style={{
+                    background:
+                      "linear-gradient(to top, rgba(6, 10, 18, 0.65) 0%, rgba(6, 10, 18, 0.18) 60%, transparent 100%)",
+                  }}
+                />
+                <span className="absolute bottom-2.5 left-3 rounded-full border border-white/15 bg-black/50 px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-[#F8FAFC] backdrop-blur-xs">
+                  {deptFormatted}
+                </span>
+              </div>
+
+              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:col-span-8">
+                {[
+                  { k: "Degree Level", v: p.type ?? "Graduate", mono: false },
+                  { k: "Department", v: deptFormatted, mono: false },
+                  { k: "Duration", v: p.duration ?? "Full-time", mono: true },
+                  { k: "Tuition & Fees", v: p.tuition ?? "See department", mono: true },
+                  { k: "Location", v: locationText || "International", mono: false },
+                  { k: "Deadline", v: safeDate(p.applicationDeadline), mono: true },
+                ].map((cell) => (
+                  <div
+                    key={cell.k}
+                    className="flex flex-col justify-center rounded-2xl border border-[var(--rule)] bg-[var(--paper)]/90 p-3.5"
                   >
-                    {cell.v}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+                    <dt className="text-[11px] font-medium text-[var(--ink-faint)]">{cell.k}</dt>
+                    <dd
+                      className={`mt-1 truncate text-sm font-semibold text-[var(--ink)] ${
+                        cell.mono ? "font-mono tabular-nums" : ""
+                      }`}
+                      title={cell.v}
+                    >
+                      {cell.v}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
           </BezelCard>
         }
         body={
@@ -818,7 +855,7 @@ export default function ProgramDetail() {
             <BezelCard innerClassName="p-5 sm:p-6 space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                  <div className="font-mono text-xs font-semibold text-[var(--oxford)]">
                     Calibrated Logistic Regression Readiness
                   </div>
                   <h2 className="serif mt-1 text-lg font-medium text-[var(--ink)] sm:text-xl">
@@ -1119,7 +1156,7 @@ export default function ProgramDetail() {
             <BezelCard innerClassName="p-5 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
+                  <div className="font-mono text-xs font-semibold text-[var(--oxford)]">
                     Applicant Readiness Check
                   </div>
                   <h2 className="serif mt-1 text-lg font-medium text-[var(--ink)] sm:text-xl">
@@ -1162,7 +1199,7 @@ export default function ProgramDetail() {
               <H2 index="01">Programme outline</H2>
               <div className="mt-4 space-y-4">
                 {p.description ? (
-                  <Para>{p.description}</Para>
+                  <Para>{p.description.replace(/\u2014/g, " - ")}</Para>
                 ) : (
                   <Para>
                     This {durationAdj} programme in {deptFormatted} combines rigorous foundational seminars with supervised research and practical laboratory or thesis milestones led by departmental faculty.
@@ -1210,7 +1247,7 @@ export default function ProgramDetail() {
             {/* Step-by-Step Official Application Procedure */}
             {(() => {
               const steps = parseProcedureSteps(p.applicationProcedure);
-              const officialHref = normalizeOfficialUrl(p.officialUrl);
+              const officialHref = sanitizeExternalHttpUrl(p.officialUrl);
               if (steps.length === 0 && !officialHref) return null;
               return (
                 <BezelCard>

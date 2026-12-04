@@ -24,6 +24,10 @@ import {
 } from "../components/DesignPrimitives";
 import { ScrollableTabRow } from "../components/AcademicPrimitives";
 import {
+  fallbackLabImageBySeed,
+  resolveDisciplineEditorialImage,
+} from "../components/EditorialMedia";
+import {
   programsFacets,
   universitiesGet,
   programsList,
@@ -79,13 +83,19 @@ function matchesTuitionFilter(p: ProgramDto, filter: TuitionFilter): boolean {
 
 function Skeleton() {
   return (
-    <BezelCard innerClassName="p-6">
-      {Array.from({ length: 6 }).map((_, i) => (
+    <BezelCard innerClassName="divide-y divide-[var(--rule)] p-4 sm:p-5">
+      {[0, 1, 2, 3].map((i) => (
         <div
           key={i}
-          className="my-5 h-4 rounded-full motion-safe:animate-pulse"
-          style={{ background: "var(--rule-strong)", width: `${80 - i * 7}%`, opacity: 0.55 }}
-        />
+          className="flex flex-col gap-4 py-4 first:pt-1 last:pb-1 motion-safe:animate-pulse sm:flex-row sm:items-center"
+        >
+          <div className="aspect-[16/9] w-full shrink-0 rounded-[12px] bg-[var(--paper-deep)] sm:w-40" />
+          <div className="flex-1 space-y-2.5">
+            <div className="h-4 w-32 rounded-full bg-[var(--paper-deep)]" />
+            <div className="h-5 w-3/4 rounded-lg bg-[var(--paper-deep)]" />
+            <div className="h-3.5 w-1/2 rounded-lg bg-[var(--paper-deep)]" />
+          </div>
+        </div>
       ))}
     </BezelCard>
   );
@@ -432,7 +442,7 @@ export default function Programs() {
         )}
 
         {!loading && !error && displayedItems.length > 0 && (
-          <BezelCard innerClassName="p-2 sm:p-4">
+          <BezelCard innerClassName="p-3 sm:p-5">
             <ul className="divide-y divide-[var(--rule)]">
               {displayedItems.map((p) => {
                 const saved = isSaved("PROGRAM", p.id);
@@ -444,42 +454,73 @@ export default function Programs() {
                 const detailMeta = [p.department, p.duration, p.tuition]
                   .filter(Boolean)
                   .join(" · ");
+                const primaryThumb = resolveDisciplineEditorialImage(
+                  `${p.department ?? ""} ${p.name}`,
+                  p.id,
+                  p.imageUrl
+                );
+                const fallbackThumb = fallbackLabImageBySeed(p.id);
 
                 return (
-                  <li key={p.id} className="py-4 first:pt-2 last:pb-2 sm:px-3">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--oxford)]">
-                            {p.type ?? "Degree"}
-                          </span>
-                          {days != null && days < 0 ? (
-                            <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--ink-faint)]">
-                              Closed ({safeDate(p.applicationDeadline)})
-                            </span>
-                          ) : days != null && days <= 21 ? (
-                            <span className="rounded-full bg-[color-mix(in_srgb,var(--oxblood)_11%,transparent)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxblood)] tabular-nums">
-                              Closes in {days}d · {safeDate(p.applicationDeadline)}
-                            </span>
-                          ) : (
-                            <span className="font-mono text-xs text-[var(--ink-faint)] tabular-nums">
-                              Due {safeDate(p.applicationDeadline)}
-                            </span>
-                          )}
-                        </div>
+                  <li key={p.id} className="py-4 first:pt-1 last:pb-1 sm:px-2">
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex min-w-0 flex-1 flex-col gap-3.5 sm:flex-row sm:items-center sm:gap-4">
+                        <a
+                          href={`#/programs/${p.id}`}
+                          aria-label={`Inspect ${p.name}`}
+                          className="group relative block aspect-[16/9] w-full shrink-0 overflow-hidden rounded-[12px] border border-[var(--rule)] bg-[var(--paper-deep)] sm:w-40"
+                        >
+                          <img
+                            src={primaryThumb}
+                            alt={`${p.name} academic discipline`}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              if (e.currentTarget.src !== fallbackThumb) {
+                                e.currentTarget.src = fallbackThumb;
+                              }
+                            }}
+                            className="h-full w-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.03]"
+                          />
+                        </a>
 
-                        <h2 className="serif mt-1.5 text-lg font-medium leading-snug text-[var(--ink)] sm:text-xl">
-                          <a
-                            href={`#/programs/${p.id}`}
-                            className="transition-colors hover:text-[var(--oxford)]"
-                          >
-                            {p.name}
-                          </a>
-                        </h2>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="font-mono text-xs font-semibold text-[var(--oxford)]">
+                              {p.type ?? "Degree"}
+                            </span>
+                            <span className="text-[var(--ink-faint)]" aria-hidden="true">
+                              ·
+                            </span>
+                            {days != null && days < 0 ? (
+                              <span className="font-mono text-[11.5px] font-medium text-[var(--ink-faint)]">
+                                Closed ({safeDate(p.applicationDeadline)})
+                              </span>
+                            ) : days != null && days <= 21 ? (
+                              <span className="rounded-full bg-[color-mix(in_srgb,var(--oxblood)_11%,transparent)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxblood)] tabular-nums">
+                                Closes in {days}d · {safeDate(p.applicationDeadline)}
+                              </span>
+                            ) : (
+                              <span className="font-mono text-xs text-[var(--ink-faint)] tabular-nums">
+                                Due {safeDate(p.applicationDeadline)}
+                              </span>
+                            )}
+                          </div>
 
-                        <div className="mt-1 text-xs font-medium text-[var(--ink-soft)]">
-                          {uniLine}
-                          {detailMeta ? ` · ${detailMeta}` : ""}
+                          <h2 className="serif mt-1.5 text-lg font-medium leading-snug text-[var(--ink)] sm:text-xl">
+                            <a
+                              href={`#/programs/${p.id}`}
+                              className="transition-colors hover:text-[var(--oxford)]"
+                            >
+                              {p.name.replace(/\u2014/g, " - ")}
+                            </a>
+                          </h2>
+
+                          <div className="mt-1 text-xs font-medium text-[var(--ink-soft)]">
+                            {uniLine.replace(/\u2014/g, " - ")}
+                            {detailMeta ? ` · ${detailMeta.replace(/\u2014/g, " - ")}` : ""}
+                          </div>
                         </div>
                       </div>
 
@@ -693,8 +734,8 @@ function ProgramCompareModal({
 
         <header className="flex items-center justify-between gap-4 border-b border-[var(--rule)] px-5 pt-4 pb-4 sm:px-7 sm:pt-6">
           <div>
-            <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
-              Programme Comparison · {programs.length} Selected
+            <div className="font-mono text-xs font-medium text-[var(--oxford)] tabular-nums">
+              Programme comparison · {programs.length} selected
             </div>
             <h2 id={titleId} className="serif mt-1 text-xl font-medium text-[var(--ink)] sm:text-2xl">
               Side-by-Side Programme Matrix
@@ -717,27 +758,50 @@ function ProgramCompareModal({
                 <th className="w-36 py-3 pr-4 text-xs font-semibold text-[var(--ink-faint)]">
                   Criterion
                 </th>
-                {programs.map((p) => (
-                  <th key={p.id} className="py-3 pr-4 align-top">
-                    <div className="flex items-start justify-between gap-2">
-                      <a
-                        href={`#/programs/${p.id}`}
-                        onClick={onClose}
-                        className="serif text-base font-medium text-[var(--ink)] hover:text-[var(--oxford)]"
-                      >
-                        {p.name}
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => onRemove(p.id)}
-                        aria-label={`Remove ${p.name}`}
-                        className="rounded-full p-1 text-[var(--ink-faint)] hover:bg-[var(--paper-deep)] hover:text-[var(--oxblood)]"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </th>
-                ))}
+                {programs.map((p) => {
+                  const primary = resolveDisciplineEditorialImage(
+                    `${p.department ?? ""} ${p.name}`,
+                    p.id,
+                    p.imageUrl
+                  );
+                  const fallback = fallbackLabImageBySeed(p.id);
+                  return (
+                    <th key={p.id} className="py-3 pr-4 align-top">
+                      <div className="mb-2.5 h-20 w-36 overflow-hidden rounded-xl border border-[var(--rule)] bg-[var(--paper-deep)]">
+                        <img
+                          src={primary}
+                          alt={`${p.name} discipline`}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            if (e.currentTarget.src !== fallback) {
+                              e.currentTarget.src = fallback;
+                            }
+                          }}
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <div className="flex items-start justify-between gap-2">
+                        <a
+                          href={`#/programs/${p.id}`}
+                          onClick={onClose}
+                          className="serif text-base font-medium text-[var(--ink)] hover:text-[var(--oxford)]"
+                        >
+                          {p.name}
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => onRemove(p.id)}
+                          aria-label={`Remove ${p.name}`}
+                          className="rounded-full p-1 text-[var(--ink-faint)] hover:bg-[var(--paper-deep)] hover:text-[var(--oxblood)]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--rule)]">
