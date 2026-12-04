@@ -4,14 +4,15 @@ import {
   ArrowRight,
   Award,
   BookOpen,
-  ChevronDown,
+  CheckCircle2,
   ExternalLink,
+  FileCheck2,
   Lock,
   MessageSquare,
   PenSquare,
   Save,
   Send,
-  Sparkles,
+  ShieldCheck,
   Trash2,
 } from "lucide-react";
 import { PageIntro } from "../components/PageIntro";
@@ -24,6 +25,7 @@ import {
 } from "../components/DesignPrimitives";
 import { useRouter } from "../router";
 import { useSession } from "../providers/SessionProvider";
+import { useSubscription } from "../providers/SubscriptionProvider";
 import { useToast } from "../components/Toast";
 import { ApiError } from "../api/client";
 import { fmtDate } from "../api/format";
@@ -33,11 +35,11 @@ import {
   messagesCreate,
   messagesReply,
   usersGetPublic,
-  type CandidateReadinessDto,
   type ConversationDto,
   type ConversationDetailDto,
   type ConversationMessageDto,
   type ConversationPartyDto,
+  type FacultyInboxPriorityDto,
   type PublicUserDto,
 } from "../api/endpoints";
 import {
@@ -47,8 +49,13 @@ import {
   type GateStatusDto,
   type InterviewSessionDto,
 } from "../api/facultyApi";
+import {
+  aiCorrespondenceCopilot,
+  type CorrespondenceCopilotResponse,
+} from "../api/aiWorkflowsApi";
 
 const COMPOSE_DRAFT_KEY = "insightnest.draft.compose";
+type InboxFilter = "ALL" | "PRIORITY" | "UNREAD";
 
 function resolveRoleLabel(roles?: string[]): string {
   const list = roles ?? [];
@@ -117,6 +124,7 @@ export default function Messages() {
   const { params, query } = useRouter();
   const { session } = useSession();
   const myId = session.user?.id ?? null;
+  const isFacultyViewer = session.signedIn && session.role === "Faculty";
 
   const compose = params.id === "new";
   const convId =
@@ -135,7 +143,6 @@ export default function Messages() {
   const presetBody = query.get("body") ?? "";
   const openMaterialParam = query.get("openMaterial");
 
-  // Support ?openMaterial=<id> deep-link if linked alongside recipientId
   useEffect(() => {
     if (openMaterialParam && presetRecipientId != null) {
       window.location.hash = `#/faculty/${presetRecipientId}?openMaterial=${encodeURIComponent(
@@ -144,31 +151,69 @@ export default function Messages() {
     }
   }, [openMaterialParam, presetRecipientId]);
 
+  const [inboxFilter, setInboxFilter] = useState<InboxFilter>("ALL");
+  const [allConvBaseline, setAllConvBaseline] = useState<ConversationDto[]>([]);
   const [convList, setConvList] = useState<ConversationDto[]>([]);
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState("");
   const [totalUnread, setTotalUnread] = useState(0);
 
+  // Reset faculty-only filter if account switches away from Faculty
+  useEffect(() => {
+    if (!isFacultyViewer && inboxFilter !== "ALL") {
+      setInboxFilter("ALL");
+    }
+  }, [isFacultyViewer, inboxFilter]);
+
   const loadList = useCallback(async () => {
     setListLoading(true);
     setListError("");
     try {
-      const data = await messagesList({ page: 0, size: 50 });
-      setConvList(data.content);
-      setTotalUnread(data.content.reduce((s, c) => s + (c.unreadCount ?? 0), 0));
+      const effectiveFilter: InboxFilter = isFacultyViewer ? inboxFilter : "ALL";
+      if (effectiveFilter === "ALL") {
+        const data = await messagesList({ page: 0, size: 50 });
+        setAllConvBaseline(data.content);
+        setConvList(data.content);
+        setTotalUnread(data.content.reduce((s, c) => s + (c.unreadCount ?? 0), 0));
+      } else {
+        const [baseline, filtered] = await Promise.all([
+          messagesList({ page: 0, size: 50, filter: "ALL" }),
+          messagesList({ page: 0, size: 50, filter: effectiveFilter }),
+        ]);
+        setAllConvBaseline(baseline.content);
+        setConvList(filtered.content);
+        setTotalUnread(baseline.content.reduce((s, c) => s + (c.unreadCount ?? 0), 0));
+      }
     } catch (e) {
       setListError(e instanceof ApiError ? e.message : "Failed to load inbox.");
     } finally {
       setListLoading(false);
     }
-  }, []);
+  }, [isFacultyViewer, inboxFilter]);
 
   useEffect(() => {
-    loadList();
+    void loadList();
   }, [loadList]);
 
+  const priorityCount = useMemo(
+    () =>
+      isFacultyViewer
+        ? allConvBaseline.filter((c) => c.facultyPriority?.priorityQualified === true).length
+        : 0,
+    [isFacultyViewer, allConvBaseline]
+  );
+
+  const unreadThreadCount = useMemo(
+    () => allConvBaseline.filter((c) => (c.unreadCount ?? 0) > 0).length,
+    [allConvBaseline]
+  );
+
   const activeConv =
-    convId != null ? convList.find((c) => c.id === convId) ?? null : null;
+    convId != null
+      ? convList.find((c) => c.id === convId) ??
+        allConvBaseline.find((c) => c.id === convId) ??
+        null
+      : null;
 
   return (
     <main className="min-h-[100dvh]">
@@ -176,39 +221,83 @@ export default function Messages() {
         index="Inbox"
         kicker="Direct Correspondence"
         title="Messages"
-        lede="Direct conversations with faculty, universities, grantmakers, and research collaborators."
+        lede={
+          isFacultyViewer
+            ? "Direct academic correspondence. Candidates who verified required paper reviews and completed a scored Viva are prioritized exclusively in your inbox."
+            : "Direct conversations with faculty supervisors, universities, grantmakers, and research collaborators."
+        }
         meta={totalUnread > 0 ? `${totalUnread} unread` : "All caught up"}
       />
 
       <section className="max-w-[1280px] mx-auto px-5 sm:px-8 pb-28">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Pane: Inbox List (Master-Detail: hidden on <1024px when viewing a thread or composing!) */}
+          {/* Left Pane: Inbox List */}
           <aside className={`${isDetailMode ? "hidden lg:block" : "block"} lg:col-span-4`}>
             <BezelCard innerClassName="p-0 overflow-hidden">
-              <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[var(--rule)]">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base font-semibold text-[var(--ink)]">Inbox</h2>
-                  {totalUnread > 0 && (
-                    <span
-                      className="rounded-full px-2 py-0.5 font-mono text-xs font-semibold tabular-nums"
-                      style={{
-                        background: "color-mix(in srgb, var(--oxford) 12%, transparent)",
-                        color: "var(--oxford)",
-                      }}
-                    >
-                      {totalUnread}
-                    </span>
-                  )}
+              <div className="px-4 sm:px-5 py-4 border-b border-[var(--rule)] space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-base font-semibold text-[var(--ink)]">Inbox</h2>
+                    {totalUnread > 0 && (
+                      <span
+                        className="rounded-full px-2 py-0.5 font-mono text-xs font-semibold tabular-nums"
+                        style={{
+                          background: "color-mix(in srgb, var(--oxford) 12%, transparent)",
+                          color: "var(--oxford)",
+                        }}
+                      >
+                        {totalUnread}
+                      </span>
+                    )}
+                  </div>
+
+                  <a
+                    href="#/messages/new"
+                    className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-95 transition-all duration-300 active:scale-[0.98] whitespace-nowrap"
+                    style={{ background: "var(--cta-gradient)" }}
+                  >
+                    <PenSquare className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    New message
+                  </a>
                 </div>
 
-                <a
-                  href="#/messages/new"
-                  className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-95 transition-all duration-300 active:scale-[0.98] whitespace-nowrap"
-                  style={{ background: "var(--cta-gradient)" }}
-                >
-                  <PenSquare className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  New message
-                </a>
+                {/* Faculty-Only Inbox Segmented Filter Bar */}
+                {isFacultyViewer && (
+                  <div
+                    role="tablist"
+                    aria-label="Filter faculty inbox"
+                    className="grid grid-cols-3 gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1"
+                  >
+                    {(
+                      [
+                        { k: "ALL" as const, label: "All", count: allConvBaseline.length },
+                        { k: "PRIORITY" as const, label: "Priority Prep", count: priorityCount },
+                        { k: "UNREAD" as const, label: "Unread", count: unreadThreadCount },
+                      ] as const
+                    ).map((tab) => {
+                      const active = inboxFilter === tab.k;
+                      return (
+                        <button
+                          key={tab.k}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setInboxFilter(tab.k)}
+                          className={`inline-flex items-center justify-center gap-1 rounded-full px-2 py-1.5 text-[11.5px] font-semibold whitespace-nowrap transition-all ${
+                            active
+                              ? "bg-[var(--paper-elevated)] text-[var(--ink)] shadow-2xs ring-1 ring-[var(--rule-strong)]"
+                              : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                          }`}
+                        >
+                          <span className="truncate">{tab.label}</span>
+                          <span className="font-mono text-[10.5px] text-[var(--oxford)] tabular-nums">
+                            {tab.count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {listLoading && <InboxSkeleton />}
@@ -232,14 +321,30 @@ export default function Messages() {
                   >
                     <MessageSquare className="h-5 w-5" strokeWidth={1.75} />
                   </div>
-                  <div className="text-sm font-semibold text-[var(--ink)]">No messages yet</div>
+                  <div className="text-sm font-semibold text-[var(--ink)]">
+                    {inboxFilter === "PRIORITY"
+                      ? "No priority-verified inquiries yet"
+                      : inboxFilter === "UNREAD"
+                      ? "No unread conversations"
+                      : "No messages yet"}
+                  </div>
                   <p className="text-xs text-[var(--ink-soft)]">
-                    Start a conversation with a professor, advisor, grant officer, or collaborator.
+                    {inboxFilter === "PRIORITY"
+                      ? "Candidates appear here after completing both verified DOI paper reviews and a scored Viva for your lab."
+                      : inboxFilter === "UNREAD"
+                      ? "Switch back to All to inspect earlier threads."
+                      : "Start a conversation with a professor, advisor, grant officer, or collaborator."}
                   </p>
                   <div className="pt-1">
-                    <PillLink href="#/messages/new" variant="ghost">
-                      Write your first message
-                    </PillLink>
+                    {inboxFilter !== "ALL" ? (
+                      <PillButton variant="ghost" onClick={() => setInboxFilter("ALL")}>
+                        Show all threads
+                      </PillButton>
+                    ) : (
+                      <PillLink href="#/messages/new" variant="ghost">
+                        Write your first message
+                      </PillLink>
+                    )}
                   </div>
                 </div>
               )}
@@ -251,7 +356,11 @@ export default function Messages() {
                     const party = resolveOtherParty(c, myId);
                     const roleLabel = resolveRoleLabel(party?.roles);
                     const hasUnread = (c.unreadCount ?? 0) > 0;
-                    const readinessScore = c.candidateReadiness?.bestInterviewScore;
+                    const priority =
+                      isFacultyViewer && c.facultyPriority?.priorityQualified === true
+                        ? c.facultyPriority
+                        : null;
+                    const matchedNeeds = priority?.matchedFacultyNeeds?.slice(0, 3) ?? [];
 
                     return (
                       <li key={c.id}>
@@ -266,6 +375,12 @@ export default function Messages() {
                                     "color-mix(in srgb, var(--oxford) 8%, var(--paper-raised))",
                                   boxShadow: "inset 3px 0 0 var(--oxford)",
                                 }
+                              : priority
+                              ? {
+                                  background:
+                                    "color-mix(in srgb, var(--moss) 5%, var(--paper-raised))",
+                                  boxShadow: "inset 3px 0 0 var(--moss)",
+                                }
                               : undefined
                           }
                         >
@@ -273,18 +388,22 @@ export default function Messages() {
                             aria-hidden="true"
                             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-mono text-xs font-bold"
                             style={{
-                              background:
-                                roleLabel === "Faculty"
-                                  ? "color-mix(in srgb, var(--oxford) 12%, var(--paper))"
-                                  : "var(--paper-deep)",
-                              color:
-                                roleLabel === "Faculty" ? "var(--oxford)" : "var(--ink-soft)",
+                              background: priority
+                                ? "color-mix(in srgb, var(--moss) 14%, var(--paper))"
+                                : roleLabel === "Faculty"
+                                ? "color-mix(in srgb, var(--oxford) 12%, var(--paper))"
+                                : "var(--paper-deep)",
+                              color: priority
+                                ? "var(--moss)"
+                                : roleLabel === "Faculty"
+                                ? "var(--oxford)"
+                                : "var(--ink-soft)",
                             }}
                           >
                             {getAcademicInitials(party?.fullName)}
                           </div>
 
-                          <div className="min-w-0 flex-1 space-y-1">
+                          <div className="min-w-0 flex-1 space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-1.5 min-w-0">
                                 <span className="truncate text-sm font-semibold text-[var(--ink)]">
@@ -301,6 +420,38 @@ export default function Messages() {
                               )}
                             </div>
 
+                            {/* Faculty-Private Priority Badge on Conversation Row */}
+                            {priority && (
+                              <div className="space-y-1">
+                                <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--moss)_32%,var(--rule))] bg-[color-mix(in_srgb,var(--moss)_11%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--moss)]">
+                                  <ShieldCheck
+                                    className="h-3 w-3 shrink-0"
+                                    strokeWidth={1.85}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="truncate">
+                                    {priority.badgeLabel ||
+                                      `Priority · Verified Reviews + Viva (${
+                                        priority.vivaScore ?? priority.priorityScore
+                                      }/100)`}
+                                  </span>
+                                </span>
+
+                                {matchedNeeds.length > 0 && (
+                                  <div className="flex flex-wrap gap-1">
+                                    {matchedNeeds.map((need) => (
+                                      <span
+                                        key={need}
+                                        className="rounded-full bg-[var(--paper-deep)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-soft)]"
+                                      >
+                                        {need}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
                             <div className="truncate text-sm font-medium text-[var(--ink)]">
                               {c.subject ?? "(No subject)"}
                             </div>
@@ -311,29 +462,18 @@ export default function Messages() {
                               </p>
                             )}
 
-                            {(hasUnread || readinessScore != null) && (
+                            {hasUnread && (
                               <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                                {hasUnread && (
-                                  <span
-                                    className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums"
-                                    style={{
-                                      background:
-                                        "color-mix(in srgb, var(--oxford) 12%, transparent)",
-                                      color: "var(--oxford)",
-                                    }}
-                                  >
-                                    <span
-                                      aria-hidden="true"
-                                      className="h-1.5 w-1.5 rounded-full bg-[var(--oxford)]"
-                                    />
-                                    {c.unreadCount} unread
-                                  </span>
-                                )}
-                                {readinessScore != null && (
-                                  <span className="rounded-full bg-[color-mix(in_srgb,var(--moss)_11%,transparent)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--moss)] tabular-nums">
-                                    AI {readinessScore}/100
-                                  </span>
-                                )}
+                                <span
+                                  className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums"
+                                  style={{
+                                    background:
+                                      "color-mix(in srgb, var(--oxford) 12%, transparent)",
+                                    color: "var(--oxford)",
+                                  }}
+                                >
+                                  {c.unreadCount} unread
+                                </span>
                               </div>
                             )}
                           </div>
@@ -346,9 +486,8 @@ export default function Messages() {
             </BezelCard>
           </aside>
 
-          {/* Right Pane: Active Thread or Compose (Hidden on <1024px when in Inbox list mode!) */}
+          {/* Right Pane: Active Thread or Compose */}
           <div className={`${!isDetailMode ? "hidden lg:block" : "block"} lg:col-span-8`}>
-            {/* Sticky Mobile Master-Detail Back Bar (<1024px) */}
             {isDetailMode && (
               <div className="sticky top-[76px] z-20 mb-3 flex items-center justify-between gap-3 rounded-2xl border border-[var(--rule-strong)] bg-[var(--paper-raised)]/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
                 <a
@@ -422,72 +561,187 @@ export default function Messages() {
   );
 }
 
-// ─── Conversation Viewer ──────────────────────────────────────────────────────
+// ─── Private Faculty Evaluation Banner + Embedded Agent 1B ───────────────────
 
-function CandidateReadinessBanner({ readiness }: { readiness: CandidateReadinessDto }) {
-  const [briefOpen, setBriefOpen] = useState(false);
-  const gateComplete =
-    readiness.dmUnlocked || readiness.gateReadCount >= readiness.gateRequiredCount;
+function PrivateFacultyEvaluationBanner({
+  priority,
+  convId,
+  onInsertReply,
+}: {
+  priority: FacultyInboxPriorityDto;
+  convId: number;
+  onInsertReply: (draftText: string) => void;
+}) {
+  const { refreshSubscription } = useSubscription();
+  const toast = useToast();
+  const [copilot, setCopilot] = useState<CorrespondenceCopilotResponse | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleRunCopilot = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await aiCorrespondenceCopilot({
+        mode: "FACULTY_FIT_SUMMARY",
+        conversationId: convId,
+      });
+      setCopilot(res);
+      if (res.draftedMessage) {
+        onInsertReply(res.draftedMessage);
+      }
+      void refreshSubscription();
+      toast("Candidate fit summarized and reply draft prepared.", "ok");
+    } catch (e) {
+      toast(
+        e instanceof ApiError ? e.message : "Could not summarize candidate fit.",
+        "err"
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
-    <div className="border-b border-[var(--rule)] bg-[color-mix(in_srgb,var(--oxford)_5%,var(--paper-deep))] px-5 sm:px-6 py-3.5 space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold text-[var(--ink)]">
-            Candidate preparation dossier:
-          </span>
-
-          <span
-            className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums"
-            style={
-              gateComplete
-                ? {
-                    background: "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
-                    color: "var(--moss)",
-                  }
-                : {
-                    background: "var(--paper-raised)",
-                    color: "var(--ink-soft)",
-                  }
-            }
-          >
-            <BookOpen className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-            {readiness.gateReadCount}/{readiness.gateRequiredCount} Required Readings
-          </span>
-
-          {readiness.bestInterviewScore != null && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
-              <Award className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-              AI Interview: {readiness.bestInterviewScore}/100
+    <div className="border-b border-[var(--rule)] bg-[color-mix(in_srgb,var(--moss)_6%,var(--paper-deep))] px-5 sm:px-6 py-4 space-y-3.5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--moss)_34%,var(--rule))] bg-[color-mix(in_srgb,var(--moss)_12%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--moss)]">
+              <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.85} aria-hidden="true" />
+              <span>
+                {priority.badgeLabel ||
+                  `Priority · Verified Reviews + Viva (${
+                    priority.vivaScore ?? priority.priorityScore
+                  }/100)`}
+              </span>
             </span>
-          )}
+
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--oxford)]">
+              <Lock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+              <span>Visible only to you</span>
+            </span>
+          </div>
+
+          <div className="text-xs font-semibold text-[var(--ink)]">
+            Private Faculty Evaluation Dossier
+          </div>
         </div>
 
-        {readiness.readinessBrief && (
-          <button
-            type="button"
-            onClick={() => setBriefOpen((v) => !v)}
-            aria-expanded={briefOpen}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--oxford)] hover:underline"
-          >
-            <span>{briefOpen ? "Hide readiness brief" : "View readiness brief"}</span>
-            <ChevronDown
-              className={`h-3.5 w-3.5 transition-transform ${briefOpen ? "rotate-180" : ""}`}
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-          </button>
-        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void handleRunCopilot()}
+          className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--oxford)_34%,var(--rule))] bg-[var(--paper-raised)] px-3.5 py-1.5 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)] disabled:opacity-60 transition-colors"
+        >
+          <FileCheck2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+          <span>
+            {busy ? "Summarizing fit..." : "Summarize Candidate Fit & Draft Reply"}
+          </span>
+        </button>
       </div>
 
-      {briefOpen && readiness.readinessBrief && (
-        <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] p-3.5 text-xs leading-relaxed text-[var(--ink)] whitespace-pre-line">
-          {readiness.readinessBrief}
+      {/* Verified Reviews + Reflection Count + Viva Rubric Scores */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-6 font-mono text-xs tabular-nums">
+        <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-2">
+          <div className="font-sans text-[10.5px] text-[var(--ink-faint)]">Verified Reviews</div>
+          <div className="mt-0.5 font-semibold text-[var(--moss)]">
+            {priority.gateReadCount}/{priority.gateRequiredCount}
+          </div>
+        </div>
+        <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-2">
+          <div className="font-sans text-[10.5px] text-[var(--ink-faint)]">Reflections</div>
+          <div className="mt-0.5 font-semibold text-[var(--ink)]">
+            {priority.reflectionCount}
+          </div>
+        </div>
+        <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-2">
+          <div className="font-sans text-[10.5px] text-[var(--ink-faint)]">Viva Score</div>
+          <div className="mt-0.5 font-semibold text-[var(--oxford)]">
+            {priority.vivaScore ?? 0}/100
+          </div>
+        </div>
+        <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-2">
+          <div className="font-sans text-[10.5px] text-[var(--ink-faint)]">Literature</div>
+          <div className="mt-0.5 font-semibold text-[var(--ink)]">
+            {priority.literatureScore ?? 0}/100
+          </div>
+        </div>
+        <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-2">
+          <div className="font-sans text-[10.5px] text-[var(--ink-faint)]">Technical</div>
+          <div className="mt-0.5 font-semibold text-[var(--ink)]">
+            {priority.technicalScore ?? 0}/100
+          </div>
+        </div>
+        <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-2">
+          <div className="font-sans text-[10.5px] text-[var(--ink-faint)]">Alignment</div>
+          <div className="mt-0.5 font-semibold text-[var(--ink)]">
+            {priority.alignmentScore ?? 0}/100
+          </div>
+        </div>
+      </div>
+
+      {priority.matchedFacultyNeeds && priority.matchedFacultyNeeds.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-semibold text-[var(--ink-soft)]">
+            Matched lab needs:
+          </span>
+          {priority.matchedFacultyNeeds.map((need) => (
+            <span
+              key={need}
+              className="rounded-full border border-[color-mix(in_srgb,var(--oxford)_26%,var(--rule))] bg-[var(--paper-raised)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--oxford)]"
+            >
+              {need}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {priority.taskCompletionSummary && (
+        <p className="text-xs leading-relaxed text-[var(--ink-soft)]">
+          {priority.taskCompletionSummary}
+        </p>
+      )}
+
+      {/* Embedded Agent 1B Output Panel */}
+      {copilot && (
+        <div className="rounded-2xl border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[var(--paper-raised)] p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[var(--oxford)]">
+              {copilot.headlineSummary}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                onInsertReply(copilot.draftedMessage);
+                toast("Inserted tailored reply into composer.", "ok");
+              }}
+              className="rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3 py-1 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
+            >
+              Insert reply draft
+            </button>
+          </div>
+
+          {copilot.talkingPoints.length > 0 && (
+            <ul className="space-y-1 text-xs text-[var(--ink-soft)]">
+              {copilot.talkingPoints.map((pt, idx) => (
+                <li key={idx} className="flex items-start gap-2">
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--oxford)]" />
+                  <span>{pt}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="rounded-xl bg-[var(--paper)] p-3 text-xs leading-relaxed text-[var(--ink)] whitespace-pre-line ring-1 ring-[var(--rule)]">
+            {copilot.draftedMessage}
+          </div>
         </div>
       )}
     </div>
   );
 }
+
+// ─── Conversation Viewer ──────────────────────────────────────────────────────
 
 function ConversationView({
   convId,
@@ -515,7 +769,6 @@ function ConversationView({
     try {
       const d = await messagesGet(convId);
       setDetail(d);
-      // Immediately sync inbox unread count + notify NavBar badge listener
       onRefresh();
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     } catch (e) {
@@ -526,7 +779,7 @@ function ConversationView({
   }, [convId, onRefresh]);
 
   useEffect(() => {
-    loadDetail();
+    void loadDetail();
   }, [loadDetail]);
 
   useEffect(() => {
@@ -573,12 +826,14 @@ function ConversationView({
   const otherParty = resolveOtherParty(detail, myId) ?? resolveOtherParty(convMeta, myId);
   const roleLabel = resolveRoleLabel(otherParty?.roles);
   const openedAt = messages[0]?.sentAt;
-  const candidateReadiness = detail.candidateReadiness ?? convMeta?.candidateReadiness ?? null;
-  const showReadinessBanner =
-    candidateReadiness != null &&
-    (session.role === "Faculty" ||
-      session.role === "Admin" ||
-      otherParty?.roles?.includes("LEARNER"));
+
+  // STRICT FACULTY-ONLY GUARD: never render priority/evaluation banner unless viewer is Faculty AND priorityQualified === true
+  const facultyPriority =
+    session.signedIn &&
+    session.role === "Faculty" &&
+    detail.facultyPriority?.priorityQualified === true
+      ? detail.facultyPriority
+      : null;
 
   return (
     <div className="flex flex-col flex-1 min-h-[62vh]">
@@ -635,9 +890,13 @@ function ConversationView({
         )}
       </header>
 
-      {/* PI-side Candidate Readiness Banner */}
-      {showReadinessBanner && candidateReadiness && (
-        <CandidateReadinessBanner readiness={candidateReadiness} />
+      {/* Private Faculty Evaluation Banner (Strictly Faculty-Only & Priority-Qualified Only) */}
+      {facultyPriority && (
+        <PrivateFacultyEvaluationBanner
+          priority={facultyPriority}
+          convId={convId}
+          onInsertReply={(draftText) => setBody(draftText)}
+        />
       )}
 
       {/* Message Stream */}
@@ -653,7 +912,9 @@ function ConversationView({
 
         {messages.map((m) => {
           const fromMe = m.sender?.id === myId;
-          const senderName = fromMe ? "You" : m.sender?.fullName ?? otherParty?.fullName ?? "Scholar";
+          const senderName = fromMe
+            ? "You"
+            : m.sender?.fullName ?? otherParty?.fullName ?? "Scholar";
           return (
             <div
               key={m.id}
@@ -692,7 +953,7 @@ function ConversationView({
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
-                handleReply();
+                void handleReply();
               }
             }}
             disabled={replying}
@@ -720,7 +981,7 @@ function ConversationView({
   );
 }
 
-// ─── Compose ──────────────────────────────────────────────────────────────────
+// ─── Compose (with CANDIDATE_OUTREACH Grounded Inquiry Copilot) ───────────────
 
 interface StoredComposeDraft {
   to?: string;
@@ -755,9 +1016,9 @@ function Compose({
   onSent: () => void;
 }) {
   const { session } = useSession();
+  const { refreshSubscription } = useSubscription();
   const toast = useToast();
 
-  // Restore localStorage draft on mount when URL presets do not override
   const initialDraft = useMemo(() => readStoredComposeDraft(), []);
   const hasUrlPresets = Boolean(
     presetRecipientId != null || presetEmail || presetSubject || presetBody
@@ -770,11 +1031,19 @@ function Compose({
   const [proactiveGate, setProactiveGate] = useState<GateStatusDto | null>(null);
   const [completedInterviews, setCompletedInterviews] = useState<InterviewSessionDto[]>([]);
   const [attachScorecard, setAttachScorecard] = useState(true);
+  const [outreachCopilot, setOutreachCopilot] = useState<CorrespondenceCopilotResponse | null>(
+    null
+  );
+  const [draftingOutreach, setDraftingOutreach] = useState(false);
+
   const [restoredDraft, setRestoredDraft] = useState<boolean>(
     Boolean(
       !hasUrlPresets &&
         initialDraft &&
-        (initialDraft.to || initialDraft.subject || initialDraft.body || initialDraft.recipientId != null)
+        (initialDraft.to ||
+          initialDraft.subject ||
+          initialDraft.body ||
+          initialDraft.recipientId != null)
     )
   );
 
@@ -787,7 +1056,6 @@ function Compose({
   const [gateBlockedMessage, setGateBlockedMessage] = useState<string>("");
   const [sending, setSending] = useState(false);
 
-  // Sync if route query changes while on #/messages/new
   useEffect(() => {
     if (presetRecipientId != null || presetEmail || presetSubject || presetBody) {
       setRecipientId(presetRecipientId);
@@ -800,7 +1068,6 @@ function Compose({
     }
   }, [presetEmail, presetRecipientId, presetSubject, presetBody]);
 
-  // Resolve public recipient details when targeting by recipientId
   useEffect(() => {
     if (recipientId == null) {
       setRecipientProfile(null);
@@ -819,7 +1086,6 @@ function Compose({
     };
   }, [recipientId]);
 
-  // Exempt Faculty, Funder, Rep, and Admin from student prerequisite reading gate warnings
   const isRoleExempt =
     session.signedIn &&
     (session.role === "Admin" ||
@@ -827,7 +1093,6 @@ function Compose({
       session.role === "Funder" ||
       session.role === "Rep");
 
-  // Proactive prerequisite reading gate check + completed interviews lookup when targeting a faculty recipient
   useEffect(() => {
     if (recipientId == null || !session.signedIn) {
       setProactiveGate(null);
@@ -868,6 +1133,35 @@ function Compose({
   const showProactiveLock = Boolean(
     proactiveGate && !proactiveGate.dmUnlocked && !isRoleExempt
   );
+
+  const isFacultyRecipient = Boolean(
+    recipientId != null &&
+      (recipientProfile?.roles?.includes("FACULTY") || proactiveGate != null)
+  );
+
+  const handleDraftGroundedInquiry = async () => {
+    if (recipientId == null || draftingOutreach) return;
+    setDraftingOutreach(true);
+    try {
+      const res = await aiCorrespondenceCopilot({
+        mode: "CANDIDATE_OUTREACH",
+        facultyId: recipientId,
+        draftContext: v.body.trim() || undefined,
+      });
+      setOutreachCopilot(res);
+      setV((prev) => ({
+        ...prev,
+        subject: prev.subject.trim() || res.suggestedSubject || prev.subject,
+        body: prev.body.trim() || res.draftedMessage || prev.body,
+      }));
+      void refreshSubscription();
+      toast("Grounded inquiry drafted from your reviews.", "ok");
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Could not draft grounded inquiry.", "err");
+    } finally {
+      setDraftingOutreach(false);
+    }
+  };
 
   const saveDraft = () => {
     try {
@@ -971,22 +1265,74 @@ function Compose({
           </p>
         </div>
 
-        {restoredDraft && (
-          <div className="inline-flex items-center gap-2 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] px-3 py-1 text-xs text-[var(--ink-soft)]">
-            <span>Saved draft loaded</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {isFacultyRecipient && !showProactiveLock && (
             <button
               type="button"
-              onClick={clearDraft}
-              className="inline-flex items-center gap-1 font-semibold text-[var(--oxblood)] hover:underline"
+              disabled={draftingOutreach}
+              onClick={() => void handleDraftGroundedInquiry()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--oxford)_34%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_8%,var(--paper))] px-3.5 py-1.5 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)] disabled:opacity-60 transition-colors"
             >
-              <Trash2 className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-              Clear
+              <FileCheck2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>
+                {draftingOutreach
+                  ? "Drafting..."
+                  : "Draft Grounded Inquiry from My Reviews"}
+              </span>
             </button>
-          </div>
-        )}
+          )}
+
+          {restoredDraft && (
+            <div className="inline-flex items-center gap-2 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] px-3 py-1 text-xs text-[var(--ink-soft)]">
+              <span>Saved draft loaded</span>
+              <button
+                type="button"
+                onClick={clearDraft}
+                className="inline-flex items-center gap-1 font-semibold text-[var(--oxblood)] hover:underline"
+              >
+                <Trash2 className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                Clear
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Proactive Faculty Prerequisite Reading Gate Callout with ?openMaterial= deep-links */}
+      {outreachCopilot && (
+        <div className="rounded-2xl border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_6%,var(--paper))] p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[var(--oxford)]">
+              Correspondence Copilot · {outreachCopilot.headlineSummary}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setV((prev) => ({
+                  ...prev,
+                  subject: outreachCopilot.suggestedSubject || prev.subject,
+                  body: outreachCopilot.draftedMessage,
+                }));
+                toast("Inserted grounded draft into composer.", "ok");
+              }}
+              className="rounded-full bg-[var(--paper-raised)] px-3 py-1 text-xs font-semibold text-[var(--oxford)] ring-1 ring-[var(--rule-strong)] hover:ring-[var(--oxford)]"
+            >
+              Use drafted message
+            </button>
+          </div>
+          {outreachCopilot.talkingPoints.length > 0 && (
+            <ul className="space-y-1 text-xs text-[var(--ink-soft)]">
+              {outreachCopilot.talkingPoints.map((pt, idx) => (
+                <li key={idx} className="flex items-start gap-2">
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--oxford)]" />
+                  <span>{pt}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {/* Proactive Faculty Prerequisite Reading Gate Callout */}
       {showProactiveLock && proactiveGate && recipientId != null && (
         <div
           role="status"
@@ -1005,11 +1351,11 @@ function Compose({
             </span>
             <div className="min-w-0 flex-1 space-y-2">
               <h3 className="text-base font-semibold text-[var(--ink)]">
-                Complete required readings before messaging {proactiveGate.facultyName}
+                Verify required paper reviews before messaging {proactiveGate.facultyName}
               </h3>
               <p className="text-sm leading-relaxed text-[var(--ink-soft)]">
                 You have completed {proactiveGate.readCount} of {proactiveGate.requiredCount}{" "}
-                required {proactiveGate.requiredCount === 1 ? "reading" : "readings"}. Open any missing work directly in the reader below:
+                required {proactiveGate.requiredCount === 1 ? "reading" : "readings"}. Open any missing work directly below:
               </p>
 
               {proactiveGate.missingMaterials.length > 0 && (
@@ -1034,7 +1380,7 @@ function Compose({
                           </span>
                         </span>
                         <span className="inline-flex items-center gap-1 font-semibold text-[var(--oxford)] shrink-0">
-                          Read paper
+                          Verify review
                           <ArrowRight className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
                         </span>
                       </a>
@@ -1092,7 +1438,7 @@ function Compose({
         </div>
       )}
 
-      {/* Optional Readiness Scorecard Attachment when messaging a Faculty member */}
+      {/* Optional Readiness Scorecard Attachment */}
       {bestInterview && !showProactiveLock && (
         <label className="flex items-start gap-3 rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)] p-4 cursor-pointer">
           <input
@@ -1103,13 +1449,13 @@ function Compose({
           />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <Sparkles className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+              <Award className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
               <span className="text-xs font-semibold text-[var(--ink)]">
-                Attach Verified Readiness Scorecard ({bestInterview.overallScore ?? 0}/100)
+                Attach Verified Viva Scorecard ({bestInterview.overallScore ?? 0}/100)
               </span>
             </div>
             <p className="mt-0.5 text-xs text-[var(--ink-soft)]">
-              Displays your reading-gate completion and mock interview score in the professor&apos;s inbox.
+              Shares your verified paper review completion and Viva rubric privately with the professor.
             </p>
           </div>
         </label>

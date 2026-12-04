@@ -14,7 +14,7 @@ import {
   Newspaper,
   Pencil,
   Plus,
-  Sparkles,
+  ShieldCheck,
   Trash2,
   User,
   Users,
@@ -858,6 +858,10 @@ export default function Researcher() {
               <ul className="divide-y divide-[var(--rule)]">
                 {applicants.map((a) => {
                   const cr = a.candidateReadiness;
+                  const fp =
+                    session.role === "Faculty" && a.facultyPriority?.priorityQualified === true
+                      ? a.facultyPriority
+                      : null;
                   const briefOpen = Boolean(expandedBriefIds[a.id]);
                   const readingsDone = cr ? cr.dmUnlocked || cr.gateReadCount >= cr.gateRequiredCount : false;
 
@@ -868,17 +872,46 @@ export default function Researcher() {
                     >
                       <div className="min-w-0 flex-1 space-y-2">
                         <div>
-                          <button
-                            type="button"
-                            onClick={() => setApplicantDrawer(a)}
-                            className="text-left text-base font-semibold text-[var(--ink)] hover:text-[var(--oxford)]"
-                          >
-                            {a.requester?.fullName ?? `Applicant #${a.id}`}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setApplicantDrawer(a)}
+                              className="text-left text-base font-semibold text-[var(--ink)] hover:text-[var(--oxford)]"
+                            >
+                              {a.requester?.fullName ?? `Applicant #${a.id}`}
+                            </button>
+                            {fp && (
+                              <span className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--moss)_34%,var(--rule))] bg-[color-mix(in_srgb,var(--moss)_12%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--moss)]">
+                                <ShieldCheck className="h-3 w-3 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                                <span>
+                                  {fp.badgeLabel ||
+                                    `Priority · Verified Reviews + Viva (${
+                                      fp.vivaScore ?? fp.priorityScore
+                                    }/100)`}
+                                </span>
+                              </span>
+                            )}
+                          </div>
                           <div className="mt-0.5 text-xs text-[var(--ink-soft)]">
                             {a.project.title} · Submitted {safeDate(a.createdAt)}
                           </div>
                         </div>
+
+                        {fp && fp.matchedFacultyNeeds && fp.matchedFacultyNeeds.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-semibold text-[var(--ink-faint)]">
+                              Matched lab needs:
+                            </span>
+                            {fp.matchedFacultyNeeds.map((need) => (
+                              <span
+                                key={need}
+                                className="rounded-full border border-[color-mix(in_srgb,var(--oxford)_26%,var(--rule))] bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--oxford)]"
+                              >
+                                {need}
+                              </span>
+                            ))}
+                          </div>
+                        )}
 
                         {/* Candidate Preparation Dossier Badges */}
                         {cr && (
@@ -909,8 +942,8 @@ export default function Researcher() {
                                   color: "var(--oxford)",
                                 }}
                               >
-                                <Sparkles className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                                AI Interview: {cr.bestInterviewScore}/100
+                                <Award className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                                AI Viva: {cr.bestInterviewScore}/100
                               </span>
                             )}
 
@@ -1426,11 +1459,13 @@ export default function Researcher() {
                           <span className="truncate font-semibold text-[var(--ink)]">
                             {party?.fullName ?? "Member"}: {c.subject ?? "(No subject)"}
                           </span>
-                          {c.candidateReadiness?.bestInterviewScore != null && (
-                            <span className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_11%,transparent)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
-                              Interview {c.candidateReadiness.bestInterviewScore}/100
-                            </span>
-                          )}
+                          {session.role === "Faculty" &&
+                            c.facultyPriority?.priorityQualified === true && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--moss)_32%,var(--rule))] bg-[color-mix(in_srgb,var(--moss)_11%,var(--paper-raised))] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--moss)] tabular-nums">
+                                <ShieldCheck className="h-3 w-3 shrink-0" strokeWidth={1.85} />
+                                {c.facultyPriority.badgeLabel || "Priority"}
+                              </span>
+                            )}
                         </div>
                         {c.lastPreview && (
                           <div className="mt-0.5 truncate text-xs text-[var(--ink-soft)]">
@@ -1625,53 +1660,91 @@ export default function Researcher() {
             </dl>
           </DSection>
 
-          {applicantDrawer.candidateReadiness && (
+          {(applicantDrawer.candidateReadiness ||
+            (session.role === "Faculty" &&
+              applicantDrawer.facultyPriority?.priorityQualified === true)) && (
             <DSection title="Candidate preparation dossier" index="02">
               <div className="space-y-3 rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)] p-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--paper-raised)] px-3 py-1 font-mono text-xs font-semibold text-[var(--ink)] tabular-nums">
-                    <BookOpen className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
-                    {applicantDrawer.candidateReadiness.gateReadCount}/
-                    {applicantDrawer.candidateReadiness.gateRequiredCount} Required Readings
-                  </span>
-                  {applicantDrawer.candidateReadiness.bestInterviewScore != null && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-raised))] px-3 py-1 font-mono text-xs font-semibold text-[var(--oxford)] tabular-nums">
-                      <Award className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      AI Interview: {applicantDrawer.candidateReadiness.bestInterviewScore}/100
-                    </span>
+                {session.role === "Faculty" &&
+                  applicantDrawer.facultyPriority?.priorityQualified === true && (
+                    <div className="space-y-2 border-b border-[var(--rule)] pb-3">
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--moss)_34%,var(--rule))] bg-[color-mix(in_srgb,var(--moss)_12%,var(--paper-raised))] px-3 py-1 font-mono text-xs font-semibold text-[var(--moss)]">
+                        <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.85} />
+                        {applicantDrawer.facultyPriority.badgeLabel ||
+                          `Priority · Verified Reviews + Viva (${
+                            applicantDrawer.facultyPriority.vivaScore ??
+                            applicantDrawer.facultyPriority.priorityScore
+                          }/100)`}
+                      </span>
+                      {applicantDrawer.facultyPriority.matchedFacultyNeeds &&
+                        applicantDrawer.facultyPriority.matchedFacultyNeeds.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {applicantDrawer.facultyPriority.matchedFacultyNeeds.map((need) => (
+                              <span
+                                key={need}
+                                className="rounded-full bg-[var(--paper-raised)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--oxford)] ring-1 ring-[var(--rule)]"
+                              >
+                                {need}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      {applicantDrawer.facultyPriority.taskCompletionSummary && (
+                        <p className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                          {applicantDrawer.facultyPriority.taskCompletionSummary}
+                        </p>
+                      )}
+                    </div>
                   )}
-                </div>
 
-                {(applicantDrawer.candidateReadiness.literatureScore != null ||
-                  applicantDrawer.candidateReadiness.technicalScore != null ||
-                  applicantDrawer.candidateReadiness.alignmentScore != null) && (
-                  <div className="grid grid-cols-3 gap-2 pt-1 text-center font-mono text-xs tabular-nums">
-                    <div className="rounded-xl bg-[var(--paper-raised)] p-2">
-                      <div className="text-[10px] font-sans text-[var(--ink-faint)]">Literature</div>
-                      <div className="font-semibold text-[var(--ink)]">
-                        {applicantDrawer.candidateReadiness.literatureScore ?? 0}/100
-                      </div>
+                {applicantDrawer.candidateReadiness && (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--paper-raised)] px-3 py-1 font-mono text-xs font-semibold text-[var(--ink)] tabular-nums">
+                        <BookOpen className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+                        {applicantDrawer.candidateReadiness.gateReadCount}/
+                        {applicantDrawer.candidateReadiness.gateRequiredCount} Required Readings
+                      </span>
+                      {applicantDrawer.candidateReadiness.bestInterviewScore != null && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-raised))] px-3 py-1 font-mono text-xs font-semibold text-[var(--oxford)] tabular-nums">
+                          <Award className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          AI Viva: {applicantDrawer.candidateReadiness.bestInterviewScore}/100
+                        </span>
+                      )}
                     </div>
-                    <div className="rounded-xl bg-[var(--paper-raised)] p-2">
-                      <div className="text-[10px] font-sans text-[var(--ink-faint)]">Technical</div>
-                      <div className="font-semibold text-[var(--ink)]">
-                        {applicantDrawer.candidateReadiness.technicalScore ?? 0}/100
-                      </div>
-                    </div>
-                    <div className="rounded-xl bg-[var(--paper-raised)] p-2">
-                      <div className="text-[10px] font-sans text-[var(--ink-faint)]">Alignment</div>
-                      <div className="font-semibold text-[var(--ink)]">
-                        {applicantDrawer.candidateReadiness.alignmentScore ?? 0}/100
-                      </div>
-                    </div>
-                  </div>
-                )}
 
-                {applicantDrawer.candidateReadiness.readinessBrief && (
-                  <div className="rounded-xl bg-[var(--paper-raised)] p-3.5 text-xs leading-relaxed text-[var(--ink)] whitespace-pre-line">
-                    <div className="mb-1 font-semibold text-[var(--oxford)]">Readiness Brief</div>
-                    {applicantDrawer.candidateReadiness.readinessBrief}
-                  </div>
+                    {(applicantDrawer.candidateReadiness.literatureScore != null ||
+                      applicantDrawer.candidateReadiness.technicalScore != null ||
+                      applicantDrawer.candidateReadiness.alignmentScore != null) && (
+                      <div className="grid grid-cols-3 gap-2 pt-1 text-center font-mono text-xs tabular-nums">
+                        <div className="rounded-xl bg-[var(--paper-raised)] p-2">
+                          <div className="text-[10px] font-sans text-[var(--ink-faint)]">Literature</div>
+                          <div className="font-semibold text-[var(--ink)]">
+                            {applicantDrawer.candidateReadiness.literatureScore ?? 0}/100
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-[var(--paper-raised)] p-2">
+                          <div className="text-[10px] font-sans text-[var(--ink-faint)]">Technical</div>
+                          <div className="font-semibold text-[var(--ink)]">
+                            {applicantDrawer.candidateReadiness.technicalScore ?? 0}/100
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-[var(--paper-raised)] p-2">
+                          <div className="text-[10px] font-sans text-[var(--ink-faint)]">Alignment</div>
+                          <div className="font-semibold text-[var(--ink)]">
+                            {applicantDrawer.candidateReadiness.alignmentScore ?? 0}/100
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {applicantDrawer.candidateReadiness.readinessBrief && (
+                      <div className="rounded-xl bg-[var(--paper-raised)] p-3.5 text-xs leading-relaxed text-[var(--ink)] whitespace-pre-line">
+                        <div className="mb-1 font-semibold text-[var(--oxford)]">Readiness Brief</div>
+                        {applicantDrawer.candidateReadiness.readinessBrief}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </DSection>

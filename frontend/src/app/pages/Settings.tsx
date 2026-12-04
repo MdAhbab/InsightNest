@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ArrowRight,
+  Award,
   Bell,
   CheckCircle2,
   Download,
@@ -14,6 +15,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { useSession, type Role } from "../providers/SessionProvider";
+import { useSubscription } from "../providers/SubscriptionProvider";
 import { useTheme, type ThemeMode } from "../providers/ThemeProvider";
 import { useToast } from "../components/Toast";
 import { useRouter } from "../router";
@@ -270,9 +272,12 @@ function triggerBlobDownload(filename: string, content: string, mime: string) {
 
 export default function Settings() {
   const { session, refreshSession, logout } = useSession();
+  const { subscription, isPro, activatePro, cancelPro } = useSubscription();
   const { theme, themeMode, setThemeMode } = useTheme();
   const { query } = useRouter();
   const toast = useToast();
+
+  const [subBusy, setSubBusy] = useState(false);
 
   const [active, setActive] = useState<SectionKey>(() => resolveSectionParam(query.get("s")));
   const [loading, setLoading] = useState(true);
@@ -804,6 +809,116 @@ export default function Settings() {
           )}
 
           {active === "profile" && (
+            <>
+              <BezelCard innerClassName="p-5 sm:p-6">
+                <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">
+                        <Award className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.8} aria-hidden="true" />
+                        <span>Subscription &amp; Scholarly Perks</span>
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold ${
+                          isPro
+                            ? "bg-[color-mix(in_srgb,var(--moss)_12%,var(--paper-raised))] text-[var(--moss)]"
+                            : "bg-[var(--paper-deep)] text-[var(--oxford)]"
+                        }`}
+                      >
+                        {isPro ? "Researcher Pro" : "Free Scholar"}
+                      </span>
+                      {subscription.pppEligible && (
+                        <span className="rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--ink-soft)]">
+                          {isPro && subscription.billingCycle === "PPP_SCHOLAR"
+                            ? "Regional PPP · $3.50/mo"
+                            : "Regional PPP ($3.50/mo) eligible"}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                      AI workflow credits:{" "}
+                      <strong className="font-mono text-[var(--ink)] tabular-nums">
+                        {isPro || subscription.unlimitedAi
+                          ? "Unlimited"
+                          : `${subscription.aiCreditsRemaining ?? 5} / ${
+                              subscription.aiCreditsLimit ?? 5
+                            } remaining`}
+                      </strong>{" "}
+                      · {isPro
+                        ? "Unlimited Viva rehearsals, ML What-If Simulator, and Reviewer Rebuttal Matrix active."
+                        : "Upgrade to unlock unlimited Viva rehearsals, ML What-If Readiness simulation, and Rebuttal Matrices."}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <PillLink href="#/pricing" variant="ghost" className="!px-3.5 !py-1.5 !text-xs">
+                      Compare plans
+                    </PillLink>
+                    {isPro ? (
+                      <PillButton
+                        variant="ghost"
+                        withIcon={false}
+                        disabled={subBusy}
+                        onClick={async () => {
+                          setSubBusy(true);
+                          try {
+                            await cancelPro();
+                            toast("Switched back to Free Scholar.", "info");
+                          } catch (err) {
+                            toast(
+                              err instanceof ApiError
+                                ? err.message
+                                : "Could not cancel Researcher Pro.",
+                              "err"
+                            );
+                          } finally {
+                            setSubBusy(false);
+                          }
+                        }}
+                        className="!px-3.5 !py-1.5 !text-xs"
+                      >
+                        {subBusy ? "Switching..." : "Switch to Free Scholar"}
+                      </PillButton>
+                    ) : (
+                      <PillButton
+                        variant="accent"
+                        withIcon={false}
+                        disabled={subBusy}
+                        onClick={async () => {
+                          setSubBusy(true);
+                          try {
+                            const cycle = subscription.pppEligible ? "PPP_SCHOLAR" : "MONTHLY";
+                            await activatePro(cycle);
+                            toast(
+                              cycle === "PPP_SCHOLAR"
+                                ? "Researcher Pro activated at $3.50/mo Regional PPP."
+                                : "Researcher Pro activated.",
+                              "ok"
+                            );
+                          } catch (err) {
+                            toast(
+                              err instanceof ApiError
+                                ? err.message
+                                : "Could not activate Researcher Pro.",
+                              "err"
+                            );
+                          } finally {
+                            setSubBusy(false);
+                          }
+                        }}
+                        className="!px-3.5 !py-1.5 !text-xs"
+                      >
+                        {subBusy
+                          ? "Activating..."
+                          : subscription.pppEligible
+                          ? "Activate Pro ($3.50/mo PPP)"
+                          : "Activate Researcher Pro"}
+                      </PillButton>
+                    )}
+                  </div>
+                </div>
+              </BezelCard>
+
             <SettingsPanel
               title="Profile & Dossier"
               subtitle="Academic identity, institutional affiliation, and role-specific CV records displayed on your dossier."
@@ -1120,6 +1235,7 @@ export default function Settings() {
                 </div>
               )}
             </SettingsPanel>
+            </>
           )}
 
           {active === "identifiers" && (

@@ -1,10 +1,12 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { ArrowRight, Check, ChevronDown, Globe2, Sparkles, X } from "lucide-react";
+import { ArrowRight, Award, Check, ChevronDown, Globe2, ShieldCheck } from "lucide-react";
 import { BezelCard, PillButton, PillLink } from "../components/DesignPrimitives";
 import { useSession } from "../providers/SessionProvider";
-
-type BillingCycle = "monthly" | "annual";
+import { useSubscription } from "../providers/SubscriptionProvider";
+import { useToast } from "../components/Toast";
+import { ApiError } from "../api/client";
+import type { SubscriptionBillingCycle } from "../api/subscriptionApi";
 
 const FLUID_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
@@ -17,16 +19,16 @@ const FUNDING_PRESETS = [
 
 const PRICING_FAQ = [
   {
-    q: "Why is university, lab, and faculty discovery free?",
-    a: "Core discovery and recommendations run on InsightNest's deterministic classical IR engine with minimal serving cost. Keeping search free maximizes academic mobility for every scholar and laboratory.",
+    q: "Can Researcher Pro buy priority in a professor's inbox?",
+    a: "Never. Faculty Inbox Priority is 100% merit-earned by completing verified DOI paper reviews and a scored AI Viva for that specific professor. Subscriptions unlock unlimited rehearsals, ML What-If simulators, and manuscript rebuttal studios, never supervisor inbox placement.",
   },
   {
     q: "When does the 5% research funding platform fee apply, and is there F&A overhead?",
     a: "Researchers pay $0 upfront to list projects, itemized budgets, disclosure checklists, and lab reports, with 0% institutional F&A overhead charged by InsightNest. The 5% platform fee applies only when pledges are funded and released, with payment gateway processing handled separately.",
   },
   {
-    q: "How do student PPP pricing and institutional licenses work?",
-    a: "Verified students and early-career researchers in emerging ecosystems qualify for regional purchasing-power parity (PPP) pricing on Researcher Pro. Universities, faculties, foundations, and R&D sponsors scope annual portals directly with our institutional partnerships desk.",
+    q: "How do Regional Scholar PPP pricing and institutional licenses work?",
+    a: "Scholars affiliated with emerging research ecosystems (.ac.bd, .edu.bd, South Asia, LATAM, and Africa) automatically qualify for $3.50/mo Regional Scholar PPP pricing on Researcher Pro. Universities, faculties, foundations, and R&D sponsors scope annual portals directly with our institutional partnerships desk.",
   },
 ] as const;
 
@@ -43,16 +45,38 @@ function clampFunding(raw: number): number {
   return Math.min(100000, Math.max(500, Math.round(raw)));
 }
 
+function formatPriceDisplay(cycle: SubscriptionBillingCycle): string {
+  if (cycle === "PPP_SCHOLAR") return "$3.50";
+  if (cycle === "ANNUAL") return "$7";
+  return "$9";
+}
+
+function formatCycleLabel(cycle: SubscriptionBillingCycle): string {
+  if (cycle === "PPP_SCHOLAR") return "Regional Scholar PPP ($3.50/mo)";
+  if (cycle === "ANNUAL") return "Academic Year ($7/mo · $84/yr)";
+  return "Monthly ($9/mo)";
+}
+
 export default function Pricing() {
   const { session } = useSession();
+  const { subscription, isPro, activatePro, cancelPro } = useSubscription();
+  const toast = useToast();
   const reduceMotion = useReducedMotion();
 
-  const [billing, setBilling] = useState<BillingCycle>("monthly");
+  const [billing, setBilling] = useState<SubscriptionBillingCycle>("MONTHLY");
+  const [subBusy, setSubBusy] = useState(false);
   const [fundedAmount, setFundedAmount] = useState<number>(10000);
   const [draftAmount, setDraftAmount] = useState<string>("10000");
-  const [proModalOpen, setProModalOpen] = useState(false);
 
-  const proMonthlyPrice = billing === "monthly" ? 9 : 7;
+  // Auto-highlight Regional Scholar PPP ($3.50/mo) when pppEligible is true or active
+  useEffect(() => {
+    if (subscription.isPro && subscription.billingCycle) {
+      setBilling(subscription.billingCycle);
+    } else if (subscription.pppEligible) {
+      setBilling("PPP_SCHOLAR");
+    }
+  }, [subscription.isPro, subscription.billingCycle, subscription.pppEligible]);
+
   const platformFee = Math.round(fundedAmount * 0.05);
   const researcherPayout = fundedAmount - platformFee;
   const tranche1 = Math.round(researcherPayout * 0.35);
@@ -72,6 +96,48 @@ export default function Pricing() {
     setDraftAmount(String(clamped));
   };
 
+  const handleActivatePro = async (cycleToActivate: SubscriptionBillingCycle = billing) => {
+    if (!session.signedIn) {
+      window.location.hash = "#/login?next=%2Fpricing";
+      return;
+    }
+    if (subBusy) return;
+    setSubBusy(true);
+    try {
+      const updated = await activatePro(cycleToActivate);
+      toast(
+        `Researcher Pro activated (${formatCycleLabel(updated.billingCycle)}).`,
+        "ok"
+      );
+    } catch (e) {
+      toast(
+        e instanceof ApiError ? e.message : "Could not activate Researcher Pro.",
+        "err"
+      );
+    } finally {
+      setSubBusy(false);
+    }
+  };
+
+  const handleCancelPro = async () => {
+    if (!session.signedIn || subBusy) return;
+    setSubBusy(true);
+    try {
+      await cancelPro();
+      toast("Switched back to Free Scholar.", "info");
+    } catch (e) {
+      toast(
+        e instanceof ApiError ? e.message : "Could not update subscription plan.",
+        "err"
+      );
+    } finally {
+      setSubBusy(false);
+    }
+  };
+
+  const freeActive = session.signedIn && !isPro;
+  const proActive = session.signedIn && isPro;
+
   return (
     <main className="relative z-[1] min-h-[100dvh] pt-28 pb-28 sm:pt-32">
       <div className="mx-auto max-w-[1280px] px-5 sm:px-8">
@@ -87,51 +153,87 @@ export default function Pricing() {
               Transparent plans built for academic research
             </h1>
             <p className="mt-3 text-base leading-relaxed text-[var(--ink-soft)]">
-              University, lab, and faculty discovery stays free forever, Researcher Pro sustains live AI studio workflows, and grant campaigns pay a 5% fee with 0% F&amp;A overhead only when funded.
+              University, lab, and faculty discovery stays free forever, Researcher Pro powers unlimited AI Viva rehearsals, What-If simulators, and manuscript studios, and grant campaigns pay a 5% fee with 0% F&amp;A overhead only when funded.
             </p>
           </div>
 
           <div
             role="group"
             aria-label="Researcher Pro billing cycle"
-            className="grid w-full shrink-0 grid-cols-2 items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] p-1 sm:inline-flex sm:w-auto lg:self-auto"
+            className="flex flex-wrap items-center gap-1 rounded-2xl border border-[var(--rule)] bg-[var(--paper-deep)] p-1 sm:rounded-full"
           >
-            <button
-              type="button"
-              onClick={() => setBilling("monthly")}
-              aria-pressed={billing === "monthly"}
-              className={`rounded-full px-3.5 py-2 text-center text-xs font-semibold whitespace-nowrap transition-all sm:px-4 ${
-                billing === "monthly"
-                  ? "bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs ring-1 ring-[var(--rule-strong)]"
-                  : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
-              }`}
-            >
-              Monthly ($9/mo)
-            </button>
-            <button
-              type="button"
-              onClick={() => setBilling("annual")}
-              aria-pressed={billing === "annual"}
-              className={`rounded-full px-3.5 py-2 text-center text-xs font-semibold whitespace-nowrap transition-all sm:px-4 ${
-                billing === "annual"
-                  ? "bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs ring-1 ring-[var(--rule-strong)]"
-                  : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
-              }`}
-            >
-              Academic Year ($7/mo)
-            </button>
+            {(
+              [
+                { id: "MONTHLY" as const, label: "Monthly ($9/mo)" },
+                { id: "ANNUAL" as const, label: "Academic Year ($7/mo)" },
+                {
+                  id: "PPP_SCHOLAR" as const,
+                  label: subscription.pppEligible
+                    ? "Regional PPP ($3.50/mo · Eligible)"
+                    : "Regional PPP ($3.50/mo)",
+                },
+              ] as const
+            ).map((opt) => {
+              const active = billing === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setBilling(opt.id)}
+                  aria-pressed={active}
+                  className={`rounded-full px-3.5 py-2 text-center text-xs font-semibold whitespace-nowrap transition-all sm:px-4 ${
+                    active
+                      ? "bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs ring-1 ring-[var(--rule-strong)]"
+                      : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
         </motion.header>
+
+        {/* Regional Scholar PPP Banner when eligible */}
+        {subscription.pppEligible && (
+          <div className="mt-6 rounded-2xl border border-[color-mix(in_srgb,var(--moss)_32%,var(--rule))] bg-[color-mix(in_srgb,var(--moss)_9%,var(--paper-raised))] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm text-[var(--ink)]">
+              <Globe2 className="h-4 w-4 shrink-0 text-[var(--moss)]" strokeWidth={1.8} aria-hidden="true" />
+              <span>
+                <strong className="font-semibold text-[var(--moss)]">
+                  Regional Scholar PPP ($3.50/mo) Qualified:
+                </strong>{" "}
+                {subscription.pppReason ||
+                  "Your academic profile qualifies for emerging-ecosystem Purchasing-Power Parity pricing."}
+              </span>
+            </div>
+            {!proActive && (
+              <button
+                type="button"
+                disabled={subBusy}
+                onClick={() => void handleActivatePro("PPP_SCHOLAR")}
+                className="rounded-full bg-[var(--moss)] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-92 disabled:opacity-50 transition-opacity"
+              >
+                {subBusy ? "Activating..." : "Activate PPP ($3.50/mo)"}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Aligned 4-Column / 2x2 Double-Bezel Plan Grid */}
         <section
           aria-label="Subscription and funding tiers"
-          className="mt-10 grid grid-cols-1 items-stretch gap-5 md:grid-cols-2 xl:grid-cols-4"
+          className="mt-8 grid grid-cols-1 items-stretch gap-5 md:grid-cols-2 xl:grid-cols-4"
         >
           {/* Plan 1: Free Scholar */}
           <BezelCard innerClassName="flex flex-col p-6 sm:p-7 xl:p-6">
             <div className="flex min-h-[28px] items-center justify-between gap-2">
               <h2 className="text-lg font-bold tracking-tight text-[var(--ink)]">Free Scholar</h2>
+              {freeActive && (
+                <span className="shrink-0 rounded-full border border-[color-mix(in_srgb,var(--moss)_34%,var(--rule))] bg-[color-mix(in_srgb,var(--moss)_11%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--moss)]">
+                  Active Plan
+                </span>
+              )}
             </div>
 
             <p className="mt-2.5 text-sm leading-relaxed text-[var(--ink-soft)] md:min-h-[68px]">
@@ -145,19 +247,23 @@ export default function Pricing() {
                 </span>
                 <span className="text-xs font-medium text-[var(--ink-faint)]">/ forever</span>
               </div>
-              <p className="mt-2 text-xs font-medium text-[var(--ink-faint)]">
-                No credit card required
+              <p className="mt-2 font-mono text-xs font-medium text-[var(--ink-faint)] tabular-nums">
+                {freeActive
+                  ? `${subscription.aiCreditsRemaining ?? 5} / ${
+                      subscription.aiCreditsLimit ?? 5
+                    } monthly AI credits remaining`
+                  : "No credit card required · 5 monthly AI credits"}
               </p>
             </div>
 
             <ul className="mt-6 flex-1 space-y-3 text-sm text-[var(--ink-soft)]">
               {[
                 "Unlimited university, lab & faculty discovery",
-                "Personalized university & lab matches",
-                "Faculty reading gate & direct messages",
+                "Baseline Logistic Regression admission readiness",
+                "DOI paper review gate, Viva & direct messages",
+                "Merit-earned Faculty Priority Inbox eligibility",
                 "Academic blogs, follows & Q&A forums",
-                "Core journal & conference fit matcher",
-                "2 monthly AI interview & planner trials",
+                "5 monthly embedded AI workflow credits",
               ].map((item) => (
                 <li key={item} className="flex items-start gap-2.5">
                   <Check
@@ -171,13 +277,33 @@ export default function Pricing() {
             </ul>
 
             <div className="mt-8 pt-2">
-              <PillLink
-                href={session.signedIn ? "#/explore" : "#/register"}
-                variant="ghost"
-                className="min-h-[44px] w-full justify-center"
-              >
-                {session.signedIn ? "Open Explore" : "Create free account"}
-              </PillLink>
+              {proActive ? (
+                <PillButton
+                  variant="ghost"
+                  withIcon={false}
+                  disabled={subBusy}
+                  onClick={() => void handleCancelPro()}
+                  className="min-h-[44px] w-full justify-center"
+                >
+                  {subBusy ? "Switching..." : "Switch back to Free Scholar"}
+                </PillButton>
+              ) : session.signedIn ? (
+                <PillLink
+                  href="#/explore"
+                  variant="ghost"
+                  className="min-h-[44px] w-full justify-center"
+                >
+                  Current plan · Open Explore
+                </PillLink>
+              ) : (
+                <PillLink
+                  href="#/register"
+                  variant="ghost"
+                  className="min-h-[44px] w-full justify-center"
+                >
+                  Create free account
+                </PillLink>
+              )}
             </div>
           </BezelCard>
 
@@ -194,41 +320,50 @@ export default function Pricing() {
                 <h2 className="text-lg font-bold tracking-tight text-[var(--ink)]">
                   Researcher Pro
                 </h2>
-                <span className="shrink-0 rounded-full bg-[var(--oxford)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--primary-foreground)]">
-                  Open Preview
-                </span>
+                {proActive ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--moss)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-white">
+                    <Award className="h-3 w-3" strokeWidth={1.9} aria-hidden="true" />
+                    <span>Active Plan</span>
+                  </span>
+                ) : subscription.pppEligible || billing === "PPP_SCHOLAR" ? (
+                  <span className="shrink-0 rounded-full bg-[var(--oxford)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-white">
+                    Regional PPP
+                  </span>
+                ) : (
+                  <span className="shrink-0 rounded-full bg-[var(--oxford)] px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                    Scholar Studio
+                  </span>
+                )}
               </div>
 
               <p className="mt-2.5 text-sm leading-relaxed text-[var(--ink-soft)] md:min-h-[68px]">
-                Live AI faculty interview simulations and full manuscript workflows for active authors.
+                Unlimited AI Viva rehearsals, interactive ML What-If readiness simulation, and full rebuttal &amp; manuscript studios.
               </p>
 
               <div className="mt-5 flex flex-col justify-end border-b border-[var(--rule-strong)] pb-6 md:min-h-[92px]">
                 <div className="flex items-baseline gap-1.5">
                   <span className="font-mono text-4xl font-bold tracking-tight text-[var(--ink)] tabular-nums">
-                    ${proMonthlyPrice}
+                    {formatPriceDisplay(billing)}
                   </span>
                   <span className="text-xs font-medium text-[var(--ink-soft)]">/ month</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setProModalOpen(true)}
-                  className="mt-2 text-left text-xs font-semibold text-[var(--oxford)] underline-offset-4 hover:underline"
-                >
-                  {billing === "annual"
-                    ? "Billed $84 yearly · View Regional PPP ($3.50/mo)"
-                    : "Regional Scholar PPP ($3.50/mo) available"}
-                </button>
+                <p className="mt-2 text-xs font-semibold text-[var(--oxford)]">
+                  {billing === "PPP_SCHOLAR"
+                    ? "Regional Scholar PPP ($3.50/mo) selected"
+                    : billing === "ANNUAL"
+                    ? "Billed $84 yearly · Regional PPP ($3.50/mo) available"
+                    : "Standard monthly · Regional PPP ($3.50/mo) available"}
+                </p>
               </div>
 
               <ul className="mt-6 flex-1 space-y-3 text-sm text-[var(--ink)]">
                 {[
                   "Everything in Free Scholar",
-                  "Unlimited AI faculty interview simulations",
-                  "Full 7-stage manuscript submission studio",
-                  "IMRaD audit, cover letter & rebuttal lab",
-                  "Candidate readiness briefs for supervisors",
-                  "LaTeX preamble, BibTeX & .ics exports",
+                  "Unlimited AI Viva rehearsals & embedded AI agents",
+                  "Interactive ML What-If Admission Readiness Simulator",
+                  "Reviewer Point-by-Point Rebuttal Matrix & Publishing Studio",
+                  "Full LaTeX preamble, BibTeX, JSON & .ics dossier exports",
+                  "Early Sentinel deadline alerts",
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-2.5">
                     <Check
@@ -241,14 +376,50 @@ export default function Pricing() {
                 ))}
               </ul>
 
-              <div className="mt-8 pt-2">
-                <PillButton
-                  variant="accent"
-                  onClick={() => setProModalOpen(true)}
-                  className="min-h-[44px] w-full justify-between"
-                >
-                  Start Researcher Pro
-                </PillButton>
+              {/* Academic Integrity Guarantee */}
+              <div className="mt-5 rounded-xl border border-[var(--rule-strong)] bg-[var(--paper-raised)] p-3.5 text-[11.5px] leading-relaxed text-[var(--ink-soft)]">
+                <div className="mb-1 inline-flex items-center gap-1.5 font-semibold text-[var(--oxford)]">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+                  <span>Merit-First Policy</span>
+                </div>
+                <p>
+                  Academic Integrity Guarantee: Faculty Inbox Priority is 100% merit-earned (verified paper reviews + AI Viva) and can never be purchased. Researcher Pro unlocks unlimited Viva rehearsals, ML What-If Readiness simulation, Reviewer Rebuttal Matrices, and unlimited embedded AI agents.
+                </p>
+              </div>
+
+              <div className="mt-6 space-y-2 pt-1">
+                {proActive ? (
+                  <>
+                    {subscription.billingCycle !== billing && (
+                      <PillButton
+                        variant="accent"
+                        disabled={subBusy}
+                        onClick={() => void handleActivatePro(billing)}
+                        className="min-h-[44px] w-full justify-between"
+                      >
+                        {subBusy ? "Updating cycle..." : `Switch to ${formatCycleLabel(billing)}`}
+                      </PillButton>
+                    )}
+                    <PillButton
+                      variant="ghost"
+                      withIcon={false}
+                      disabled={subBusy}
+                      onClick={() => void handleCancelPro()}
+                      className="min-h-[44px] w-full justify-center"
+                    >
+                      {subBusy ? "Switching..." : "Switch back to Free Scholar"}
+                    </PillButton>
+                  </>
+                ) : (
+                  <PillButton
+                    variant="accent"
+                    disabled={subBusy}
+                    onClick={() => void handleActivatePro(billing)}
+                    className="min-h-[44px] w-full justify-between"
+                  >
+                    {subBusy ? "Activating..." : "Activate Researcher Pro"}
+                  </PillButton>
+                )}
               </div>
             </div>
           </div>
@@ -285,7 +456,7 @@ export default function Pricing() {
                 "Free campaign pages & itemized budgets",
                 "Automated 0 to 100% Disclosure Meter",
                 "1-click timestamped NDA dossier vault",
-                "Direct grants or milestone tranche releases",
+                "Technical Due-Diligence & Milestone Auditor",
                 "Structured Lab Report backer updates",
                 "95% of funded capital goes to your lab",
               ].map((item) => (
@@ -359,7 +530,7 @@ export default function Pricing() {
           </BezelCard>
         </section>
 
-        {/* Minimalist 5% Research Funding Calculator (Draft String State -> onBlur / Enter Clamp) */}
+        {/* Minimalist 5% Research Funding Calculator */}
         <section aria-label="Research funding fee calculator" className="mt-20 sm:mt-24">
           <BezelCard innerClassName="p-6 sm:p-10 lg:p-12">
             <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12">
@@ -375,12 +546,14 @@ export default function Pricing() {
                   <p className="mt-3 max-w-[52ch] text-sm leading-relaxed text-[var(--ink-soft)]">
                     Publishing your project, itemized budget, and disclosure checklist costs{" "}
                     <strong className="font-semibold text-[var(--ink)]">$0 upfront</strong> with{" "}
-                    <strong className="font-semibold text-[var(--ink)]">0% institutional F&amp;A overhead</strong>{" "}
+                    <strong className="font-semibold text-[var(--ink)]">
+                      0% institutional F&amp;A overhead
+                    </strong>{" "}
                     taken by the platform. Enter any grant target from $500 to $100,000 below.
                   </p>
                 </div>
 
-                {/* Preset Grant Benchmarks (2x2 on 390px mobile, flex wrap on sm+) */}
+                {/* Preset Grant Benchmarks */}
                 <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                   {FUNDING_PRESETS.map((preset) => {
                     const active = fundedAmount === preset.amount;
@@ -575,153 +748,6 @@ export default function Pricing() {
           </BezelCard>
         </section>
       </div>
-
-      {proModalOpen && (
-        <ResearcherProPreviewModal
-          billing={billing}
-          signedIn={session.signedIn}
-          onClose={() => setProModalOpen(false)}
-        />
-      )}
     </main>
-  );
-}
-
-function ResearcherProPreviewModal({
-  billing,
-  signedIn,
-  onClose,
-}: {
-  billing: BillingCycle;
-  signedIn: boolean;
-  onClose: () => void;
-}) {
-  const titleId = useId();
-
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = prev;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [onClose]);
-
-  const standardPrice = billing === "annual" ? "$7/mo ($84/yr)" : "$9/mo";
-  const pppPrice = billing === "annual" ? "$3/mo ($36/yr)" : "$3.50/mo";
-
-  return (
-    <div
-      className="fixed inset-0 z-[85] flex items-end justify-center backdrop-blur-sm sm:items-center sm:p-6"
-      style={{ background: "var(--scrim)" }}
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-[26px] border border-[var(--rule-strong)] bg-[var(--paper-elevated)] sm:rounded-[26px]"
-        style={{ boxShadow: "var(--bezel-inner-highlight), var(--nav-shadow)" }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex justify-center pt-2.5 sm:hidden" aria-hidden="true">
-          <span className="h-1 w-10 rounded-full bg-[var(--rule-strong)]" />
-        </div>
-
-        <header className="flex items-start justify-between gap-4 border-b border-[var(--rule)] px-6 pt-5 pb-4 sm:px-7 sm:pt-6">
-          <div>
-            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--oxford)]">
-              <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>Open Academic Preview · Regional PPP</span>
-            </span>
-            <h2 id={titleId} className="serif mt-1.5 text-xl font-medium text-[var(--ink)] sm:text-2xl">
-              Researcher Pro is unlocked during Open Preview
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Researcher Pro preview dialog"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] text-[var(--ink-soft)] hover:text-[var(--ink)]"
-          >
-            <X className="h-4 w-4" strokeWidth={1.75} />
-          </button>
-        </header>
-
-        <div className="ledger-scroll space-y-5 overflow-y-auto px-6 py-5 sm:px-7">
-          <p className="text-sm leading-relaxed text-[var(--ink-soft)]">
-            During the InsightNest Open Academic Preview, all Researcher Pro studio capabilities are active at no charge so authors and applicants can evaluate full manuscript roadmaps and faculty interview simulations.
-          </p>
-
-          <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ink)]">
-              <Globe2 className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} />
-              <span>Post-preview Regional Purchasing-Power Parity (PPP)</span>
-            </div>
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] p-3">
-                <div className="text-[11px] font-medium text-[var(--ink-faint)]">
-                  OECD &amp; Global Standard
-                </div>
-                <div className="mt-1 font-mono text-base font-bold text-[var(--ink)] tabular-nums">
-                  {standardPrice}
-                </div>
-                <div className="mt-0.5 text-[11px] text-[var(--ink-soft)]">
-                  Individual researchers &amp; postdocs
-                </div>
-              </div>
-              <div className="rounded-xl border border-[color-mix(in_srgb,var(--oxford)_32%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_8%,var(--paper-raised))] p-3">
-                <div className="text-[11px] font-semibold text-[var(--oxford)]">
-                  Emerging Ecosystems PPP
-                </div>
-                <div className="mt-1 font-mono text-base font-bold text-[var(--ink)] tabular-nums">
-                  {pppPrice}
-                </div>
-                <div className="mt-0.5 text-[11px] text-[var(--ink-soft)]">
-                  Verified `.edu`, `.ac.bd`, South Asia, LATAM &amp; Africa scholars
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2.5 pt-1">
-            <div className="text-xs font-semibold text-[var(--ink-faint)]">
-              Launch a Researcher Pro studio now
-            </div>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <PillLink
-                href="#/publishing"
-                variant="accent"
-                className="w-full justify-between"
-              >
-                Open Publishing Studio
-              </PillLink>
-              <PillLink
-                href="#/faculty"
-                variant="primary"
-                className="w-full justify-between"
-              >
-                Faculty Mock Interviews
-              </PillLink>
-            </div>
-            <div className="pt-1">
-              <PillLink
-                href={signedIn ? "#/settings?s=identifiers" : "#/register"}
-                variant="ghost"
-                className="w-full justify-center"
-              >
-                {signedIn
-                  ? "Verify institutional email & ORCID in Settings"
-                  : "Create free scholar account (#/register)"}
-              </PillLink>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
   );
 }

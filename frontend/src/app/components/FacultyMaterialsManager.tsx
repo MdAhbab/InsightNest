@@ -9,6 +9,7 @@ import {
   Paperclip,
   Pencil,
   Plus,
+  ShieldCheck,
   Trash2,
   Unlock,
   Upload,
@@ -51,6 +52,7 @@ interface MaterialFormState {
   materialType: FacultyMaterialType;
   publicationYear: string;
   venue: string;
+  doi: string;
   estimatedReadMinutes: string;
   summary: string;
   keyTakeaways: string;
@@ -65,7 +67,8 @@ const EMPTY_FORM: MaterialFormState = {
   materialType: "PAPER",
   publicationYear: String(new Date().getFullYear()),
   venue: "",
-  estimatedReadMinutes: "7",
+  doi: "",
+  estimatedReadMinutes: "10",
   summary: "",
   keyTakeaways: "",
   contentText: "",
@@ -73,6 +76,15 @@ const EMPTY_FORM: MaterialFormState = {
   requiredForContact: true,
   file: null,
 };
+
+function cleanDoiValue(raw?: string | null): string {
+  if (!raw) return "";
+  return raw
+    .trim()
+    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "")
+    .replace(/^doi:\s*/i, "")
+    .trim();
+}
 
 export function FacultyMaterialsManager() {
   const { session } = useSession();
@@ -112,7 +124,7 @@ export function FacultyMaterialsManager() {
   }, [session.signedIn]);
 
   useEffect(() => {
-    loadMaterials();
+    void loadMaterials();
   }, [loadMaterials]);
 
   useEffect(() => {
@@ -156,7 +168,8 @@ export function FacultyMaterialsManager() {
       materialType: m.materialType ?? "PAPER",
       publicationYear: m.publicationYear != null ? String(m.publicationYear) : "",
       venue: m.venue ?? "",
-      estimatedReadMinutes: String(m.estimatedReadMinutes ?? 7),
+      doi: cleanDoiValue(m.doi),
+      estimatedReadMinutes: String(m.estimatedReadMinutes ?? 10),
       summary: m.summary ?? "",
       keyTakeaways: m.keyTakeaways ?? "",
       contentText: m.contentText ?? "",
@@ -199,11 +212,12 @@ export function FacultyMaterialsManager() {
       return;
     }
     if (!form.summary.trim()) {
-      setFormError("Please add a brief summary.");
+      setFormError("Please add the paper abstract or summary.");
       return;
     }
-    if (!editingMaterial && !form.contentText.trim() && !form.file) {
-      setFormError("Provide readable text or attach a document file.");
+    const cleanedDoi = cleanDoiValue(form.doi);
+    if (!editingMaterial && !form.contentText.trim() && !form.file && !cleanedDoi) {
+      setFormError("Attach a private PDF, enter a DOI, or provide methodology notes for the AI Review Judge.");
       return;
     }
 
@@ -222,6 +236,7 @@ export function FacultyMaterialsManager() {
           materialType: form.materialType,
           publicationYear: yearNum && !Number.isNaN(yearNum) ? yearNum : null,
           venue: form.venue.trim() || undefined,
+          doi: cleanedDoi || undefined,
           summary: form.summary.trim(),
           keyTakeaways: form.keyTakeaways.trim() || undefined,
           contentText: form.contentText.trim() || editingMaterial.contentText,
@@ -239,6 +254,7 @@ export function FacultyMaterialsManager() {
         fd.append("materialType", form.materialType);
         if (yearNum && !Number.isNaN(yearNum)) fd.append("publicationYear", String(yearNum));
         if (form.venue.trim()) fd.append("venue", form.venue.trim());
+        if (cleanedDoi) fd.append("doi", cleanedDoi);
         fd.append("summary", form.summary.trim());
         if (form.keyTakeaways.trim()) fd.append("keyTakeaways", form.keyTakeaways.trim());
         if (form.contentText.trim()) fd.append("contentText", form.contentText.trim());
@@ -249,7 +265,7 @@ export function FacultyMaterialsManager() {
         }
         fd.append("file", form.file);
         await facultyMaterialUpload(fd);
-        toast("Reading published to your Faculty Hub.", "ok");
+        toast("Reading published with private PDF section index.", "ok");
         await loadMaterials();
       } else {
         await facultyMaterialCreate({
@@ -257,10 +273,12 @@ export function FacultyMaterialsManager() {
           materialType: form.materialType,
           publicationYear: yearNum && !Number.isNaN(yearNum) ? yearNum : null,
           venue: form.venue.trim() || undefined,
+          doi: cleanedDoi || undefined,
           summary: form.summary.trim(),
           keyTakeaways: form.keyTakeaways.trim() || undefined,
-          contentText: form.contentText.trim(),
-          externalUrl: form.externalUrl.trim() || undefined,
+          contentText: form.contentText.trim() || form.summary.trim(),
+          externalUrl:
+            form.externalUrl.trim() || (cleanedDoi ? `https://doi.org/${cleanedDoi}` : undefined),
           requiredForContact: form.requiredForContact,
           estimatedReadMinutes: minsNum && !Number.isNaN(minsNum) ? minsNum : null,
         });
@@ -321,12 +339,12 @@ export function FacultyMaterialsManager() {
               {!loading && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--moss)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--moss)_9%,var(--paper-raised))] px-3 py-1 font-mono text-xs font-semibold text-[var(--moss)] tabular-nums">
                   <Users className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                  {totalReaders} {totalReaders === 1 ? "scholar" : "scholars"} read
+                  {totalReaders} {totalReaders === 1 ? "scholar" : "scholars"} verified
                 </span>
               )}
             </div>
-            <p className="text-sm text-[var(--ink-soft)]">
-              Students read your required works before messaging you directly. These texts also ground your mock interview sessions.
+            <p className="max-w-[68ch] text-sm text-[var(--ink-soft)]">
+              Publicly, only your Abstract, Venue, Year, and official DOI link are shared. Uploaded PDFs remain strictly private on the server so the AI Review Judge can cross-check student reviews against your paper&apos;s sections and methodology.
             </p>
           </div>
 
@@ -418,7 +436,7 @@ export function FacultyMaterialsManager() {
       {!loading && !error && materials.length === 0 && (
         <CleanEmptyState
           title="No readings uploaded yet"
-          description="Add a foundational paper, preprint, or lab guide so prospective students arrive prepared before messaging you."
+          description="Add a foundational paper with its official DOI and private PDF so prospective students submit verified methodological reviews before messaging you."
           action={
             <PillButton variant="accent" onClick={openUploadDrawer}>
               Upload your first reading
@@ -427,7 +445,7 @@ export function FacultyMaterialsManager() {
         />
       )}
 
-      {/* Double-Bezel List of Uploaded Works */}
+      {/* Empty Filter State */}
       {!loading && !error && materials.length > 0 && filteredMaterials.length === 0 && (
         <CleanEmptyState
           title="No readings in this filter"
@@ -445,6 +463,7 @@ export function FacultyMaterialsManager() {
           {filteredMaterials.map((m) => {
             const expanded = expandedId === m.id;
             const readers = Number(m.readerCount ?? 0);
+            const cleanDoi = cleanDoiValue(m.doi);
             const metaParts = [
               formatMaterialType(m.materialType),
               m.venue,
@@ -494,6 +513,18 @@ export function FacultyMaterialsManager() {
                           {readers} {readers === 1 ? "scholar" : "scholars"} read
                         </span>
 
+                        {cleanDoi && (
+                          <a
+                            href={`https://doi.org/${cleanDoi}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--oxford)_30%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_8%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] hover:underline"
+                          >
+                            <span>DOI: {cleanDoi}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          </a>
+                        )}
+
                         <span className="text-xs text-[var(--ink-faint)]">
                           {metaParts.join(" · ")}
                         </span>
@@ -501,7 +532,7 @@ export function FacultyMaterialsManager() {
                         {m.fileName && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-[var(--paper)] px-2.5 py-0.5 text-xs font-medium text-[var(--oxford)] ring-1 ring-[var(--rule)]">
                             <Paperclip className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                            <span className="max-w-[180px] truncate">{m.fileName}</span>
+                            <span className="max-w-[180px] truncate">Private PDF: {m.fileName}</span>
                           </span>
                         )}
                       </div>
@@ -513,6 +544,22 @@ export function FacultyMaterialsManager() {
                       <p className="max-w-[68ch] text-sm leading-relaxed text-[var(--ink-soft)]">
                         {m.summary}
                       </p>
+
+                      {m.sectionOutline && m.sectionOutline.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <span className="text-[11px] font-semibold text-[var(--ink-faint)]">
+                            Indexed sections:
+                          </span>
+                          {m.sectionOutline.slice(0, 6).map((sec) => (
+                            <span
+                              key={sec}
+                              className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-soft)]"
+                            >
+                              {sec}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -545,7 +592,7 @@ export function FacultyMaterialsManager() {
                         className="!py-1.5 !px-3 !text-xs"
                       >
                         <span className="inline-flex items-center gap-1.5">
-                          {expanded ? "Hide text" : "Preview"}
+                          {expanded ? "Hide details" : "Inspect"}
                           {expanded ? (
                             <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                           ) : (
@@ -573,21 +620,23 @@ export function FacultyMaterialsManager() {
                       {m.keyTakeaways && (
                         <div className="space-y-1">
                           <div className="text-xs font-semibold text-[var(--oxford)]">
-                            Key takeaways
+                            Public key takeaways
                           </div>
                           <p className="max-w-[65ch] text-sm leading-relaxed text-[var(--ink)] whitespace-pre-line">
                             {m.keyTakeaways}
                           </p>
                         </div>
                       )}
-                      <div className="space-y-1">
-                        <div className="text-xs font-semibold text-[var(--ink-faint)]">
-                          Full readable text
+                      {m.contentText && (
+                        <div className="space-y-1">
+                          <div className="text-xs font-semibold text-[var(--ink-faint)]">
+                            Private AI Judge &amp; Viva reference text (never publicly displayed or downloadable)
+                          </div>
+                          <p className="max-w-[65ch] line-clamp-6 text-sm leading-7 text-[var(--ink-soft)] whitespace-pre-line">
+                            {m.contentText}
+                          </p>
                         </div>
-                        <p className="max-w-[65ch] text-sm leading-7 text-[var(--ink-soft)] whitespace-pre-line">
-                          {m.contentText}
-                        </p>
-                      </div>
+                      )}
                     </div>
                   )}
                 </BezelCard>
@@ -622,8 +671,8 @@ export function FacultyMaterialsManager() {
                 </h2>
                 <p className="text-xs text-[var(--ink-soft)]">
                   {editingMaterial
-                    ? "Update metadata, summary, reading text, or prerequisite gate status."
-                    : "Publish a paper, preprint, or guide to your public Faculty Hub."}
+                    ? "Update DOI, public abstract, key takeaways, or prerequisite gate status."
+                    : "Share your paper abstract and official DOI publicly while indexing sections privately."}
                 </p>
               </div>
               <button
@@ -652,6 +701,17 @@ export function FacultyMaterialsManager() {
                   </div>
                 )}
 
+                {/* Copyright & Private-PDF Notice */}
+                <div className="rounded-2xl border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_7%,var(--paper))] p-4 space-y-1.5">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--oxford)]">
+                    <ShieldCheck className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Copyright-Safe DOI &amp; Private-PDF Verification</span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                    Publicly, only your Abstract, Venue, Year, and DOI link are shared (respecting publisher copyright). Any uploaded PDF stays strictly private on the server for the AI Judge to cross-check student reviews against your paper&apos;s sections and methodology.
+                  </p>
+                </div>
+
                 {/* Title */}
                 <div className="space-y-2">
                   <label htmlFor="mat-title" className="block text-sm font-medium text-[var(--ink)]">
@@ -664,6 +724,23 @@ export function FacultyMaterialsManager() {
                     placeholder="e.g. Calibrated Concept Bottlenecks under Distribution Shift"
                     className="w-full rounded-xl bg-[var(--paper)] px-4 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none"
                   />
+                </div>
+
+                {/* DOI Input */}
+                <div className="space-y-2">
+                  <label htmlFor="mat-doi" className="block text-sm font-medium text-[var(--ink)]">
+                    Official DOI
+                  </label>
+                  <input
+                    id="mat-doi"
+                    value={form.doi}
+                    onChange={(e) => setForm({ ...form, doi: e.target.value })}
+                    placeholder="e.g. 10.1038/s41586-024-07386-0"
+                    className="w-full rounded-xl bg-[var(--paper)] px-4 py-2.5 font-mono text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none"
+                  />
+                  <p className="text-xs text-[var(--ink-faint)]">
+                    Students click this official DOI link (`https://doi.org/...`) to read the full publisher version.
+                  </p>
                 </div>
 
                 {/* Type + Year */}
@@ -713,21 +790,21 @@ export function FacultyMaterialsManager() {
                       id="mat-venue"
                       value={form.venue}
                       onChange={(e) => setForm({ ...form, venue: e.target.value })}
-                      placeholder="e.g. NeurIPS, Nature, Lab Handbook"
+                      placeholder="e.g. NeurIPS, Nature, Water Resources Research"
                       className="w-full rounded-xl bg-[var(--paper)] px-4 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none"
                     />
                   </div>
 
                   <div className="space-y-2">
                     <label htmlFor="mat-mins" className="block text-sm font-medium text-[var(--ink)]">
-                      Estimated read (minutes)
+                      Estimated review time (minutes)
                     </label>
                     <input
                       id="mat-mins"
                       type="number"
                       value={form.estimatedReadMinutes}
                       onChange={(e) => setForm({ ...form, estimatedReadMinutes: e.target.value })}
-                      placeholder="7"
+                      placeholder="10"
                       className="w-full rounded-xl bg-[var(--paper)] px-4 py-2.5 font-mono text-sm tabular-nums text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none"
                     />
                   </div>
@@ -743,25 +820,25 @@ export function FacultyMaterialsManager() {
                   />
                   <span className="space-y-0.5">
                     <span className="block text-sm font-semibold text-[var(--ink)]">
-                      Required for direct messaging
+                      Required for direct messaging &amp; priority verification
                     </span>
                     <span className="block text-xs text-[var(--ink-soft)] leading-relaxed">
-                      Students must read and mark this work complete before sending you a direct message.
+                      Students must submit a verified methodological review of this work before sending you a direct message.
                     </span>
                   </span>
                 </label>
 
-                {/* Summary */}
+                {/* Shared Abstract (Summary) */}
                 <div className="space-y-2">
                   <label htmlFor="mat-summary" className="block text-sm font-medium text-[var(--ink)]">
-                    Summary
+                    Shared Abstract (public)
                   </label>
                   <textarea
                     id="mat-summary"
-                    rows={3}
+                    rows={4}
                     value={form.summary}
                     onChange={(e) => setForm({ ...form, summary: e.target.value })}
-                    placeholder="Two or three sentences covering the problem, method, and core result."
+                    placeholder="Paste the public abstract covering the problem statement, core method, and empirical result."
                     className="w-full resize-y rounded-xl bg-[var(--paper)] px-4 py-2.5 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none"
                   />
                 </div>
@@ -769,53 +846,27 @@ export function FacultyMaterialsManager() {
                 {/* Key takeaways */}
                 <div className="space-y-2">
                   <label htmlFor="mat-takeaways" className="block text-sm font-medium text-[var(--ink)]">
-                    Key takeaways (optional)
+                    Key takeaways (optional, public)
                   </label>
                   <textarea
                     id="mat-takeaways"
                     rows={3}
                     value={form.keyTakeaways}
                     onChange={(e) => setForm({ ...form, keyTakeaways: e.target.value })}
-                    placeholder="List the core ideas, empirical results, or open questions students should notice."
+                    placeholder="Highlight methodological points or open questions students should pay attention to."
                     className="w-full resize-y rounded-xl bg-[var(--paper)] px-4 py-2.5 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none"
                   />
                 </div>
 
-                {/* Full readable text */}
-                <div className="space-y-2">
-                  <label htmlFor="mat-content" className="block text-sm font-medium text-[var(--ink)]">
-                    Readable text or excerpts
-                  </label>
-                  <textarea
-                    id="mat-content"
-                    rows={5}
-                    value={form.contentText}
-                    onChange={(e) => setForm({ ...form, contentText: e.target.value })}
-                    placeholder="Paste the reading text students view on-platform. Optional if you attach a file below."
-                    className="w-full resize-y rounded-xl bg-[var(--paper)] px-4 py-2.5 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none"
-                  />
-                </div>
-
-                {/* External URL */}
-                <div className="space-y-2">
-                  <label htmlFor="mat-url" className="block text-sm font-medium text-[var(--ink)]">
-                    External link (optional)
-                  </label>
-                  <input
-                    id="mat-url"
-                    value={form.externalUrl}
-                    onChange={(e) => setForm({ ...form, externalUrl: e.target.value })}
-                    placeholder="https://arxiv.org/abs/..."
-                    className="w-full rounded-xl bg-[var(--paper)] px-4 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none"
-                  />
-                </div>
-
-                {/* File Attachment (New upload mode) */}
+                {/* Private File Attachment (New upload mode) */}
                 {!editingMaterial && (
                   <div className="space-y-2">
                     <span className="block text-sm font-medium text-[var(--ink)]">
-                      Attach document (optional)
+                      Upload Private PDF for AI Review Judge (never shared publicly)
                     </span>
+                    <p className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                      Publicly, only your Abstract, Venue, Year, and DOI link are shared (respecting publisher copyright). Any uploaded PDF stays strictly private on the server for the AI Judge to cross-check student reviews against your paper&apos;s sections and methodology.
+                    </p>
                     {form.file ? (
                       <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--paper)] px-4 py-3 ring-1 ring-[var(--oxford)]">
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -838,10 +889,10 @@ export function FacultyMaterialsManager() {
                         <Upload className="h-4 w-4 shrink-0 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
                         <div className="min-w-0">
                           <span className="block text-sm font-medium text-[var(--ink)]">
-                            Choose a file to upload
+                            Choose private PDF or document
                           </span>
                           <span className="block text-xs text-[var(--ink-faint)]">
-                            PDF, DOC, DOCX, PPT, TXT, or MD up to 20 MB
+                            PDFBox extracts section headings server-side · Up to 20 MB
                           </span>
                         </div>
                         <input
@@ -854,6 +905,35 @@ export function FacultyMaterialsManager() {
                     )}
                   </div>
                 )}
+
+                {/* Private Methodology / Section Notes */}
+                <div className="space-y-2">
+                  <label htmlFor="mat-content" className="block text-sm font-medium text-[var(--ink)]">
+                    Private methodology &amp; section rubric notes (server-only, optional if PDF attached)
+                  </label>
+                  <textarea
+                    id="mat-content"
+                    rows={4}
+                    value={form.contentText}
+                    onChange={(e) => setForm({ ...form, contentText: e.target.value })}
+                    placeholder="Optional private notes on methodology, experimental setup, and limitations used strictly by the AI Judge and Viva Simulator."
+                    className="w-full resize-y rounded-xl bg-[var(--paper)] px-4 py-2.5 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none"
+                  />
+                </div>
+
+                {/* Secondary External URL */}
+                <div className="space-y-2">
+                  <label htmlFor="mat-url" className="block text-sm font-medium text-[var(--ink)]">
+                    Additional preprint or code repository link (optional)
+                  </label>
+                  <input
+                    id="mat-url"
+                    value={form.externalUrl}
+                    onChange={(e) => setForm({ ...form, externalUrl: e.target.value })}
+                    placeholder="https://arxiv.org/abs/... or https://github.com/..."
+                    className="w-full rounded-xl bg-[var(--paper)] px-4 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none"
+                  />
+                </div>
               </div>
 
               {/* Drawer Footer */}
@@ -901,7 +981,7 @@ export function FacultyMaterialsManager() {
                 Delete this reading?
               </h3>
               <p className="text-sm leading-relaxed text-[var(--ink-soft)]">
-                This will permanently remove <strong className="text-[var(--ink)]">{deleteTarget.title}</strong> and any student reading records linked to it.
+                This will permanently remove <strong className="text-[var(--ink)]">{deleteTarget.title}</strong> and any student verification records linked to it.
               </p>
             </div>
 

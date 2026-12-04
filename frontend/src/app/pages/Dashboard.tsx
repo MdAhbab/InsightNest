@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
+  Award,
   Bell,
   Bookmark,
   CalendarClock,
@@ -22,6 +23,7 @@ import { SplitFlap } from "../components/SplitFlap";
 import { ActionDrawer, Confirm, DField, DSection } from "../components/ActionDrawer";
 import { useToast } from "../components/Toast";
 import { useSession } from "../providers/SessionProvider";
+import { useSubscription } from "../providers/SubscriptionProvider";
 import { useSavedItems } from "../hooks/useSavedItems";
 import { ApiError } from "../api/client";
 import { fmtDate } from "../api/format";
@@ -285,6 +287,7 @@ function statusPillStyle(status: string): { color: string; background: string } 
 export default function Dashboard() {
   const toast = useToast();
   const { session } = useSession();
+  const { subscription, isPro } = useSubscription();
   const { query } = useRouter();
   const {
     items: saved,
@@ -689,6 +692,64 @@ export default function Dashboard() {
               </button>
             ))}
           </div>
+
+          {/* Plan & Readiness Perks Card */}
+          <BezelCard innerClassName="p-5 sm:p-6">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">
+                    <Award className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.8} aria-hidden="true" />
+                    <span>Plan &amp; Readiness Perks</span>
+                  </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold ${
+                      isPro
+                        ? "bg-[color-mix(in_srgb,var(--moss)_12%,var(--paper-raised))] text-[var(--moss)]"
+                        : "bg-[var(--paper-deep)] text-[var(--oxford)]"
+                    }`}
+                  >
+                    {isPro ? "Researcher Pro" : "Free Scholar"}
+                  </span>
+                  {subscription.pppEligible && (
+                    <span className="rounded-full border border-[var(--rule)] bg-[var(--paper-raised)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--ink-soft)]">
+                      {isPro && subscription.billingCycle === "PPP_SCHOLAR"
+                        ? "Regional PPP ($3.50/mo)"
+                        : "PPP $3.50/mo eligible"}
+                    </span>
+                  )}
+                </div>
+
+                <p className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                  Embedded AI workflow credits:{" "}
+                  <strong className="font-mono text-[var(--ink)] tabular-nums">
+                    {isPro || subscription.unlimitedAi
+                      ? "Unlimited"
+                      : `${subscription.aiCreditsRemaining ?? 5} / ${
+                          subscription.aiCreditsLimit ?? 5
+                        } remaining`}
+                  </strong>{" "}
+                  · Includes Logistic Regression readiness scoring
+                  {isPro
+                    ? ", interactive What-If Simulator, and Reviewer Rebuttal Matrix."
+                    : " (upgrade for interactive What-If Simulator and unlimited Viva rehearsals)."}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <PillLink href="#/programs" variant="ghost" className="!px-3.5 !py-1.5 !text-xs">
+                  What-If Simulator
+                </PillLink>
+                <PillLink
+                  href="#/pricing"
+                  variant={isPro ? "ghost" : "accent"}
+                  className="!px-3.5 !py-1.5 !text-xs"
+                >
+                  {isPro ? "Manage plan" : "Upgrade to Pro"}
+                </PillLink>
+              </div>
+            </div>
+          </BezelCard>
 
           {/* Academic Dossier Readiness Bar (for Learners) */}
           {session.role === "Learner" && (

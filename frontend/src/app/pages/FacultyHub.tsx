@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
@@ -9,17 +10,20 @@ import {
   Clipboard,
   Clock,
   Coins,
+  Compass,
   Cpu,
-  Download,
   ExternalLink,
+  FileCheck2,
   FileText,
   FlaskConical,
+  Layers,
   Lock,
   MessageSquare,
+  Microscope,
   Newspaper,
   RotateCcw,
   Send,
-  Sparkles,
+  ShieldCheck,
   Unlock,
   UserCheck,
   Users,
@@ -40,6 +44,7 @@ import {
 } from "../components/DesignPrimitives";
 import { useRouter } from "../router";
 import { useSession } from "../providers/SessionProvider";
+import { useSubscription } from "../providers/SubscriptionProvider";
 import { useToast } from "../components/Toast";
 import { ApiError } from "../api/client";
 import { fmtDate, fmtMoney } from "../api/format";
@@ -50,13 +55,21 @@ import {
   facultyInterviewReply,
   facultyInterviewsMe,
   facultyInterviewStart,
-  facultyMaterialDownload,
   facultyMaterialMarkRead,
+  facultyMaterialVerifyReview,
   formatMaterialType,
   type FacultyHubDto,
   type FacultyMaterialDto,
   type InterviewSessionDto,
+  type PaperReviewVerdictDto,
 } from "../api/facultyApi";
+import {
+  aiCorrespondenceCopilot,
+  aiSynthesizePaper,
+  type CorrespondenceCopilotResponse,
+  type PaperSynthesisResponse,
+} from "../api/aiWorkflowsApi";
+import { mlGetSimilarEntities, type SimilarEntityItemDto } from "../api/mlApi";
 import {
   fundingListCampaigns,
   tierLabel,
@@ -75,6 +88,42 @@ function normalizeExternalUrl(url: string): string {
   const trimmed = url.trim();
   if (!trimmed) return "";
   return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+function cleanDoi(raw?: string | null): string {
+  if (!raw) return "";
+  return raw
+    .trim()
+    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "")
+    .replace(/^doi:\s*/i, "")
+    .trim();
+}
+
+function deriveDoiHref(material: FacultyMaterialDto): { doi: string; href: string } | null {
+  const direct = cleanDoi(material.doi);
+  if (direct) {
+    return { doi: direct, href: `https://doi.org/${direct}` };
+  }
+  const ext = (material.externalUrl ?? "").trim();
+  const match = ext.match(/(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)/i);
+  if (match) {
+    return { doi: match[1], href: `https://doi.org/${match[1]}` };
+  }
+  return null;
+}
+
+function toHashHref(route: string): string {
+  const trimmed = (route ?? "").trim();
+  if (!trimmed) return "#/";
+  if (trimmed.startsWith("#")) return trimmed;
+  return `#${trimmed.startsWith("/") ? "" : "/"}${trimmed}`;
+}
+
+function countWords(text: string): number {
+  return text
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
 }
 
 function scoreColor(score: number): string {
@@ -124,6 +173,7 @@ function HubSkeleton() {
 export default function FacultyHub() {
   const { params, query } = useRouter();
   const { session } = useSession();
+  const { refreshSubscription } = useSubscription();
   const toast = useToast();
 
   const facultyId = Number(params.id);
@@ -137,26 +187,32 @@ export default function FacultyHub() {
   const [hub, setHub] = useState<FacultyHubDto | null>(null);
   const [piCampaigns, setPiCampaigns] = useState<FundingCampaignSummaryDto[]>([]);
   const [piBlogs, setPiBlogs] = useState<BlogPostDto[]>([]);
+  const [similarFaculty, setSimilarFaculty] = useState<SimilarEntityItemDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // Readings state
+  // Readings, Review Judge & Agent 1A state
   const [readingFilter, setReadingFilter] = useState<ReadingFilter>("ALL");
   const [selectedMaterialId, setSelectedMaterialId] = useState<number | null>(null);
   const [readerScrollPct, setReaderScrollPct] = useState(0);
-  const [reflectionNote, setReflectionNote] = useState("");
-  const [markingRead, setMarkingRead] = useState(false);
-  const [downloadingId, setDownloadingId] = useState<number | null>(null);
+  const [reviewText, setReviewText] = useState("");
+  const [verifyingReview, setVerifyingReview] = useState(false);
+  const [markingGuideRead, setMarkingGuideRead] = useState(false);
+  const [verdictMap, setVerdictMap] = useState<Record<number, PaperReviewVerdictDto>>({});
+  const [synthesisMap, setSynthesisMap] = useState<Record<number, PaperSynthesisResponse>>({});
+  const [synthesizingId, setSynthesizingId] = useState<number | null>(null);
   const readerScrollRef = useRef<HTMLDivElement>(null);
   const openedFromQueryRef = useRef<string | null>(null);
 
-  // Direct Message composer state
+  // Direct Message composer + Agent 1B Candidate Outreach state
   const [dmSubject, setDmSubject] = useState("");
   const [dmBody, setDmBody] = useState("");
   const [attachScorecard, setAttachScorecard] = useState(true);
   const [dmSending, setDmSending] = useState(false);
   const [dmError, setDmError] = useState("");
   const [sentConversation, setSentConversation] = useState<ConversationDto | null>(null);
+  const [outreachCopilot, setOutreachCopilot] = useState<CorrespondenceCopilotResponse | null>(null);
+  const [draftingOutreach, setDraftingOutreach] = useState(false);
 
   // AI Interview Simulator state
   const [pastSessions, setPastSessions] = useState<InterviewSessionDto[]>([]);
@@ -193,14 +249,16 @@ export default function FacultyHub() {
     setLoading(true);
     setError("");
     try {
-      const [data, allCampaigns, blogs] = await Promise.all([
+      const [data, allCampaigns, blogs, similar] = await Promise.all([
         facultyGetHub(facultyId),
         fundingListCampaigns().catch(() => [] as FundingCampaignSummaryDto[]),
         blogsList({ authorId: facultyId }).catch(() => [] as BlogPostDto[]),
+        mlGetSimilarEntities("FACULTY", facultyId, 4).catch(() => [] as SimilarEntityItemDto[]),
       ]);
       setHub(data);
       setPiCampaigns(allCampaigns.filter((c) => c.researcher?.id === facultyId));
       setPiBlogs(blogs);
+      setSimilarFaculty(similar);
       setDmSubject((prev) => {
         if (prev) return prev;
         const firstWork = data.materials[0]?.title;
@@ -236,11 +294,11 @@ export default function FacultyHub() {
   }, [facultyId, session.signedIn]);
 
   useEffect(() => {
-    loadHub();
+    void loadHub();
   }, [loadHub]);
 
   useEffect(() => {
-    loadMyInterviews();
+    void loadMyInterviews();
   }, [loadMyInterviews]);
 
   // Support ?openMaterial=<id> deep-link
@@ -254,7 +312,7 @@ export default function FacultyHub() {
       if (found) {
         openedFromQueryRef.current = rawMat;
         setSelectedMaterialId(found.id);
-        setReflectionNote(found.myReflectionNote ?? "");
+        setReviewText(found.myReflectionNote ?? "");
         setReaderScrollPct(0);
       }
     }
@@ -273,7 +331,7 @@ export default function FacultyHub() {
 
   useEffect(() => {
     if (selectedMaterial) {
-      setReflectionNote(selectedMaterial.myReflectionNote ?? "");
+      setReviewText(selectedMaterial.myReflectionNote ?? "");
       setReaderScrollPct(0);
     }
   }, [selectedMaterial?.id]);
@@ -295,7 +353,7 @@ export default function FacultyHub() {
 
   const openMaterialReader = (material: FacultyMaterialDto) => {
     setSelectedMaterialId(material.id);
-    setReflectionNote(material.myReflectionNote ?? "");
+    setReviewText(material.myReflectionNote ?? "");
     setReaderScrollPct(0);
   };
 
@@ -310,15 +368,107 @@ export default function FacultyHub() {
     setReaderScrollPct(Math.min(100, Math.max(0, Math.round((el.scrollTop / max) * 100))));
   };
 
-  const handleMarkRead = async (material: FacultyMaterialDto) => {
+  const handleSynthesizePaper = async (material: FacultyMaterialDto) => {
+    if (!session.signedIn) {
+      window.location.hash = `#/login?next=${encodeURIComponent(
+        `/faculty/${facultyId}?openMaterial=${material.id}`
+      )}`;
+      return;
+    }
+    if (synthesizingId != null) return;
+    setSynthesizingId(material.id);
+    try {
+      const result = await aiSynthesizePaper({ materialId: material.id });
+      setSynthesisMap((prev) => ({ ...prev, [material.id]: result }));
+      void refreshSubscription();
+      toast("Methodology synthesis & viva questions ready.", "ok");
+    } catch (e) {
+      toast(
+        e instanceof ApiError ? e.message : "Could not synthesize paper methodology.",
+        "err"
+      );
+    } finally {
+      setSynthesizingId(null);
+    }
+  };
+
+  const handleVerifyReview = async (material: FacultyMaterialDto) => {
+    if (!session.signedIn) {
+      window.location.hash = `#/login?next=${encodeURIComponent(
+        `/faculty/${facultyId}?openMaterial=${material.id}`
+      )}`;
+      return;
+    }
+    const words = countWords(reviewText);
+    if (words < 22) {
+      toast(
+        `Please write at least 25 words discussing methodology, sections, and limitations (${words} words currently).`,
+        "err"
+      );
+      return;
+    }
+    setVerifyingReview(true);
+    try {
+      const wasUnlocked = hub?.gateStatus.dmUnlocked ?? false;
+      const verdict = await facultyMaterialVerifyReview(material.id, reviewText);
+      setVerdictMap((prev) => ({ ...prev, [material.id]: verdict }));
+
+      if (verdict.verified) {
+        const nowIso = new Date().toISOString();
+        setHub((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            gateStatus: verdict.gateStatus ?? prev.gateStatus,
+            materials: prev.materials.map((m) =>
+              m.id === material.id
+                ? {
+                    ...m,
+                    readByMe: true,
+                    readerCount: m.readByMe ? m.readerCount : (m.readerCount ?? 0) + 1,
+                    readAt: m.readAt ?? nowIso,
+                    myReflectionNote: reviewText.trim(),
+                    myComprehensionScore: verdict.comprehensionScore,
+                    myReviewVerified: true,
+                    myMatchedSections: verdict.matchedSections,
+                    myJudgeFeedback: verdict.feedback,
+                  }
+                : m
+            ),
+          };
+        });
+        if (!wasUnlocked && verdict.gateStatus?.dmUnlocked) {
+          toast(
+            `Review verified (${verdict.comprehensionScore}/100). Direct messaging unlocked for ${verdict.gateStatus.facultyName}.`,
+            "ok"
+          );
+        } else {
+          toast(`Paper review verified (${verdict.comprehensionScore}/100).`, "ok");
+        }
+      } else {
+        toast(
+          verdict.abstractCopyPasteDetected
+            ? "Abstract copy-pasting detected. Please write an original methodological review."
+            : "Review needs deeper coverage of the paper's methodology and sections.",
+          "err"
+        );
+      }
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Could not verify paper review.", "err");
+    } finally {
+      setVerifyingReview(false);
+    }
+  };
+
+  const handleMarkNonPaperRead = async (material: FacultyMaterialDto) => {
     if (!session.signedIn) {
       window.location.hash = `#/login?next=${encodeURIComponent(`/faculty/${facultyId}`)}`;
       return;
     }
-    setMarkingRead(true);
+    setMarkingGuideRead(true);
     try {
       const wasUnlocked = hub?.gateStatus.dmUnlocked ?? false;
-      const updatedGate = await facultyMaterialMarkRead(material.id, reflectionNote);
+      const updatedGate = await facultyMaterialMarkRead(material.id, reviewText);
       const nowIso = new Date().toISOString();
       setHub((prev) => {
         if (!prev) return prev;
@@ -332,44 +482,21 @@ export default function FacultyHub() {
                   readByMe: true,
                   readerCount: m.readByMe ? m.readerCount : (m.readerCount ?? 0) + 1,
                   readAt: m.readAt ?? nowIso,
-                  myReflectionNote: reflectionNote.trim() || m.myReflectionNote,
+                  myReflectionNote: reviewText.trim() || m.myReflectionNote,
                 }
               : m
           ),
         };
       });
-
       if (!wasUnlocked && updatedGate.dmUnlocked) {
         toast(`Direct messaging unlocked for ${updatedGate.facultyName}.`, "ok");
       } else {
-        toast(material.readByMe ? "Reflection note updated." : "Marked as read.", "ok");
+        toast("Reading record saved.", "ok");
       }
     } catch (e) {
       toast(e instanceof ApiError ? e.message : "Could not record reading status.", "err");
     } finally {
-      setMarkingRead(false);
-    }
-  };
-
-  const handleDownloadAttachment = async (material: FacultyMaterialDto) => {
-    if (!session.signedIn) {
-      toast("Sign in to download attached files.", "info");
-      return;
-    }
-    setDownloadingId(material.id);
-    try {
-      const url = await facultyMaterialDownload(material.id);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = material.fileName || `${material.title}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-    } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Download failed.", "err");
-    } finally {
-      setDownloadingId(null);
+      setMarkingGuideRead(false);
     }
   };
 
@@ -382,6 +509,31 @@ export default function FacultyHub() {
       (cur.overallScore ?? 0) >= (best.overallScore ?? 0) ? cur : best
     );
   }, [pastSessions, activeSession]);
+
+  const handleDraftGroundedInquiry = async () => {
+    if (!hub || draftingOutreach) return;
+    setDraftingOutreach(true);
+    try {
+      const res = await aiCorrespondenceCopilot({
+        mode: "CANDIDATE_OUTREACH",
+        facultyId: hub.userId,
+        draftContext: dmBody.trim() || undefined,
+      });
+      setOutreachCopilot(res);
+      if (res.suggestedSubject && !dmSubject.trim()) {
+        setDmSubject(res.suggestedSubject);
+      }
+      if (!dmBody.trim() && res.draftedMessage) {
+        setDmBody(res.draftedMessage);
+      }
+      void refreshSubscription();
+      toast("Grounded inquiry drafted from your verified reviews.", "ok");
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Could not draft grounded inquiry.", "err");
+    } finally {
+      setDraftingOutreach(false);
+    }
+  };
 
   const handleSendDirectMessage = async () => {
     if (!hub || dmSending) return;
@@ -419,7 +571,9 @@ export default function FacultyHub() {
   const handleStartInterview = async () => {
     if (!hub || interviewBusy) return;
     if (!session.signedIn) {
-      window.location.hash = `#/login?next=${encodeURIComponent(`/faculty/${facultyId}?tab=interview`)}`;
+      window.location.hash = `#/login?next=${encodeURIComponent(
+        `/faculty/${facultyId}?tab=interview`
+      )}`;
       return;
     }
     setInterviewBusy(true);
@@ -430,8 +584,8 @@ export default function FacultyHub() {
       setPastSessions((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
       toast(
         created.provider === "gemini"
-          ? "Practice interview started with Gemini."
-          : "Practice interview started in local mode.",
+          ? "Academic viva started with Gemini."
+          : "Academic viva started in local simulator mode.",
         "ok"
       );
     } catch (e) {
@@ -465,7 +619,7 @@ export default function FacultyHub() {
       const completed = await facultyInterviewFinish(activeSession.id);
       setActiveSession(completed);
       setPastSessions((prev) => prev.map((s) => (s.id === completed.id ? completed : s)));
-      toast("Interview scorecard is ready.", "ok");
+      toast("Viva scorecard is ready.", "ok");
     } catch (e) {
       toast(e instanceof ApiError ? e.message : "Failed to score interview.", "err");
     } finally {
@@ -566,7 +720,6 @@ export default function FacultyHub() {
     activeSession?.provider ?? (hub.geminiConfigured ? "gemini" : "local-simulator");
   const isGeminiBadge = activeProvider === "gemini";
 
-  // Deduplicated affiliation line (never "RUET · RUET")
   const affiliationLine = formatAffiliationLine([
     sp?.academicTitle,
     hub.profile?.department ?? sp?.department,
@@ -601,6 +754,13 @@ export default function FacultyHub() {
       ) ?? null
     : null;
 
+  const selectedDoiInfo = selectedMaterial ? deriveDoiHref(selectedMaterial) : null;
+  const isPaperOrPreprint =
+    selectedMaterial?.materialType === "PAPER" || selectedMaterial?.materialType === "PREPRINT";
+  const activeVerdict = selectedMaterial ? verdictMap[selectedMaterial.id] ?? null : null;
+  const activeSynthesis = selectedMaterial ? synthesisMap[selectedMaterial.id] ?? null : null;
+  const reviewWordCount = countWords(reviewText);
+
   return (
     <main className="min-h-[100dvh] max-w-5xl mx-auto px-4 sm:px-6 md:px-10 pt-24 md:pt-28 pb-28 space-y-8">
       {/* Back Navigation */}
@@ -614,16 +774,16 @@ export default function FacultyHub() {
         </a>
       </div>
 
-      {/* Own-Hub Preview Banner when signed in as this PI */}
+      {/* Own-Hub Banner when signed in as this PI */}
       {isOwnHub && (
         <div className="bezel-outer">
           <div className="bezel-inner surface-academic-aura px-5 py-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="text-xs font-semibold text-[var(--oxford)]">
-                Previewing your public Faculty Hub
+                Viewing your public Faculty Hub
               </div>
               <p className="text-sm text-[var(--ink-soft)]">
-                Prospective students see your prerequisite reading gate ({gate.requiredCount} required), ORCID dossier, and AI mock interview setup below.
+                Prospective students access your DOI links and shared abstracts ({gate.requiredCount} required), submit AI-verified paper reviews, and complete Viva simulations below.
               </p>
             </div>
             <div className="shrink-0">
@@ -662,7 +822,7 @@ export default function FacultyHub() {
               )}
             </div>
 
-            {/* Scholarly Credentials Strip: Accepting Students + ORCID + h-index + Citations + Office Hours */}
+            {/* Scholarly Credentials Strip */}
             {(sp?.acceptingStudents ||
               sp?.orcidId ||
               sp?.hIndex != null ||
@@ -762,9 +922,9 @@ export default function FacultyHub() {
           </div>
         </div>
 
-        {/* Unified Role-Aware Gate Status Banner (Zero Contradiction!) */}
+        {/* Unified Role-Aware Gate Status & Merit Priority Banner */}
         {!isOwnHub && (
-          <BezelCard innerClassName="px-5 py-4 sm:px-6">
+          <BezelCard innerClassName="px-5 py-4 sm:px-6 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="min-w-0 flex-1 space-y-2">
                 {isRoleExempt ? (
@@ -778,7 +938,7 @@ export default function FacultyHub() {
                     </span>
                     <span className="text-xs text-[var(--ink-soft)]">
                       {gate.requiredCount > 0
-                        ? `Prerequisite reading gate applies to student enquiries (${hub.materials.length} lab works available below).`
+                        ? `Prerequisite review gate applies to student enquiries (${hub.materials.length} lab works listed below).`
                         : "Colleagues, grantmakers, and university representatives can message directly."}
                     </span>
                   </div>
@@ -793,18 +953,18 @@ export default function FacultyHub() {
                           <Unlock className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                           {gate.requiredCount === 0
                             ? "Direct messaging is open"
-                            : `${gate.readCount} of ${gate.requiredCount} required works read`}
+                            : `${gate.readCount} of ${gate.requiredCount} required works verified`}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">
                           <BookOpen className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
-                          {gate.readCount} of {gate.requiredCount} required works read
+                          {gate.readCount} of {gate.requiredCount} required works verified
                         </span>
                       )}
                       <span className="text-xs text-[var(--ink-faint)]">
                         {gate.dmUnlocked
                           ? "Ready to message"
-                          : "Complete required readings to unlock direct messaging"}
+                          : "Verify required paper reviews to unlock direct messaging"}
                       </span>
                     </div>
 
@@ -835,7 +995,7 @@ export default function FacultyHub() {
                     variant="accent"
                     onClick={() => openMaterialReader(nextUnreadRequired)}
                   >
-                    Read next work
+                    Review next paper
                   </PillButton>
                 ) : (
                   <PillButton variant="accent" onClick={() => selectTab("message")}>
@@ -844,11 +1004,25 @@ export default function FacultyHub() {
                 )}
               </div>
             </div>
+
+            {/* Merit Priority Callout for Learners */}
+            {!isRoleExempt && (
+              <div className="flex items-start gap-2.5 border-t border-[var(--rule)] pt-3 text-xs leading-relaxed text-[var(--ink-soft)]">
+                <ShieldCheck
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--oxford)]"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span>
+                  Completing both verified paper reviews and a scored AI Viva earns a private preparation dossier visible exclusively to this professor, prioritizing your inquiry in their inbox.
+                </span>
+              </div>
+            )}
           </BezelCard>
         )}
       </header>
 
-      {/* Scrollable Pill Tab Switcher (Zero mobile clipping!) */}
+      {/* Scrollable Pill Tab Switcher */}
       <ScrollableTabRow ariaLabel="Faculty hub sections">
         <div
           role="tablist"
@@ -876,11 +1050,12 @@ export default function FacultyHub() {
               },
               {
                 k: "interview" as const,
-                label: "Practice interview",
-                icon: Sparkles,
-                badge: bestCompletedSession?.overallScore != null
-                  ? `${bestCompletedSession.overallScore}/100`
-                  : null,
+                label: "AI Viva interview",
+                icon: Award,
+                badge:
+                  bestCompletedSession?.overallScore != null
+                    ? `${bestCompletedSession.overallScore}/100`
+                    : null,
               },
             ] as const
           ).map((item) => {
@@ -912,13 +1087,14 @@ export default function FacultyHub() {
         </div>
       </ScrollableTabRow>
 
-      {/* TAB 1: REQUIRED READINGS */}
+      {/* TAB 1: REQUIRED READINGS (DOI + Abstract Only + Review Verification + Agent 1A) */}
       {tab === "readings" && (
         <section role="tabpanel" aria-label="Required readings" className="space-y-5">
           {hub.materials.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm text-[var(--ink-soft)]">
-                {hub.materials.length} {hub.materials.length === 1 ? "reading" : "readings"} curated by {hub.fullName}
+                {hub.materials.length} {hub.materials.length === 1 ? "work" : "works"} curated by{" "}
+                {hub.fullName} · Shared via official DOIs &amp; abstracts
               </p>
 
               <div
@@ -930,7 +1106,7 @@ export default function FacultyHub() {
                   [
                     { k: "ALL", label: "All" },
                     { k: "REQUIRED", label: "Required" },
-                    { k: "UNREAD", label: "Unread" },
+                    { k: "UNREAD", label: "Unverified" },
                   ] as const
                 ).map((f) => {
                   const active = readingFilter === f.k;
@@ -963,8 +1139,8 @@ export default function FacultyHub() {
               }
               description={
                 hub.materials.length === 0
-                  ? `${hub.fullName} has not added prerequisite readings yet. You can reach out directly or practice an interview.`
-                  : "Switch back to all readings to see the complete list."
+                  ? `${hub.fullName} has not added prerequisite readings yet. You can reach out directly or rehearse an AI Viva.`
+                  : "Switch back to all readings to see the complete bibliography."
               }
               action={
                 readingFilter !== "ALL" ? (
@@ -978,82 +1154,147 @@ export default function FacultyHub() {
             <div className="space-y-4">
               {filteredMaterials.map((m) => {
                 const readers = Number(m.readerCount ?? 0);
+                const doiInfo = deriveDoiHref(m);
                 const metaParts = [
                   formatMaterialType(m.materialType),
                   m.venue,
                   m.publicationYear ? String(m.publicationYear) : null,
-                  `${m.estimatedReadMinutes} min read`,
+                  `${m.estimatedReadMinutes} min review`,
                 ].filter(Boolean);
 
                 return (
                   <article key={m.id}>
-                    <BezelCard
-                      interactive
-                      innerClassName="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5"
-                    >
-                      <div className="min-w-0 flex-1 space-y-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {m.readByMe ? (
-                            <span
-                              className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                              style={{
-                                background: "color-mix(in srgb, var(--moss) 12%, transparent)",
-                                color: "var(--moss)",
-                              }}
+                    <BezelCard innerClassName="p-5 sm:p-6 space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-5">
+                        <div className="min-w-0 flex-1 space-y-2.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {m.myReviewVerified || m.readByMe ? (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                                style={{
+                                  background: "color-mix(in srgb, var(--moss) 12%, transparent)",
+                                  color: "var(--moss)",
+                                }}
+                              >
+                                <CheckCircle2
+                                  className="h-3.5 w-3.5"
+                                  strokeWidth={1.75}
+                                  aria-hidden="true"
+                                />
+                                {m.myReviewVerified
+                                  ? `Verified Review${
+                                      m.myComprehensionScore != null
+                                        ? ` (${m.myComprehensionScore}/100)`
+                                        : ""
+                                    }`
+                                  : "Completed"}
+                              </span>
+                            ) : m.requiredForContact ? (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                                style={{
+                                  background: "color-mix(in srgb, var(--oxford) 11%, transparent)",
+                                  color: "var(--oxford)",
+                                }}
+                              >
+                                <Lock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                                Required Review
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-soft)]">
+                                Optional
+                              </span>
+                            )}
+
+                            {doiInfo && (
+                              <a
+                                href={doiInfo.href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--oxford)_30%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_8%,var(--paper-raised))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] hover:underline"
+                              >
+                                <span>DOI: {doiInfo.doi}</span>
+                                <ExternalLink
+                                  className="h-3 w-3 shrink-0"
+                                  strokeWidth={1.75}
+                                  aria-hidden="true"
+                                />
+                              </a>
+                            )}
+
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--ink-soft)] tabular-nums">
+                              <Users className="h-3 w-3 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                              {readers} verified
+                            </span>
+
+                            <span className="text-xs text-[var(--ink-faint)]">
+                              {metaParts.join(" · ")}
+                            </span>
+                          </div>
+
+                          <h2 className="serif text-lg sm:text-xl font-medium tracking-tight text-[var(--ink)] leading-snug">
+                            <button
+                              type="button"
+                              onClick={() => openMaterialReader(m)}
+                              className="text-left hover:text-[var(--oxford)] transition-colors"
                             >
-                              <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                              Read
-                            </span>
-                          ) : m.requiredForContact ? (
-                            <span
-                              className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                              style={{
-                                background: "color-mix(in srgb, var(--oxford) 11%, transparent)",
-                                color: "var(--oxford)",
-                              }}
-                            >
-                              <Lock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                              Required
-                            </span>
-                          ) : (
-                            <span className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-soft)]">
-                              Optional
-                            </span>
+                              {m.title}
+                            </button>
+                          </h2>
+
+                          <p className="max-w-[68ch] text-sm leading-relaxed text-[var(--ink-soft)]">
+                            {m.summary}
+                          </p>
+
+                          {m.sectionOutline && m.sectionOutline.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                              <span className="text-[11px] font-semibold text-[var(--ink-faint)]">
+                                Sections:
+                              </span>
+                              {m.sectionOutline.slice(0, 5).map((sec) => (
+                                <span
+                                  key={sec}
+                                  className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-soft)]"
+                                >
+                                  {sec}
+                                </span>
+                              ))}
+                              {m.sectionOutline.length > 5 && (
+                                <span className="font-mono text-[11px] text-[var(--ink-faint)]">
+                                  +{m.sectionOutline.length - 5} more
+                                </span>
+                              )}
+                            </div>
                           )}
-
-                          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--ink-soft)] tabular-nums">
-                            <Users className="h-3 w-3 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
-                            {readers} read
-                          </span>
-
-                          <span className="text-xs text-[var(--ink-faint)]">
-                            {metaParts.join(" · ")}
-                          </span>
                         </div>
 
-                        <h2 className="serif text-lg sm:text-xl font-medium tracking-tight text-[var(--ink)] leading-snug">
+                        <div className="flex flex-wrap sm:flex-col sm:items-end gap-2 shrink-0">
+                          <PillButton
+                            variant={m.readByMe ? "ghost" : "primary"}
+                            withIcon={!m.readByMe}
+                            onClick={() => openMaterialReader(m)}
+                          >
+                            {m.readByMe
+                              ? "Inspect review"
+                              : m.materialType === "PAPER" || m.materialType === "PREPRINT"
+                              ? "Read DOI & verify review"
+                              : "Open guide"}
+                          </PillButton>
+
                           <button
                             type="button"
-                            onClick={() => openMaterialReader(m)}
-                            className="text-left hover:text-[var(--oxford)] transition-colors"
+                            onClick={() => {
+                              openMaterialReader(m);
+                              if (!synthesisMap[m.id]) {
+                                void handleSynthesizePaper(m);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3 py-1.5 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)] transition-colors"
                           >
-                            {m.title}
+                            <Microscope className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            <span>Synthesize Methodology &amp; Viva Prep</span>
                           </button>
-                        </h2>
-
-                        <p className="line-clamp-2 max-w-[68ch] text-sm leading-relaxed text-[var(--ink-soft)]">
-                          {m.summary}
-                        </p>
-                      </div>
-
-                      <div className="shrink-0">
-                        <PillButton
-                          variant={m.readByMe ? "ghost" : "primary"}
-                          withIcon={!m.readByMe}
-                          onClick={() => openMaterialReader(m)}
-                        >
-                          {m.readByMe ? "Re-read" : "Read paper"}
-                        </PillButton>
+                        </div>
                       </div>
                     </BezelCard>
                   </article>
@@ -1070,7 +1311,7 @@ export default function FacultyHub() {
           {!session.signedIn ? (
             <CleanEmptyState
               title={`Sign in to message ${hub.fullName}`}
-              description="Track your reading progress, practice AI mock interviews, and send messages directly from your account."
+              description="Verify paper reviews, rehearse AI Viva interviews, and send grounded inquiries directly from your account."
               action={
                 <PillLink
                   href={`#/login?next=${encodeURIComponent(`/faculty/${facultyId}?tab=message`)}`}
@@ -1083,11 +1324,11 @@ export default function FacultyHub() {
           ) : isOwnHub ? (
             <CleanEmptyState
               title="This is your public Faculty Hub"
-              description="Student enquiries and colleague messages arrive in your Researcher Inbox alongside each candidate's reading-gate and AI interview readiness dossier."
+              description="Student enquiries and colleague messages arrive in your Researcher Inbox alongside each candidate's private priority evaluation dossier."
               action={
                 <div className="flex flex-wrap justify-center gap-3">
                   <PillLink href="#/messages" variant="accent">
-                    Open Messages Inbox
+                    Open Priority Inbox
                   </PillLink>
                   <PillLink href="#/researcher?tab=works" variant="ghost">
                     Manage Reading Gate
@@ -1096,7 +1337,6 @@ export default function FacultyHub() {
               }
             />
           ) : !canSendDm ? (
-            /* Calm Centered Lock Card */
             <BezelCard innerClassName="px-6 py-10 sm:px-10 sm:py-12 text-center">
               <div
                 aria-hidden="true"
@@ -1110,10 +1350,11 @@ export default function FacultyHub() {
               </div>
 
               <h2 className="mt-4 text-xl sm:text-2xl font-bold tracking-tight text-[var(--ink)]">
-                Complete required readings to unlock messaging
+                Verify required paper reviews to unlock messaging
               </h2>
               <p className="mx-auto mt-2 max-w-[52ch] text-sm leading-relaxed text-[var(--ink-soft)]">
-                Read the remaining {gate.missingMaterials.length}{" "}
+                Submit verified methodological reviews for the remaining{" "}
+                {gate.missingMaterials.length}{" "}
                 {gate.missingMaterials.length === 1 ? "work" : "works"} below ({gate.readCount} of{" "}
                 {gate.requiredCount} completed) to open direct messaging with {hub.fullName}.
               </p>
@@ -1140,7 +1381,7 @@ export default function FacultyHub() {
                         </div>
                       </div>
                       <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[var(--ink-soft)] group-hover:text-[var(--oxford)]">
-                        Read
+                        Verify review
                         <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                       </span>
                     </button>
@@ -1149,7 +1390,6 @@ export default function FacultyHub() {
               </div>
             </BezelCard>
           ) : (
-            /* Unlocked Composer with Verified Readiness Scorecard Attachment */
             <BezelCard innerClassName="p-6 sm:p-8 space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--rule)]">
                 <div>
@@ -1157,21 +1397,71 @@ export default function FacultyHub() {
                     Message {hub.fullName}
                   </h2>
                   <p className="mt-1 text-sm text-[var(--ink-soft)]">
-                    Reference specific findings or methodology questions from their works for a thoughtful reply.
+                    Reference specific methodological findings or empirical questions from their works.
                   </p>
                 </div>
-                <a
-                  href="#/messages"
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--oxford)] hover:underline whitespace-nowrap"
-                >
-                  Open inbox
-                  <ArrowRight className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                </a>
+                <div className="flex flex-wrap items-center gap-3">
+                  {session.role === "Learner" && (
+                    <button
+                      type="button"
+                      disabled={draftingOutreach}
+                      onClick={() => void handleDraftGroundedInquiry()}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--oxford)_34%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_8%,var(--paper))] px-3.5 py-2 text-xs font-semibold text-[var(--oxford)] hover:border-[var(--oxford)] disabled:opacity-60 transition-colors"
+                    >
+                      <FileCheck2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span>
+                        {draftingOutreach
+                          ? "Drafting from reviews..."
+                          : "Draft Grounded Inquiry from My Reviews"}
+                      </span>
+                    </button>
+                  )}
+                  <a
+                    href="#/messages"
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--oxford)] hover:underline whitespace-nowrap"
+                  >
+                    Open inbox
+                    <ArrowRight className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                  </a>
+                </div>
               </div>
 
               {isRoleExempt && !gate.dmUnlocked && (
                 <div className="rounded-2xl bg-[var(--paper)] px-4 py-3 text-xs text-[var(--ink-soft)] ring-1 ring-[var(--rule)]">
-                  Signed in as <strong className="text-[var(--ink)]">{session.role}</strong>. Prerequisite reading gates apply to student enquiries; direct correspondence is open for your role.
+                  Signed in as <strong className="text-[var(--ink)]">{session.role}</strong>. Prerequisite review gates apply to student enquiries; direct correspondence is open for your role.
+                </div>
+              )}
+
+              {outreachCopilot && (
+                <div className="rounded-2xl border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_6%,var(--paper))] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-[var(--oxford)]">
+                      Correspondence Copilot · {outreachCopilot.headlineSummary}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (outreachCopilot.suggestedSubject) {
+                          setDmSubject(outreachCopilot.suggestedSubject);
+                        }
+                        setDmBody(outreachCopilot.draftedMessage);
+                        toast("Inserted grounded draft into composer.", "ok");
+                      }}
+                      className="rounded-full bg-[var(--paper-raised)] px-3 py-1 text-xs font-semibold text-[var(--oxford)] ring-1 ring-[var(--rule-strong)] hover:ring-[var(--oxford)]"
+                    >
+                      Use drafted message
+                    </button>
+                  </div>
+                  {outreachCopilot.talkingPoints.length > 0 && (
+                    <ul className="space-y-1 text-xs text-[var(--ink-soft)]">
+                      {outreachCopilot.talkingPoints.map((pt, idx) => (
+                        <li key={idx} className="flex items-start gap-2">
+                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--oxford)]" />
+                          <span>{pt}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
 
@@ -1195,14 +1485,14 @@ export default function FacultyHub() {
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-sm font-semibold text-[var(--ink)]">
-                            Attach Verified Readiness Scorecard
+                            Attach Verified Viva Scorecard
                           </span>
                           <span className="rounded-full bg-[var(--paper-raised)] px-2.5 py-0.5 font-mono text-xs font-bold text-[var(--oxford)] tabular-nums ring-1 ring-[var(--rule)]">
                             {bestCompletedSession.overallScore ?? 0}/100
                           </span>
                         </div>
                         <p className="mt-0.5 text-xs text-[var(--ink-soft)]">
-                          Shares your verified reading-gate status and AI mock interview rubric with {hub.fullName} inside their thread header.
+                          Shares your verified paper review record and AI Viva rubric privately with {hub.fullName}.
                         </p>
                       </div>
                     </label>
@@ -1211,7 +1501,7 @@ export default function FacultyHub() {
                       <PillButton
                         variant="ghost"
                         withIcon={false}
-                        onClick={() => copyBriefToMessage(latestReadinessBrief)}
+                        onClick={() => void copyBriefToMessage(latestReadinessBrief)}
                         className="!py-1.5 !px-3 !text-xs shrink-0"
                       >
                         Insert brief text
@@ -1230,7 +1520,12 @@ export default function FacultyHub() {
                   }}
                 >
                   <div className="flex items-center gap-2 text-sm text-[var(--ink)]">
-                    <CheckCircle2 className="h-4 w-4 shrink-0" style={{ color: "var(--moss)" }} strokeWidth={1.75} aria-hidden="true" />
+                    <CheckCircle2
+                      className="h-4 w-4 shrink-0"
+                      style={{ color: "var(--moss)" }}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
                     <span>
                       Your message to <strong>{hub.fullName}</strong> has been sent.
                     </span>
@@ -1241,7 +1536,7 @@ export default function FacultyHub() {
                 </div>
               )}
 
-              {/* Grounded Paper Citation Chips for DM Composer */}
+              {/* Grounded Paper Citation Chips */}
               {hub.materials.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="text-xs font-medium text-[var(--ink-faint)]">
@@ -1255,7 +1550,9 @@ export default function FacultyHub() {
                         onClick={() =>
                           setDmBody((prev) =>
                             prev
-                              ? `${prev}${prev.endsWith(" ") || prev.endsWith("\n") ? "" : " "}"${m.title}" (${m.publicationYear ?? "recent"}) `
+                              ? `${prev}${prev.endsWith(" ") || prev.endsWith("\n") ? "" : " "}"${
+                                  m.title
+                                }" (${m.publicationYear ?? "recent"}) `
                               : `Regarding "${m.title}" (${m.publicationYear ?? "recent"}): `
                           )
                         }
@@ -1293,7 +1590,7 @@ export default function FacultyHub() {
                     rows={7}
                     value={dmBody}
                     onChange={(e) => setDmBody(e.target.value)}
-                    placeholder={`Mention a specific method, result, or question from ${hub.fullName}'s readings...`}
+                    placeholder={`Mention a specific method, empirical result, or question from ${hub.fullName}'s readings...`}
                     disabled={dmSending}
                     className="w-full resize-y rounded-xl bg-[var(--paper)] px-4 py-3 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none transition-shadow duration-300"
                   />
@@ -1310,8 +1607,8 @@ export default function FacultyHub() {
                     onClick={() => selectTab("interview")}
                     className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ink-soft)] hover:text-[var(--oxford)] transition-colors"
                   >
-                    <Sparkles className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                    Rehearse in Practice interview first
+                    <Award className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                    Rehearse in AI Viva first
                   </button>
 
                   <PillButton
@@ -1332,17 +1629,17 @@ export default function FacultyHub() {
         </section>
       )}
 
-      {/* TAB 3: PRACTICE INTERVIEW */}
+      {/* TAB 3: AI VIVA INTERVIEW */}
       {tab === "interview" && (
-        <section role="tabpanel" aria-label="Practice interview">
+        <section role="tabpanel" aria-label="AI Viva interview">
           <BezelCard innerClassName="p-0 overflow-hidden">
-            {/* Calm Top Bar */}
+            {/* Top Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-[var(--rule)]">
               <div className="min-w-0">
                 <h2 className="text-base sm:text-lg font-semibold text-[var(--ink)] truncate">
                   {activeSession?.topicFocus
                     ? activeSession.topicFocus
-                    : `Mock interview with ${hub.fullName}`}
+                    : `Academic Viva with ${hub.fullName}`}
                 </h2>
                 {activeSession?.status === "ACTIVE" && (
                   <p className="font-mono text-xs text-[var(--ink-faint)] tabular-nums">
@@ -1370,12 +1667,8 @@ export default function FacultyHub() {
                         }
                   }
                 >
-                  {isGeminiBadge ? (
-                    <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  ) : (
-                    <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  )}
-                  {isGeminiBadge ? "Powered by Gemini" : "Local practice mode"}
+                  <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  {isGeminiBadge ? "Gemini Academic Viva" : "Structured Viva Mode"}
                 </span>
 
                 {activeSession?.status === "ACTIVE" && (
@@ -1404,18 +1697,19 @@ export default function FacultyHub() {
               </div>
             </div>
 
-            {/* Body */}
             {!session.signedIn ? (
               <div className="px-6 py-12 text-center space-y-4">
                 <h3 className="text-lg font-semibold text-[var(--ink)]">
-                  Sign in to start a mock interview
+                  Sign in to start an Academic Viva
                 </h3>
                 <p className="mx-auto max-w-[50ch] text-sm text-[var(--ink-soft)] leading-relaxed">
-                  Practice answering paper-specific questions drawn from {hub.fullName}&apos;s works and receive a verified readiness scorecard for your outreach message.
+                  Answer paper-specific methodological questions grounded in {hub.fullName}&apos;s works and earn a scored Viva dossier.
                 </p>
                 <div className="pt-2">
                   <PillLink
-                    href={`#/login?next=${encodeURIComponent(`/faculty/${facultyId}?tab=interview`)}`}
+                    href={`#/login?next=${encodeURIComponent(
+                      `/faculty/${facultyId}?tab=interview`
+                    )}`}
                     variant="accent"
                   >
                     Sign in to practice
@@ -1423,15 +1717,15 @@ export default function FacultyHub() {
                 </div>
               </div>
             ) : !activeSession ? (
-              /* Start Setup + Past Sessions */
               <div className="px-6 sm:px-10 py-8 sm:py-10 space-y-8 max-w-3xl mx-auto">
                 <div className="space-y-2">
                   <h3 className="text-xl font-bold tracking-tight text-[var(--ink)]">
-                    Rehearse before you reach out
+                    Complete a scored AI Viva before reaching out
                   </h3>
                   <p className="text-sm leading-relaxed text-[var(--ink-soft)]">
-                    Answer targeted questions grounded in {hub.fullName}&apos;s{" "}
-                    {hub.materials.length} uploaded {hub.materials.length === 1 ? "work" : "works"} and active projects. Finish whenever ready for a rubric scorecard you can attach to your DM.
+                    Discuss methodology, experimental assumptions, and lab alignment across{" "}
+                    {hub.fullName}&apos;s {hub.materials.length} curated{" "}
+                    {hub.materials.length === 1 ? "work" : "works"}. Combining verified paper reviews with a scored Viva qualifies your inquiry for private faculty inbox priority.
                   </p>
                 </div>
 
@@ -1482,14 +1776,14 @@ export default function FacultyHub() {
                     onClick={handleStartInterview}
                     disabled={interviewBusy}
                   >
-                    {interviewBusy ? "Starting session..." : "Start practice interview"}
+                    {interviewBusy ? "Starting session..." : "Start AI Viva session"}
                   </PillButton>
                 </div>
 
                 {pastSessions.length > 0 && (
                   <div className="pt-6 border-t border-[var(--rule)] space-y-3">
                     <h4 className="text-sm font-semibold text-[var(--ink)]">
-                      Past practice sessions ({pastSessions.length})
+                      Past Viva sessions ({pastSessions.length})
                     </h4>
                     <ul className="space-y-2.5">
                       {pastSessions.map((s) => (
@@ -1541,7 +1835,6 @@ export default function FacultyHub() {
                 )}
               </div>
             ) : activeSession.status === "ACTIVE" ? (
-              /* Active Chat Conversation */
               <div className="flex flex-col">
                 <div
                   ref={chatScrollRef}
@@ -1582,7 +1875,6 @@ export default function FacultyHub() {
                   )}
                 </div>
 
-                {/* Sticky Composer Bar with Grounded Paper Chips + Coarse-Pointer Enter Safety */}
                 <div className="sticky bottom-0 border-t border-[var(--rule)] bg-[var(--paper-raised)] p-4 sm:p-5 space-y-2.5">
                   {hub.materials.length > 0 && (
                     <ScrollableTabRow ariaLabel="Grounded paper reference chips">
@@ -1600,7 +1892,9 @@ export default function FacultyHub() {
                           className="inline-flex items-center gap-1 rounded-full border border-[var(--rule)] bg-[var(--paper)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-soft)] hover:border-[var(--oxford)] hover:text-[var(--oxford)] transition-colors"
                         >
                           <BookOpen className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                          <span>Cite: {m.title.length > 34 ? `${m.title.slice(0, 34)}...` : m.title}</span>
+                          <span>
+                            Cite: {m.title.length > 34 ? `${m.title.slice(0, 34)}...` : m.title}
+                          </span>
                         </button>
                       ))}
                     </ScrollableTabRow>
@@ -1612,10 +1906,9 @@ export default function FacultyHub() {
                       value={interviewInput}
                       onChange={(e) => setInterviewInput(e.target.value)}
                       onKeyDown={(e) => {
-                        // Coarse-pointer safety: touch keyboards use Enter for newline; Send button submits
                         if (e.key === "Enter" && !e.shiftKey && !isCoarsePointerDevice()) {
                           e.preventDefault();
-                          handleInterviewReply();
+                          void handleInterviewReply();
                         }
                       }}
                       disabled={interviewBusy || finishing}
@@ -1634,17 +1927,16 @@ export default function FacultyHub() {
                     </button>
                   </div>
                   <p className="px-1 text-xs text-[var(--ink-faint)]">
-                    Tip: 2 to 4 grounded turns produce the clearest feedback. Desktop: Enter sends, Shift+Enter adds a newline.
+                    Tip: 2 to 4 grounded turns produce the clearest rubric score. Desktop: Enter sends, Shift+Enter adds a newline.
                   </p>
                 </div>
               </div>
             ) : (
-              /* Completed Scorecard Panel */
               <div className="p-6 sm:p-8 space-y-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-xl font-bold tracking-tight text-[var(--ink)]">
-                      Interview scorecard
+                      Viva scorecard
                     </h3>
                     {activeSession.completedAt && (
                       <p className="mt-0.5 font-mono text-xs text-[var(--ink-faint)] tabular-nums">
@@ -1662,7 +1954,7 @@ export default function FacultyHub() {
                   >
                     <span className="inline-flex items-center gap-1.5">
                       <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                      New practice session
+                      New Viva session
                     </span>
                   </PillButton>
                 </div>
@@ -1672,10 +1964,10 @@ export default function FacultyHub() {
                   <div className="flex flex-wrap items-baseline justify-between gap-4 pb-4 border-b border-[var(--rule)]">
                     <div>
                       <div className="text-xs font-medium text-[var(--ink-soft)]">
-                        Overall readiness
+                        Overall Viva score
                       </div>
                       <div className="mt-0.5 text-sm text-[var(--ink-faint)]">
-                        Evaluated against {hub.fullName}&apos;s uploaded works
+                        Evaluated against {hub.fullName}&apos;s curated works
                       </div>
                     </div>
                     <div
@@ -1719,7 +2011,6 @@ export default function FacultyHub() {
                   </div>
                 </div>
 
-                {/* Coaching Summary */}
                 {activeSession.feedbackSummary && (
                   <div className="rounded-2xl bg-[var(--paper)] p-5 space-y-2 ring-1 ring-[var(--rule)]">
                     <h4 className="text-sm font-semibold text-[var(--ink)]">Coaching summary</h4>
@@ -1729,7 +2020,6 @@ export default function FacultyHub() {
                   </div>
                 )}
 
-                {/* Readiness Brief with 1-Click Attach Flow */}
                 {activeSession.readinessBrief && (
                   <div className="rounded-2xl bg-[var(--paper)] p-5 sm:p-6 ring-1 ring-[var(--rule)] space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1738,7 +2028,7 @@ export default function FacultyHub() {
                       </h4>
                       <button
                         type="button"
-                        onClick={() => copyBriefOnly(activeSession.readinessBrief!)}
+                        onClick={() => void copyBriefOnly(activeSession.readinessBrief!)}
                         className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-soft)] hover:text-[var(--oxford)] transition-colors"
                       >
                         <Clipboard className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -1753,7 +2043,7 @@ export default function FacultyHub() {
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                       <PillButton
                         variant="accent"
-                        onClick={() => copyBriefToMessage(activeSession.readinessBrief!)}
+                        onClick={() => void copyBriefToMessage(activeSession.readinessBrief!)}
                       >
                         Attach scorecard &amp; draft message
                       </PillButton>
@@ -1794,7 +2084,7 @@ export default function FacultyHub() {
         </section>
       )}
 
-      {/* Selected Publications (if listed in profile) */}
+      {/* Selected Publications */}
       {publicationLines.length > 0 && (
         <section aria-label="Selected publications" className="pt-2 space-y-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
@@ -1949,7 +2239,71 @@ export default function FacultyHub() {
         </section>
       )}
 
-      {/* EDITORIAL PAPER READER MODAL (94dvh mobile bottom-sheet + Newsreader 17.5px/1.8 + Scroll Progress + CitationBlock) */}
+      {/* Cosine k-NN Similar Faculty & Research Groups */}
+      {similarFaculty.length > 0 && (
+        <section aria-label="Related Faculty & Research Groups" className="pt-2 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+              <Compass className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+              <span>Related Faculty &amp; Research Groups</span>
+            </div>
+            <span className="font-mono text-[11px] text-[var(--ink-faint)]">
+              Vector Cosine k-NN
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {similarFaculty.map((item) => (
+              <BezelCard
+                key={`${item.entityType}-${item.entityId}`}
+                interactive
+                innerClassName="p-5 space-y-3"
+              >
+                <a
+                  href={toHashHref(item.route)}
+                  className="group flex items-start justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-[color-mix(in_srgb,var(--oxford)_11%,var(--paper-deep))] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--oxford)] tabular-nums">
+                        {item.matchPercent}% match
+                      </span>
+                      <span className="font-mono text-[10.5px] text-[var(--ink-faint)] tabular-nums">
+                        cos {item.cosineSimilarity.toFixed(2)}
+                      </span>
+                    </div>
+                    <h3 className="text-base font-semibold text-[var(--ink)] group-hover:text-[var(--oxford)] transition-colors leading-snug">
+                      {item.title}
+                    </h3>
+                    {item.subtitle && (
+                      <p className="text-xs text-[var(--ink-soft)] truncate">{item.subtitle}</p>
+                    )}
+                  </div>
+                  <ArrowUpRight
+                    className="h-4 w-4 shrink-0 text-[var(--ink-faint)] group-hover:text-[var(--oxford)] mt-0.5"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                </a>
+                {item.sharedConcepts && item.sharedConcepts.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {item.sharedConcepts.slice(0, 4).map((concept) => (
+                      <span
+                        key={concept}
+                        className="rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-soft)]"
+                      >
+                        {concept}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </BezelCard>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* COPYRIGHT-COMPLIANT PAPER VIEW & AI REVIEW JUDGE MODAL */}
       {selectedMaterial && (
         <div
           className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-6 backdrop-blur-sm"
@@ -1963,7 +2317,7 @@ export default function FacultyHub() {
             className="w-full max-w-3xl max-h-[94dvh] sm:max-h-[90dvh] flex flex-col rounded-t-[26px] sm:rounded-[24px] bg-[var(--paper-raised)] shadow-2xl ring-1 ring-[var(--rule-strong)] overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Reading Progress Hairline Bar */}
+            {/* Scroll Progress Hairline Bar */}
             <div className="h-1 w-full bg-[var(--paper-deep)] shrink-0" aria-hidden="true">
               <div
                 className="h-full transition-all duration-150"
@@ -1992,7 +2346,7 @@ export default function FacultyHub() {
                       Required for DM
                     </span>
                   )}
-                  {selectedMaterial.readByMe && (
+                  {(selectedMaterial.myReviewVerified || selectedMaterial.readByMe) && (
                     <span
                       className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
                       style={{
@@ -2001,12 +2355,15 @@ export default function FacultyHub() {
                       }}
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                      Read{selectedMaterial.readAt ? ` · ${fmtDate(selectedMaterial.readAt)}` : ""}
+                      {selectedMaterial.myReviewVerified
+                        ? `Verified Review${
+                            selectedMaterial.myComprehensionScore != null
+                              ? ` · ${selectedMaterial.myComprehensionScore}/100`
+                              : ""
+                          }`
+                        : "Completed"}
                     </span>
                   )}
-                  <span className="font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
-                    {readerScrollPct}% scrolled
-                  </span>
                 </div>
 
                 <h2
@@ -2024,7 +2381,7 @@ export default function FacultyHub() {
                   )}
                   <span className="inline-flex items-center gap-1 font-mono tabular-nums">
                     · <Clock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    {selectedMaterial.estimatedReadMinutes} min read
+                    {selectedMaterial.estimatedReadMinutes} min review
                   </span>
                 </div>
               </div>
@@ -2039,46 +2396,64 @@ export default function FacultyHub() {
               </button>
             </div>
 
-            {/* Modal Scrollable Reading Body */}
+            {/* Modal Scrollable Body */}
             <div
               ref={readerScrollRef}
               onScroll={handleReaderScroll}
-              className="flex-1 overflow-y-auto ledger-scroll px-5 sm:px-10 py-6 sm:py-7 space-y-7"
+              className="flex-1 overflow-y-auto ledger-scroll px-5 sm:px-8 py-6 space-y-6"
             >
-              {/* External link & file download */}
-              {(selectedMaterial.externalUrl || selectedMaterial.hasUploadedFile) && (
-                <div className="flex flex-wrap items-center gap-3">
-                  {selectedMaterial.externalUrl && (
-                    <a
-                      href={normalizeExternalUrl(selectedMaterial.externalUrl)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[var(--paper)] px-3.5 py-2 text-xs font-semibold text-[var(--oxford)] ring-1 ring-[var(--rule-strong)] hover:ring-[var(--oxford)] transition-colors"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                      Open external source
-                    </a>
-                  )}
-                  {selectedMaterial.hasUploadedFile && (
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadAttachment(selectedMaterial)}
-                      disabled={downloadingId === selectedMaterial.id}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[var(--paper)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)] ring-1 ring-[var(--rule-strong)] hover:ring-[var(--oxford)] transition-colors disabled:opacity-50"
-                    >
-                      <Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                      {downloadingId === selectedMaterial.id
-                        ? "Downloading..."
-                        : `Download ${selectedMaterial.fileName ?? "attachment"}`}
-                    </button>
-                  )}
-                </div>
-              )}
+              {/* Official DOI + Publisher Copyright Notice */}
+              <div className="rounded-2xl border border-[color-mix(in_srgb,var(--oxford)_28%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_7%,var(--paper))] p-4 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--oxford)]">
+                    <ShieldCheck className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Official Publisher Access &amp; Copyright Compliance</span>
+                  </div>
 
-              {/* Summary */}
-              <div className="rounded-2xl bg-[var(--paper)] p-5 space-y-1.5 ring-1 ring-[var(--rule)]">
-                <div className="text-xs font-semibold text-[var(--oxford)]">Abstract &amp; summary</div>
-                <p className="max-w-[65ch] text-sm leading-7 text-[var(--ink)]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedDoiInfo && (
+                      <a
+                        href={selectedDoiInfo.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[var(--oxford)] px-3.5 py-1.5 font-mono text-xs font-semibold text-white hover:opacity-92 transition-opacity"
+                      >
+                        <span>DOI: {selectedDoiInfo.doi}</span>
+                        <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      </a>
+                    )}
+                    {selectedMaterial.externalUrl &&
+                      (!selectedDoiInfo ||
+                        !selectedMaterial.externalUrl.includes(selectedDoiInfo.doi)) && (
+                        <a
+                          href={normalizeExternalUrl(selectedMaterial.externalUrl)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--paper-raised)] px-3.5 py-1.5 text-xs font-semibold text-[var(--oxford)] ring-1 ring-[var(--rule-strong)] hover:ring-[var(--oxford)] transition-colors"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                          <span>Publisher / Preprint Link</span>
+                        </a>
+                      )}
+                  </div>
+                </div>
+
+                <p className="text-xs leading-relaxed text-[var(--ink-soft)]">
+                  InsightNest shares abstracts and official DOIs only. Read the full paper via the DOI link, then submit your methodological &amp; section review below for AI cross-check verification.
+                </p>
+              </div>
+
+              {/* Shared Abstract */}
+              <div className="rounded-2xl bg-[var(--paper)] p-5 space-y-2 ring-1 ring-[var(--rule)]">
+                <div className="text-xs font-semibold text-[var(--oxford)]">Shared Abstract</div>
+                <p
+                  className="max-w-[65ch] text-[var(--ink)]"
+                  style={{
+                    fontFamily: "var(--font-editorial)",
+                    fontSize: "17px",
+                    lineHeight: 1.75,
+                  }}
+                >
                   {selectedMaterial.summary}
                 </p>
               </div>
@@ -2093,42 +2468,162 @@ export default function FacultyHub() {
                 </div>
               )}
 
-              {/* Full Reading Text in Editorial Newsreader Serif (17.5px / 1.8, 65ch) */}
-              <div className="space-y-4">
-                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ink-faint)]">
-                  <FileText className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  <span>Full reading text</span>
-                </div>
-                <div
-                  className="max-w-[65ch] space-y-4 text-[var(--ink)]"
-                  style={{
-                    fontFamily: "var(--font-editorial)",
-                    fontSize: "17.5px",
-                    lineHeight: 1.8,
-                  }}
-                >
-                  {selectedMaterial.contentText
-                    .split(/\n\s*\n/)
-                    .map((p) => p.trim())
-                    .filter(Boolean)
-                    .map((para, idx) => (
-                      <p
-                        key={idx}
-                        style={{
-                          fontFamily: "var(--font-editorial)",
-                          fontSize: "17.5px",
-                          lineHeight: 1.8,
-                          color: "var(--ink)",
-                        }}
+              {/* Paper Section Structure (sectionOutline chips) */}
+              {selectedMaterial.sectionOutline && selectedMaterial.sectionOutline.length > 0 && (
+                <div className="rounded-2xl bg-[var(--paper)] p-5 space-y-3 ring-1 ring-[var(--rule)]">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ink)]">
+                    <Layers className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Paper Section Structure (cross-checked by AI Review Judge)</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {selectedMaterial.sectionOutline.map((sec) => (
+                      <span
+                        key={sec}
+                        className="rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-medium text-[var(--ink)]"
                       >
-                        {para}
-                      </p>
+                        {sec}
+                      </span>
                     ))}
+                  </div>
                 </div>
+              )}
+
+              {/* Embedded Agent 1A: Synthesize Methodology & Viva Prep */}
+              <div className="rounded-2xl border border-[var(--rule-strong)] bg-[var(--paper)] p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--oxford)]">
+                      <Microscope className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                      <span>Methodological Companion</span>
+                    </div>
+                    <p className="text-xs text-[var(--ink-soft)]">
+                      Extract core methodological assumptions, edge cases, and targeted Viva rehearsal questions.
+                    </p>
+                  </div>
+
+                  <PillButton
+                    variant="ghost"
+                    withIcon={false}
+                    disabled={synthesizingId === selectedMaterial.id}
+                    onClick={() => void handleSynthesizePaper(selectedMaterial)}
+                    className="!py-2 !px-4 !text-xs"
+                  >
+                    {synthesizingId === selectedMaterial.id
+                      ? "Synthesizing..."
+                      : activeSynthesis
+                      ? "Refresh Synthesis"
+                      : "Synthesize Methodology & Viva Prep"}
+                  </PillButton>
+                </div>
+
+                {activeSynthesis && (
+                  <div className="space-y-4 border-t border-[var(--rule)] pt-4">
+                    <div className="rounded-xl bg-[var(--paper-raised)] p-4 ring-1 ring-[var(--rule)] space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[var(--oxford)]">
+                          Methodological thesis
+                        </span>
+                        {activeSynthesis.remainingCredits != null && (
+                          <span className="font-mono text-[11px] text-[var(--ink-faint)] tabular-nums">
+                            {activeSynthesis.remainingCredits} monthly AI credits left
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm leading-relaxed text-[var(--ink)]">
+                        {activeSynthesis.methodologicalThesis}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      {activeSynthesis.keyAssumptions.length > 0 && (
+                        <div className="rounded-xl bg-[var(--paper-raised)] p-3.5 ring-1 ring-[var(--rule)] space-y-2">
+                          <div className="text-xs font-semibold text-[var(--ink)]">
+                            Key assumptions
+                          </div>
+                          <ul className="space-y-1.5 text-xs leading-relaxed text-[var(--ink-soft)]">
+                            {activeSynthesis.keyAssumptions.map((a, idx) => (
+                              <li key={idx} className="flex items-start gap-2">
+                                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--oxford)]" />
+                                <span>{a}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {activeSynthesis.vulnerableEdgeCases.length > 0 && (
+                        <div className="rounded-xl bg-[var(--paper-raised)] p-3.5 ring-1 ring-[var(--rule)] space-y-2">
+                          <div className="text-xs font-semibold text-[var(--ink)]">
+                            Vulnerable edge cases &amp; limitations
+                          </div>
+                          <ul className="space-y-1.5 text-xs leading-relaxed text-[var(--ink-soft)]">
+                            {activeSynthesis.vulnerableEdgeCases.map((edge, idx) => (
+                              <li key={idx} className="flex items-start gap-2">
+                                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--oxblood)]" />
+                                <span>{edge}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+
+                    {activeSynthesis.vivaPrepQuestions.length > 0 && (
+                      <div className="rounded-xl bg-[var(--paper-raised)] p-4 ring-1 ring-[var(--rule)] space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[var(--ink)]">
+                            Viva rehearsal questions
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTopicFocus(selectedMaterial.title);
+                              setSelectedMaterialId(null);
+                              selectTab("interview");
+                            }}
+                            className="text-xs font-semibold text-[var(--oxford)] hover:underline"
+                          >
+                            Open AI Viva
+                          </button>
+                        </div>
+                        <ol className="list-decimal pl-4 space-y-1.5 text-xs leading-relaxed text-[var(--ink-soft)]">
+                          {activeSynthesis.vivaPrepQuestions.map((q, idx) => (
+                            <li key={idx} className="text-[var(--ink)]">
+                              {q}
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                    )}
+
+                    {activeSynthesis.relatedLibraryResources.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-xs font-semibold text-[var(--ink-faint)]">
+                          Related archive resources
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {activeSynthesis.relatedLibraryResources.map((res) => (
+                            <a
+                              key={res.id}
+                              href={toHashHref(res.route)}
+                              onClick={() => setSelectedMaterialId(null)}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-medium text-[var(--ink)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+                            >
+                              <span>{res.title}</span>
+                              <span className="font-mono text-[10.5px] text-[var(--oxford)] tabular-nums">
+                                {res.similarityPercent}%
+                              </span>
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {/* Scholarly Citation Block (APA | BibTeX | IEEE | RIS) */}
-              <div className="pt-2 space-y-2">
+              {/* Scholarly Citation Block */}
+              <div className="space-y-2">
                 <div className="text-xs font-semibold text-[var(--ink-faint)]">
                   Cite this reading
                 </div>
@@ -2138,7 +2633,9 @@ export default function FacultyHub() {
                   year={selectedMaterial.publicationYear ?? undefined}
                   venue={selectedMaterial.venue ?? formatMaterialType(selectedMaterial.materialType)}
                   url={
-                    selectedMaterial.externalUrl
+                    selectedDoiInfo
+                      ? selectedDoiInfo.href
+                      : selectedMaterial.externalUrl
                       ? normalizeExternalUrl(selectedMaterial.externalUrl)
                       : `${window.location.origin}${window.location.pathname}#/faculty/${hub.userId}?openMaterial=${selectedMaterial.id}`
                   }
@@ -2146,26 +2643,147 @@ export default function FacultyHub() {
                 />
               </div>
 
-              {/* Optional Short Reflection Note */}
-              {session.signedIn && (
-                <div className="pt-5 border-t border-[var(--rule)] space-y-2">
-                  <label
-                    htmlFor="reflection-note"
-                    className="block text-sm font-medium text-[var(--ink)]"
-                  >
-                    Reflection note (optional)
-                  </label>
+              {/* AI PAPER REVIEW CROSS-CHECK JUDGE PANEL */}
+              {session.signedIn && !isOwnHub && (
+                <div className="rounded-2xl border border-[var(--rule-strong)] bg-[var(--paper)] p-5 sm:p-6 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-1">
+                      <h3 className="text-base font-bold tracking-tight text-[var(--ink)]">
+                        Submit Paper Review for Verification
+                      </h3>
+                      <p className="max-w-[60ch] text-xs leading-relaxed text-[var(--ink-soft)]">
+                        Discuss the paper&apos;s methodology, main sections/subsections, empirical setup, and limitations in your own words (minimum 25 words). Verbatim abstract copy-pasting is automatically flagged and rejected.
+                      </p>
+                    </div>
+                    <span
+                      className="rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums"
+                      style={
+                        reviewWordCount >= 25
+                          ? {
+                              background: "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
+                              color: "var(--moss)",
+                            }
+                          : {
+                              background: "var(--paper-deep)",
+                              color: "var(--ink-soft)",
+                            }
+                      }
+                    >
+                      {reviewWordCount} / 25+ words
+                    </span>
+                  </div>
+
                   <textarea
-                    id="reflection-note"
-                    rows={3}
-                    value={reflectionNote}
-                    onChange={(e) => setReflectionNote(e.target.value)}
-                    placeholder="Note a question, method detail, or idea you want to bring up with the professor..."
-                    className="w-full resize-y rounded-xl bg-[var(--paper)] px-4 py-3 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none transition-shadow duration-300"
+                    id="paper-review-input"
+                    rows={5}
+                    value={reviewText}
+                    onChange={(e) => setReviewText(e.target.value)}
+                    placeholder="Analyze the core methodology, how the empirical experiments validate the hypothesis across the paper's sections, and one limitation or follow-up question..."
+                    className="w-full resize-y rounded-xl bg-[var(--paper-raised)] px-4 py-3 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:ring-2 focus:ring-[var(--oxford)] outline-none transition-shadow duration-300"
                   />
-                  <p className="text-xs text-[var(--ink-faint)]">
-                    Saved privately with your reading record for your own reference.
-                  </p>
+
+                  {/* Live or Persisted Verdict Display */}
+                  {(activeVerdict ||
+                    selectedMaterial.myReviewVerified ||
+                    selectedMaterial.myComprehensionScore != null) && (
+                    <div
+                      className="rounded-2xl p-4 space-y-3"
+                      style={
+                        activeVerdict
+                          ? activeVerdict.verified
+                            ? {
+                                background: "color-mix(in srgb, var(--moss) 9%, var(--paper-raised))",
+                                boxShadow:
+                                  "inset 0 0 0 1px color-mix(in srgb, var(--moss) 30%, transparent)",
+                              }
+                            : {
+                                background:
+                                  "color-mix(in srgb, var(--oxblood) 8%, var(--paper-raised))",
+                                boxShadow:
+                                  "inset 0 0 0 1px color-mix(in srgb, var(--oxblood) 30%, transparent)",
+                              }
+                          : {
+                              background: "color-mix(in srgb, var(--moss) 9%, var(--paper-raised))",
+                              boxShadow:
+                                "inset 0 0 0 1px color-mix(in srgb, var(--moss) 30%, transparent)",
+                            }
+                      }
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-2 text-xs font-semibold">
+                          {(activeVerdict ? activeVerdict.verified : selectedMaterial.myReviewVerified) ? (
+                            <span className="inline-flex items-center gap-1.5 text-[var(--moss)]">
+                              <CheckCircle2 className="h-4 w-4" strokeWidth={1.85} />
+                              <span>Verified by AI Cross-Check Judge</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 text-[var(--oxblood)]">
+                              <AlertTriangle className="h-4 w-4" strokeWidth={1.85} />
+                              <span>
+                                {activeVerdict?.abstractCopyPasteDetected
+                                  ? "Abstract copy-pasting detected · Revision required"
+                                  : "Additional section & methodology depth needed"}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+
+                        <span className="rounded-full bg-[var(--paper)] px-3 py-0.5 font-mono text-xs font-bold text-[var(--ink)] tabular-nums ring-1 ring-[var(--rule)]">
+                          Comprehension:{" "}
+                          {activeVerdict
+                            ? activeVerdict.comprehensionScore
+                            : selectedMaterial.myComprehensionScore ?? 0}
+                          /100
+                        </span>
+                      </div>
+
+                      {(activeVerdict?.feedback || selectedMaterial.myJudgeFeedback) && (
+                        <p className="text-xs leading-relaxed text-[var(--ink)]">
+                          {activeVerdict?.feedback ?? selectedMaterial.myJudgeFeedback}
+                        </p>
+                      )}
+
+                      {((activeVerdict?.matchedSections?.length ?? 0) > 0 ||
+                        (selectedMaterial.myMatchedSections?.length ?? 0) > 0) && (
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] font-semibold text-[var(--moss)]">
+                            Matched sections:
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {(activeVerdict?.matchedSections ??
+                              selectedMaterial.myMatchedSections ??
+                              []
+                            ).map((sec) => (
+                              <span
+                                key={sec}
+                                className="rounded-full border border-[color-mix(in_srgb,var(--moss)_34%,var(--rule))] bg-[color-mix(in_srgb,var(--moss)_12%,var(--paper))] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--moss)]"
+                              >
+                                {sec}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {activeVerdict && activeVerdict.missingSections.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                            Sections to address further:
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {activeVerdict.missingSections.map((sec) => (
+                              <span
+                                key={sec}
+                                className="rounded-full border border-amber-500/35 bg-amber-500/12 px-2.5 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-200"
+                              >
+                                {sec}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2178,15 +2796,26 @@ export default function FacultyHub() {
               {!session.signedIn ? (
                 <>
                   <p className="text-xs text-[var(--ink-soft)]">
-                    Sign in to save your reading completion and unlock direct messaging.
+                    Sign in to submit your paper review and unlock direct messaging.
                   </p>
                   <PillLink
-                    href={`#/login?next=${encodeURIComponent(`/faculty/${facultyId}?openMaterial=${selectedMaterial.id}`)}`}
+                    href={`#/login?next=${encodeURIComponent(
+                      `/faculty/${facultyId}?openMaterial=${selectedMaterial.id}`
+                    )}`}
                     variant="accent"
                   >
                     Sign in
                   </PillLink>
                 </>
+              ) : isOwnHub ? (
+                <div className="flex w-full items-center justify-between gap-3">
+                  <span className="text-xs text-[var(--ink-soft)]">
+                    Students see only the shared abstract, DOI link, and section structure above.
+                  </span>
+                  <PillButton variant="ghost" onClick={() => setSelectedMaterialId(null)}>
+                    Close
+                  </PillButton>
+                </div>
               ) : (
                 <>
                   <div className="flex items-center gap-3">
@@ -2223,21 +2852,34 @@ export default function FacultyHub() {
                     )}
                   </div>
 
-                  <PillButton
-                    variant="accent"
-                    withIcon={false}
-                    onClick={() => handleMarkRead(selectedMaterial)}
-                    disabled={markingRead}
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <CheckCircle2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                      {markingRead
-                        ? "Saving..."
-                        : selectedMaterial.readByMe
-                        ? "Save reflection note"
-                        : "Mark as read"}
-                    </span>
-                  </PillButton>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {!isPaperOrPreprint && !selectedMaterial.requiredForContact && (
+                      <PillButton
+                        variant="ghost"
+                        withIcon={false}
+                        onClick={() => void handleMarkNonPaperRead(selectedMaterial)}
+                        disabled={markingGuideRead || verifyingReview}
+                      >
+                        {markingGuideRead ? "Saving..." : "Mark guide read"}
+                      </PillButton>
+                    )}
+
+                    <PillButton
+                      variant="accent"
+                      withIcon={false}
+                      onClick={() => void handleVerifyReview(selectedMaterial)}
+                      disabled={verifyingReview || markingGuideRead}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <FileCheck2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                        {verifyingReview
+                          ? "Cross-checking review..."
+                          : selectedMaterial.myReviewVerified
+                          ? "Re-verify paper review"
+                          : "Submit Paper Review for Verification"}
+                      </span>
+                    </PillButton>
+                  </div>
                 </>
               )}
             </div>

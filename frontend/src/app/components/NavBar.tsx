@@ -3,6 +3,7 @@ import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
+  Award,
   ChevronDown,
   LayoutGrid,
   LogOut,
@@ -11,7 +12,7 @@ import {
 import { ThemeToggle } from "./ThemeToggle";
 import { getAcademicInitials } from "./AcademicPrimitives";
 import { useSession, roleHome } from "../providers/SessionProvider";
-import { DEMO_ROLES } from "../providers/demoMode";
+import { useSubscription } from "../providers/SubscriptionProvider";
 import { messagesUnreadCount, notificationsList } from "../api/endpoints";
 import { PROTOTYPE_MODE, resetPrototype } from "../api/prototype";
 
@@ -37,13 +38,14 @@ const MORE_GRID_LINKS = [
 const MORE_FOOTER_LINK = {
   to: "#/pricing",
   label: "Plans & Pricing",
-  note: "Scholar, Researcher, and institutional plans",
+  note: "Scholar, Researcher Pro, and institutional plans",
 } as const;
 
 const ALL_MORE_LINKS = [...MORE_GRID_LINKS, MORE_FOOTER_LINK] as const;
 
 export function NavBar() {
-  const { session, logout, demoMode, setRole } = useSession();
+  const { session, logout } = useSession();
+  const { isPro } = useSubscription();
   const [open, setOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -162,6 +164,13 @@ export function NavBar() {
     }
   };
 
+  const handleSignOutAndSwitch = async () => {
+    await logout();
+    setAccountOpen(false);
+    setOpen(false);
+    window.location.hash = "#/login";
+  };
+
   const accountLinks = [
     ...(session.role === "Funder"
       ? [
@@ -176,6 +185,7 @@ export function NavBar() {
     { label: "Profile", to: "#/profile/me", badge: 0 },
     { label: "Messages", to: "#/messages", badge: msgUnread },
     { label: "Publishing", to: "#/publishing", badge: 0 },
+    { label: "Plans & Perks", to: "#/pricing", badge: 0 },
     { label: "Settings", to: "#/settings", badge: 0 },
   ];
 
@@ -188,7 +198,6 @@ export function NavBar() {
 
   return (
     <>
-      {/* Top scroll-underlap atmospheric backdrop mask so scrolling content dissolves cleanly behind top-4 header */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-x-0 top-0 z-40 h-20"
@@ -418,6 +427,11 @@ export function NavBar() {
                     <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--oxford)_12%,var(--paper-deep))] font-mono text-[11px] font-semibold tracking-tight text-[var(--oxford)]">
                       {avatarMonogram}
                     </span>
+                    {isPro && (
+                      <span className="hidden rounded-full bg-[color-mix(in_srgb,var(--oxford)_13%,var(--paper-deep))] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--oxford)] sm:inline-block">
+                        Pro
+                      </span>
+                    )}
                     <ChevronDown
                       className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-soft)] transition-transform duration-300 ease-[var(--ease-fluid)] motion-reduce:transition-none ${
                         accountOpen ? "rotate-180" : ""
@@ -430,14 +444,22 @@ export function NavBar() {
                   {accountOpen && (
                     <div
                       id="account-navigation"
-                      className="nav-popover-enter fixed inset-x-4 top-[74px] z-50 max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-[22px] border border-[var(--rule-strong)] bg-[var(--paper)] p-1.5 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-3 sm:w-[19.5rem]"
+                      className="nav-popover-enter fixed inset-x-4 top-[74px] z-50 max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-[22px] border border-[var(--rule-strong)] bg-[var(--paper)] p-1.5 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-3 sm:w-[20rem]"
                       style={{ boxShadow: "var(--nav-shadow)" }}
                     >
                       <div className="rounded-[16px] bg-[var(--paper-elevated)] p-1.5">
                         <div className="border-b border-[var(--rule)] px-3 py-2.5">
-                          <span className="inline-flex items-center rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--oxford)]">
-                            {session.role}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center rounded-full bg-[var(--paper-deep)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--oxford)]">
+                              {session.role}
+                            </span>
+                            {isPro && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--oxford)_32%,var(--rule))] bg-[color-mix(in_srgb,var(--oxford)_11%,var(--paper-raised))] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--oxford)]">
+                                <Award className="h-3 w-3" strokeWidth={1.85} aria-hidden="true" />
+                                <span>Pro</span>
+                              </span>
+                            )}
+                          </div>
                           <div className="mt-1.5 truncate text-sm font-semibold text-[var(--ink)]">
                             {session.name}
                           </div>
@@ -475,54 +497,14 @@ export function NavBar() {
                           })}
                         </nav>
 
-                        {demoMode && (
-                          <div className="border-t border-[var(--rule)] px-3 py-2.5">
-                            <div className="mb-2 text-xs font-medium text-[var(--ink-faint)]">
-                              Demo role
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                              {DEMO_ROLES.map((role) => {
-                                const selected = session.role === role;
-                                return (
-                                  <button
-                                    key={role}
-                                    type="button"
-                                    onClick={() => {
-                                      setAccountOpen(false);
-                                      setRole(role);
-                                    }}
-                                    aria-pressed={selected}
-                                    className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-                                      selected
-                                        ? "border-transparent text-white"
-                                        : "border-[var(--rule)] bg-[var(--paper)] text-[var(--ink-soft)] hover:border-[var(--rule-strong)] hover:text-[var(--ink)]"
-                                    }`}
-                                    style={
-                                      selected
-                                        ? { background: "var(--cta-gradient)" }
-                                        : undefined
-                                    }
-                                  >
-                                    {role}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-
                         <div className="border-t border-[var(--rule)] pt-1">
                           <button
                             type="button"
-                            onClick={async () => {
-                              await logout();
-                              setAccountOpen(false);
-                              window.location.hash = "#/";
-                            }}
-                            className="flex h-9 w-full items-center gap-2 rounded-xl px-3 text-left text-[13.5px] font-medium text-[var(--ink-soft)] transition-colors hover:bg-[var(--paper-deep)] hover:text-[var(--ink)]"
+                            onClick={() => void handleSignOutAndSwitch()}
+                            className="flex min-h-9 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-[13.5px] font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--paper-deep)] hover:text-[var(--oxford)]"
                           >
-                            <LogOut className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
-                            <span>Sign out</span>
+                            <LogOut className="h-3.5 w-3.5 shrink-0 text-[var(--oxford)]" strokeWidth={1.65} aria-hidden="true" />
+                            <span>Sign out / Switch account</span>
                           </button>
 
                           {PROTOTYPE_MODE && (
@@ -732,6 +714,14 @@ export function NavBar() {
                       </span>
                     )}
                   </a>
+                  <button
+                    type="button"
+                    onClick={() => void handleSignOutAndSwitch()}
+                    className="inline-flex h-11 items-center gap-2 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-5 text-sm font-semibold text-[var(--ink)] hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+                  >
+                    <LogOut className="h-4 w-4 text-[var(--oxford)]" strokeWidth={1.65} aria-hidden="true" />
+                    <span>Sign out / Switch account</span>
+                  </button>
                 </>
               ) : (
                 <>
