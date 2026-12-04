@@ -21,6 +21,9 @@ pnpm-debug.log*
 
 # ---- Local-only workspace: docs, seed SQL, launcher, portable tools ----
 /extras/
+/.tools/
+/.env
+/.env.vm
 __pycache__/
 *.py[cod]
 
