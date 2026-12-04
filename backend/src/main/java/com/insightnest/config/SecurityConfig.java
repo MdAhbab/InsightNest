@@ -110,7 +110,7 @@ public class SecurityConfig {
                                 writeError(request, response, HttpServletResponse.SC_FORBIDDEN,
                                         "Forbidden", "You do not have permission to perform this action")))
                 .authenticationProvider(authenticationProvider())
-                .addFilterBefore(apiAbuseGuardFilter, JwtAuthenticationFilter.class)
+                .addFilterBefore(apiAbuseGuardFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
