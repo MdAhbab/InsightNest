@@ -11,6 +11,7 @@ import com.insightnest.exception.ApiException;
 import com.insightnest.funding.FundingCampaign;
 import com.insightnest.funding.FundingCampaignRepository;
 import com.insightnest.funding.FundingCampaignStatus;
+import com.insightnest.ml.vector.SemanticVectorStoreService;
 import com.insightnest.profile.FacultyProfile;
 import com.insightnest.profile.FacultyProfileRepository;
 import com.insightnest.profile.LearnerProfile;
@@ -60,6 +61,8 @@ public class DiscoveryService {
             "center", "centre", "academy", "of", "the", "and", "for", "in", "at", "de", "la"
     );
 
+    public static final String HYBRID_ENGINE_LABEL = SemanticVectorStoreService.HYBRID_ENGINE_LABEL;
+
     private final ClassicalMlSearchEngine searchEngine;
     private final UniversityRepository universityRepository;
     private final ProgramRepository programRepository;
@@ -71,6 +74,7 @@ public class DiscoveryService {
     private final UserService userService;
     private final ScholarshipRepository scholarshipRepository;
     private final FundingCampaignRepository fundingCampaignRepository;
+    private final SemanticVectorStoreService semanticVectorStoreService;
 
     public DiscoveryService(
             ClassicalMlSearchEngine searchEngine,
@@ -85,7 +89,25 @@ public class DiscoveryService {
     ) {
         this(searchEngine, universityRepository, programRepository, researchProjectRepository,
                 userRepository, facultyProfileRepository, learnerProfileRepository,
-                savedItemRepository, userService, null, null);
+                savedItemRepository, userService, null, null, null);
+    }
+
+    public DiscoveryService(
+            ClassicalMlSearchEngine searchEngine,
+            UniversityRepository universityRepository,
+            ProgramRepository programRepository,
+            ResearchProjectRepository researchProjectRepository,
+            UserRepository userRepository,
+            FacultyProfileRepository facultyProfileRepository,
+            LearnerProfileRepository learnerProfileRepository,
+            SavedItemRepository savedItemRepository,
+            UserService userService,
+            ScholarshipRepository scholarshipRepository,
+            FundingCampaignRepository fundingCampaignRepository
+    ) {
+        this(searchEngine, universityRepository, programRepository, researchProjectRepository,
+                userRepository, facultyProfileRepository, learnerProfileRepository,
+                savedItemRepository, userService, scholarshipRepository, fundingCampaignRepository, null);
     }
 
     @Autowired
@@ -100,7 +122,8 @@ public class DiscoveryService {
             SavedItemRepository savedItemRepository,
             UserService userService,
             ScholarshipRepository scholarshipRepository,
-            FundingCampaignRepository fundingCampaignRepository
+            FundingCampaignRepository fundingCampaignRepository,
+            SemanticVectorStoreService semanticVectorStoreService
     ) {
         this.searchEngine = searchEngine;
         this.universityRepository = universityRepository;
@@ -113,6 +136,7 @@ public class DiscoveryService {
         this.userService = userService;
         this.scholarshipRepository = scholarshipRepository;
         this.fundingCampaignRepository = fundingCampaignRepository;
+        this.semanticVectorStoreService = semanticVectorStoreService;
     }
 
     @Transactional(readOnly = true)
@@ -574,7 +598,10 @@ public class DiscoveryService {
             }
         }
 
-        List<ClassicalMlSearchEngine.ScoredMatch> ranked = searchEngine.rank(safeQuery, List.of(), documents, false);
+        List<ClassicalMlSearchEngine.ScoredMatch> ranked = rankWithOptionalHybridRrf(safeQuery, documents);
+        String activeEngineLabel = semanticVectorStoreService != null
+                ? HYBRID_ENGINE_LABEL
+                : ClassicalMlSearchEngine.ENGINE_LABEL;
 
         Map<String, Integer> countsByType = new LinkedHashMap<>();
         countsByType.put(DiscoveryEntityType.UNIVERSITY.name(), 0);
@@ -619,11 +646,133 @@ public class DiscoveryService {
         return new DiscoverySearchResponse(
                 safeQuery,
                 searchEngine.extractUniqueDisplayTokens(safeQuery),
-                ClassicalMlSearchEngine.ENGINE_LABEL,
+                activeEngineLabel,
                 totalResults,
                 countsByType,
                 pageSlice
         );
+    }
+
+    /**
+     * Fuses ClassicalMlSearchEngine BM25/TF-IDF lexical ranks with SemanticVectorStoreService
+     * 256d Cosine Similarity ranks via Reciprocal Rank Fusion (RRF, k = 60).
+     */
+    private List<ClassicalMlSearchEngine.ScoredMatch> rankWithOptionalHybridRrf(
+            String safeQuery,
+            List<ClassicalMlSearchEngine.IndexedDocument> documents
+    ) {
+        List<ClassicalMlSearchEngine.ScoredMatch> lexicalRanked = searchEngine.rank(safeQuery, List.of(), documents, false);
+        if (semanticVectorStoreService == null || safeQuery == null || safeQuery.isBlank() || documents.isEmpty()) {
+            return lexicalRanked;
+        }
+
+        String normQ = searchEngine.normalizeText(safeQuery);
+        if (normQ.isEmpty()) {
+            return lexicalRanked;
+        }
+
+        Map<String, Integer> lexicalRankByKey = new HashMap<>();
+        Map<String, ClassicalMlSearchEngine.ScoredMatch> lexicalMatchByKey = new HashMap<>();
+        for (int i = 0; i < lexicalRanked.size(); i++) {
+            ClassicalMlSearchEngine.ScoredMatch m = lexicalRanked.get(i);
+            lexicalRankByKey.put(m.docKey(), i + 1);
+            lexicalMatchByKey.put(m.docKey(), m);
+        }
+
+        float[] queryVec = semanticVectorStoreService.embedQuery256d(safeQuery);
+        record VecCandidate(ClassicalMlSearchEngine.IndexedDocument doc, float[] docVec, double cosine) {
+        }
+
+        List<VecCandidate> vectorCandidates = new ArrayList<>();
+        Map<String, VecCandidate> vecByKey = new HashMap<>();
+        for (ClassicalMlSearchEngine.IndexedDocument doc : documents) {
+            float[] docVec = semanticVectorStoreService.findEntryByDocKey(doc.docKey())
+                    .map(SemanticVectorStoreService.IndexedVectorEntry::vector)
+                    .orElseGet(() -> semanticVectorStoreService.embedQuery256d(
+                            doc.title() + " " + String.join(" ", doc.secondaryNames()) + " "
+                                    + String.join(" ", doc.explicitKeywords()) + " " + doc.bodyText()
+                    ));
+            double cos = semanticVectorStoreService.cosineSimilarity(queryVec, docVec);
+            VecCandidate vc = new VecCandidate(doc, docVec, cos);
+            vecByKey.put(doc.docKey(), vc);
+            if (cos >= 0.18 || lexicalMatchByKey.containsKey(doc.docKey())) {
+                vectorCandidates.add(vc);
+            }
+        }
+
+        vectorCandidates.sort(Comparator
+                .comparingDouble(VecCandidate::cosine).reversed()
+                .thenComparing(vc -> vc.doc().docKey()));
+
+        Map<String, Integer> vectorRankByKey = new HashMap<>();
+        for (int i = 0; i < vectorCandidates.size(); i++) {
+            vectorRankByKey.put(vectorCandidates.get(i).doc().docKey(), i + 1);
+        }
+
+        Set<String> unionKeys = new LinkedHashSet<>();
+        unionKeys.addAll(lexicalRankByKey.keySet());
+        unionKeys.addAll(vectorRankByKey.keySet());
+
+        record FusedEntry(double fusedOrderingScore, ClassicalMlSearchEngine.ScoredMatch match) {
+        }
+        List<FusedEntry> fused = new ArrayList<>(unionKeys.size());
+
+        for (String key : unionKeys) {
+            Integer lexRank = lexicalRankByKey.get(key);
+            Integer vecRank = vectorRankByKey.get(key);
+            ClassicalMlSearchEngine.ScoredMatch lex = lexicalMatchByKey.get(key);
+            VecCandidate vc = vecByKey.get(key);
+            double cos = vc != null ? vc.cosine() : 0.0;
+
+            double rrf = semanticVectorStoreService.hybridRrfScore(lexRank, vecRank, SemanticVectorStoreService.RRF_K);
+            double exactAnchor = (lex != null && lex.exactKeywordMatch() && lex.rawScore() >= 2.5) ? 0.020 : 0.0;
+            double fusedOrdering = rrf + exactAnchor + (0.0005 * cos) + (lex != null ? 0.0004 * lex.rawScore() : 0.0);
+
+            int vecPct = SemanticVectorStoreService.calibrateSimilarityPercent(cos);
+            int displayScore;
+            List<String> matchedKeywords;
+            String reason;
+            boolean exactMatch = lex != null && lex.exactKeywordMatch();
+
+            if (lex != null) {
+                displayScore = Math.max(lex.score(), Math.min(99, (int) Math.round(0.68 * lex.score() + 0.32 * vecPct)));
+                matchedKeywords = lex.matchedKeywords();
+                reason = cos >= 0.25
+                        ? lex.matchReason() + " · RRF Vector cos " + String.format(Locale.ROOT, "%.2f", cos)
+                        : lex.matchReason() + " · Hybrid RRF";
+            } else {
+                displayScore = Math.min(92, vecPct);
+                List<String> concepts = semanticVectorStoreService.getEmbeddingClient()
+                        .sharedConceptLabels(queryVec, vc != null ? vc.docVec() : null, 3);
+                matchedKeywords = !concepts.isEmpty()
+                        ? concepts
+                        : (vc != null ? vc.doc().explicitKeywords().stream().limit(3).toList() : List.of());
+                reason = "256d Semantic Vector concept match (cos "
+                        + String.format(Locale.ROOT, "%.2f", cos) + ") · Hybrid RRF";
+            }
+
+            fused.add(new FusedEntry(
+                    fusedOrdering,
+                    new ClassicalMlSearchEngine.ScoredMatch(
+                            key,
+                            Math.max(1, Math.min(100, displayScore)),
+                            fusedOrdering,
+                            lex != null ? lex.tfidfCosine() : Math.round(cos * 1000.0) / 1000.0,
+                            lex != null ? lex.bm25Score() : 0.0,
+                            lex != null ? lex.keywordBoost() : 0.0,
+                            exactMatch,
+                            matchedKeywords,
+                            reason
+                    )
+            ));
+        }
+
+        fused.sort(Comparator
+                .comparingDouble(FusedEntry::fusedOrderingScore).reversed()
+                .thenComparing(f -> f.match().exactKeywordMatch(), Comparator.reverseOrder())
+                .thenComparing(f -> f.match().docKey()));
+
+        return fused.stream().map(FusedEntry::match).toList();
     }
 
     @Transactional(readOnly = true)
@@ -672,7 +821,7 @@ public class DiscoveryService {
                 university.getId(),
                 university.getName(),
                 interestVector.personalized,
-                ClassicalMlSearchEngine.ENGINE_LABEL,
+                semanticVectorStoreService != null ? HYBRID_ENGINE_LABEL : ClassicalMlSearchEngine.ENGINE_LABEL,
                 interestVector.profileSummary,
                 recommendedSubjects,
                 recommendedResearch,

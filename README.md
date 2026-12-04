@@ -1,127 +1,108 @@
 # InsightNest
 
-InsightNest is an academic opportunity platform for learners, faculty, university representatives, and admins: university and program discovery, program and scholarship applications, research collaboration, a resource library, community forums, webinars, saved items, in-app notifications, private messaging, and four AI advisory features.
+InsightNest is a global academic research, admissions, and science-philanthropy platform uniting **Learners**, **Faculty PIs**, **University Admissions Representatives**, **Research Funders**, and **Administrators** across 16 international regions: a real global academic atlas, MySQL-persisted 256d Vector DB + Reciprocal Rank Fusion (RRF) hybrid search, 4 classical machine learning models, 4 API-call-backed embedded agentic workflows, copyright-safe DOI + private-PDF AI paper review verification, a merit-only Faculty-Private Priority Inbox, direct 0%-fee research grantmaking, community Q&A forums, and scholarly publishing workflows.
 
 ## Architecture
 
 | Layer | Stack |
 | --- | --- |
-| Frontend | React 18 + TypeScript + Vite 6, Tailwind CSS v4, Radix UI, GSAP/Motion + Three.js, fetch-based API client |
-| Backend | Spring Boot 3 (Java 17), Spring Security (JWT), Spring Data JPA |
-| Database | MySQL 8 |
-| File storage | Local `storage/` directory (configurable via `STORAGE_PATH`) |
+| Frontend | React 18 + TypeScript + Vite 6, Tailwind CSS v4, Radix UI, Motion/GSAP + Three.js, typed fetch API client |
+| Backend | Spring Boot 3.3 (Java 17), Spring Security (JWT + Rotating Refresh Tokens), Spring Data JPA, Apache PDFBox 3 |
+| Vector & ML Layer | MySQL `vector_embeddings` (256d Concept-Manifold + Gemini/OpenAI Embeddings), Hot Cosine Index, RRF (`k=60`), L2 Logistic Regression, Cosine `k-NN`, Spherical K-Means++, Multinomial Naive Bayes |
+| Database & Storage | MySQL 8 + local `storage/` directory (`STORAGE_PATH`) |
 
 Repository layout:
 
-- [backend/](backend/) — Spring Boot API (`com.insightnest.*` feature modules: auth, user, profile, university, program, scholarship, research, resource, forum, webinar, contact, faq, notification, audit, saved, admin, **messaging**, **agent**)
-- [frontend/](frontend/) — React UI (editorial redesign; hash-routed pages, shared components, typed API client, auth/session context)
-- `extras/` — local-only workspace, **gitignored**: `docs/` (product spec, agent contracts, plans,
-  design docs), `seed/` (MySQL seed data), `run.py` (one-command launcher) and `.tools/` (portable
-  runtimes the launcher downloads)
+- [backend/](backend/) — Spring Boot API (`com.insightnest.*` modules: `auth`, `user`, `profile`, `university`, `program`, `scholarship`, `research`, `faculty`, `funding`, `publishing`, `resource`, `forum`, `community`, `webinar`, `discovery`, **`ml`**, **`aiworkflow`**, **`subscription`**, `messaging`, `agent`, `notification`, `audit`, `saved`, `admin`)
+- [frontend/](frontend/) — React editorial UI (**Manuscript** light & **Observatory** dark themes, hash-routed workspaces, typed API clients)
+- `extras/` — local launcher (`python extras/run.py`), portable JDK 17 / Maven toolchain (`extras/.tools/`), and MySQL seed snapshot (`extras/seed/insightnest_seed.sql`)
 - [LICENSE](LICENSE) — MIT
 
-Roles: `LEARNER`, `FACULTY`, `UNIVERSITY_REP`, `ADMIN`. The frontend presents these as Learner, Faculty, Rep, and Admin, each with its own portal (dashboard, researcher console, rep console, admin CMS).
+Stakeholder roles: `LEARNER`, `FACULTY`, `UNIVERSITY_REP`, `FUNDER`, `ADMIN`.
 
-Cross-cutting concerns are decoupled through in-process domain events (Spring `ApplicationEventPublisher`): services publish events such as application-status changes, join-request activity, logins, and admin actions; the notification and audit modules consume them via `@EventListener`. Swapping the in-process bus for an external broker later requires changing only the publish/listen edges, not the domain services.
+---
 
-## Backend setup
+## Quick Start (Zero External Containers Required)
+
+Teammates pulling `main` only need **MySQL 8**, **Java 17**, and **Node 18+** (or simply Python 3 to run the one-command launcher — no Qdrant/Milvus/Docker containers or paid API keys are required):
+
+```bash
+python extras/run.py            # add --reseed to rebuild the seed snapshot
+```
+
+Or start backend and frontend manually:
 
 1. Create a MySQL database named `insightnest`.
-2. Copy [backend/.env.example](backend/.env.example) to `backend/.env` and update credentials. `JWT_SECRET` must be at least 32 characters.
-3. From the `backend` folder, run:
+2. Copy [backend/.env.example](backend/.env.example) to `backend/.env` and set your MySQL credentials (`JWT_SECRET` >= 32 characters). Leave `GEMINI_API_KEY` / `OPENAI_API_KEY` blank for 100% local deterministic execution, or add either key to activate live LLM calls.
+3. Run the backend (JDK 17):
+   ```bash
+   cd backend
+   mvn spring-boot:run
+   ```
+   API runs at `http://localhost:8080` (`http://localhost:8080/swagger-ui/index.html`). Run backend tests with `mvn test`.
+4. Run the frontend:
+   ```bash
+   cd frontend
+   npm install
+   npm run dev        # http://localhost:5173
+   npm run typecheck  # tsc --noEmit
+   npm run build      # production bundle
+   ```
 
-```bash
-mvn spring-boot:run
-```
+---
 
-Requires JDK 17–21 (newer JDKs are not yet supported by this Spring Boot generation; `run.py` handles this automatically). The API runs on `http://localhost:8080` and Swagger UI is available at `http://localhost:8080/swagger-ui/index.html`.
+## 10-Persona Passwordless Showcase Auth (2 Per Stakeholder Role)
 
-Run the unit tests with `mvn test` (auth rules, JWT issuing/validation, application deadline/duplicate rules, notification ownership).
+On `#/login`, InsightNest provides **1-click passwordless JWT sign-in** (`GET /api/v1/auth/personas` & `POST /api/v1/auth/persona-login`) across **10 named academic personas** (2 per stakeholder role) so teammates and evaluators can inspect every workflow and cross-stakeholder privacy boundary cleanly. To switch personas, click **Sign out** first to return to `#/login`:
 
-### API conventions
-
-- Base path is `/api/v1`; protected endpoints require a `Bearer` access token from `POST /api/v1/auth/login`.
-- Controllers return response DTOs (Java records with `from(entity)` factories), never JPA entities; embedded users expose only `id`, `fullName`, and `roles`.
-- List endpoints are paginated: `?page=0&size=20` (default size 20, max 100). Responses use the shape `{ "content": [...], "page": { "size", "number", "totalElements", "totalPages" } }`.
-- Errors use a standard shape: `{ "timestamp", "status", "error", "message", "path" }` (plus an `errors` field map for validation failures).
-- Refresh tokens rotate on use (`POST /api/v1/auth/refresh`); expired and revoked tokens are purged by a daily scheduled job.
-- Resource uploads accept PDF, DOC, DOCX, PPT, PPTX up to 20 MB. Non-public resources require authentication to download.
-- CORS origins are configurable via `CORS_ALLOWED_ORIGINS` (comma-separated; defaults to `http://localhost:5173`).
-
-### Feature endpoints beyond the basics
-
-- `GET/PATCH/POST /api/v1/notifications`, `/{id}/read`, `/read-all` — per-user notifications, emitted on application reviews, research join-request activity, and new messages.
-- `GET/POST/DELETE /api/v1/saved-items` — save universities, programs, scholarships, research projects, webinars, or resources.
-- `POST /api/v1/programs/applications/{id}/withdraw`, `POST /api/v1/scholarships/applications/{id}/withdraw` — applicant withdraws a pending application.
-- `GET /api/v1/admin/stats` (admin) — dashboard counts (users, catalogue sizes, pending applications/join-requests, new contact messages).
-- `GET /api/v1/admin/audit-logs` (admin) — audit trail of logins, registrations, admin CRUD, application reviews, uploads, and agent runs.
-- `POST /api/v1/users/me/password` — change password (revokes refresh tokens). `GET /api/v1/users/{id}/public` — public profile.
-
-### Messaging
-
-- `GET /api/v1/messages` — my conversations (unread counts, last preview). `POST /api/v1/messages` `{recipientId|recipientEmail, subject, body}` opens a conversation.
-- `GET /api/v1/messages/{id}` returns the thread (marks incoming read); `POST /api/v1/messages/{id}/reply` `{body}`. Participants only; a new message notifies the other party.
-
-### AI features (Gemma-pluggable agents)
-
-Four advisory features run on a deterministic heuristic over live data by default. Set `AGENT_LLM_ENABLED=true` in `backend/.env` to narrate them with an LLM: local Ollama (`OLLAMA_BASE_URL`, `OLLAMA_MODEL`, default `gemma4:e4b`) first, then OpenAI or Gemini when their API keys are set, then the heuristic again if every provider fails. All are authenticated and audit-logged as `AGENT_RUN`.
-
-- `POST /api/v1/agent/counsellor` `{message, history?}` — study-path advice with program/scholarship citations.
-- `GET /api/v1/agent/matchmaker` (learner) — open research projects ranked against the learner profile with a score and rationale.
-- `POST /api/v1/agent/librarian` `{question}` — semantic Q&A over the resource library with citations.
-- `GET /api/v1/agent/digest` — personalised deadline bulletin (saved items, registrations, soonest catalogue deadlines).
-- `POST /api/v1/agent/sentinel/run` — deliver the digest as an in-app notification (idempotent per ISO week). A weekly job does this for every user when `AGENT_SENTINEL_ENABLED=true`.
-
-## Frontend setup
-
-1. Copy [frontend/.env.example](frontend/.env.example) to `frontend/.env` if you need a custom API URL (`VITE_API_URL`, defaults to `http://localhost:8080/api/v1`).
-2. From the `frontend` folder, run:
-
-```bash
-npm install
-npm run dev        # Vite dev server on http://localhost:5173
-npm run build      # type-checks (tsc --noEmit) then builds for production (Vercel runs `vite build` only)
-npm run typecheck  # type-check only
-npm run preview    # preview the production build
-```
-
-**Local demo mode.** Set `VITE_DEMO_MODE=true` and `VITE_DEMO_PASSWORD=Admin@123` in `frontend/.env` to skip the sign-in screen. The app signs in as the seeded learner, and the account menu gets a *View as* switch for Learner/Faculty/Rep/Admin. Sessions are real JWTs, so the backend is unchanged. Leave both unset in production; no credentials are bundled then.
-
-Every data view loads live API data with explicit loading, error (with retry), and empty states. Auth uses JWT access + rotating refresh tokens, refreshed automatically once on a `401` before redirecting to login. Role determines the landing portal: learners → dashboard, faculty → researcher console, reps → rep console, admins → CMS. Logged-in users can save items, message faculty/admissions, apply to programmes/scholarships/research, register for webinars, and use the four AI features.
-
-### Theme & design
-
-The frontend is an editorial redesign with two hand-built themes — **Manuscript** (warm-paper light) and **Observatory** (near-black dark) — toggled in the navigation and persisted to `localStorage` (defaults to the system preference). Motion uses GSAP/Motion scroll choreography with Three.js accent scenes; design tokens live in [frontend/src/styles/](frontend/src/styles/). The classic palette from the product spec (`extras/docs/Project_details.md`) remains the reference brand.
-
-## One-command local run
-
-From the workspace root, run:
-
-```bash
-python extras/run.py            # add --reseed to re-import the seed data
-```
-
-The launcher checks Java (17–21; an unsupported system JDK triggers a portable JDK 17 download), Maven, Node, npm, `.env` files, MySQL reachability **and login** (it creates the database if missing). Missing runtimes are downloaded into `extras/.tools/`, frontend packages are installed when needed, both servers are started, the seed is imported into an empty database, and the browser opens automatically. On a failed start it prints a hint for known causes (bad DB credentials, busy port, wrong JDK).
-
-## Seeded login credentials
-
-After importing `extras/seed/insightnest_seed.sql`, use these demo accounts:
-
-| Role | Email | Password |
+| Stakeholder Role | Named Personas | Key Showcase State |
 | --- | --- | --- |
-| Admin | `admin@insightnest.com` | `Admin@123` |
-| Learner | `nusrat.jahan@insightnest.com` | `Admin@123` |
-| Learner | `rafiul.islam@insightnest.com` | `Admin@123` |
-| Faculty | `farhan.rahman@insightnest.com` | `Admin@123` |
-| Faculty | `sabina.yasmin@insightnest.com` | `Admin@123` |
-| Rep | `rep.demo@insightnest.com` | `Admin@123` |
+| **Learners (2)** | **Nusrat Jahan** (`nusrat.jahan@insightnest.com`) · **Arif Hossain** (`arif.hossain@insightnest.com`) | Nusrat holds verified paper reviews + completed AI Viva for Prof. Farhan Rahman; Arif holds an active **Researcher Pro** PPP subscription |
+| **Faculty PIs (2)** | **Prof. Dr. Farhan Rahman** (`farhan.rahman@insightnest.com`) · **Prof. Dr. Lukas Meier** (`lukas.meier@insightnest.com`) | Prof. Rahman sees Nusrat pinned #1 in his private **Priority Prep** inbox; Prof. Meier's separate inbox verifies strict cross-faculty privacy (`viewer.id == faculty.id` only) |
+| **University Reps (2)** | **Tanvir Ahmed** (BUET Admissions Desk) · **Dr. Claire Moreau** (TUM Graduate Admissions Desk) | Manage institutional degree programmes, step-by-step application procedures, and applicant pipelines (`#/rep`) |
+| **Research Funders (2)** | **Dr. Tariq Mahmud** (Frontier Science Catalyst) · **Elena Rostova** (Helvetia Frontier Research Trust) | Full Grantmaking Ledger, 1-click Non-Commercial NDA Vault, Printable 0%-Fee Grant Certificates, and AI Technical Due-Diligence (`#/funder`) |
+| **Administrators (2)** | **Dr. Kamal Uddin** (Academic Governance Lead) · **Sarah Jenkins** (Institutional Compliance Lead) | Platform governance, audit trail, user role management, and catalogue moderation (`#/admin`) |
 
-If login returns `500`, restart the backend and confirm `JWT_SECRET` is at least 32 characters. If the seeded emails exist but credentials fail, re-run `extras/seed/reset_demo_passwords.sql` to reset demo passwords back to `Admin@123`.
+Standard email + password login (`Admin@123` on seeded accounts) and new account registration remain available alongside persona sign-in.
 
-## Notes
+---
 
-- One-time admin setup is available at `POST /api/v1/admin/bootstrap` when `BOOTSTRAP_SECRET` is configured and no admin user exists.
-- Suspended or disabled accounts cannot log in, refresh tokens, or use existing access tokens.
-- Sample data in `extras/seed/insightnest_seed.sql` covers users, an international catalogue of universities, programs, scholarships, research projects, resources, forums, and webinars, plus applications, contacts, and FAQs.
-- A few prototype-only controls (third-party connections, 2FA/passkeys, data export, account deletion, admin media delete, faculty exam-template builder) are intentionally device-local and labelled as such in the UI.
-- File uploads are stored locally in `backend/storage/` by default (gitignored).
+## Embedded Vector Store, 4 Classical ML Models & Hybrid RRF Search
+
+### 1. MySQL-Persisted Vector Store (`vector_embeddings`) + Reciprocal Rank Fusion (`RRF`)
+- On `ApplicationReadyEvent`, `SemanticVectorStoreService` bulk-indexes all **8 entity types** (`UNIVERSITY`, `PROGRAM`, `FACULTY`, `RESEARCH`, `SCHOLARSHIP`, `FUNDING`, `RESOURCE`, `VENUE`) into MySQL `vector_embeddings` and a thread-safe hot cosine index in **< 500ms** using SHA-256 `contentHash` skip detection and batched `saveAll`.
+- **`EmbeddingClient` (`256d`):** Projects documents across **32 curated Academic Semantic Concept Manifolds** (dimensions `0..31`, aligning synonyms such as `{neural, transformer, llm, pytorch}` or `{hydrology, monsoon, watershed, arsenic}`) plus signed Murmur/FNV unigram, bigram, and character 4-gram subword hashing (`32..255`), L2-normalized to unit length (`local-semantic-256d`). Setting `AGENT_EMBEDDINGS_LIVE_API=true` enables live query embeddings via Gemini `text-embedding-004` or OpenAI `text-embedding-3-small`.
+- **Hybrid Search (`GET /api/v1/discovery/search`):** `DiscoveryService` fuses dense 256d Vector Cosine ranks with `ClassicalMlSearchEngine` BM25/TF-IDF lexical ranks via **Reciprocal Rank Fusion (`RRF`, `k = 60`)**.
+
+### 2. Four Classical Machine Learning Endpoints (`/api/v1/ml/**`)
+- `GET /api/v1/ml/vector-status` — Live vector index telemetry (`256d`, per-entity counts, active provider, RRF engine label).
+- `GET /api/v1/ml/similar/{entityType}/{entityId}?limit=4` — **Cosine `k-NN`** nearest-neighbor recommendations (excluding self) with shared latent academic concepts across Universities, Programmes, Scholarships, Faculty, Open Labs, and Grants.
+- `GET /api/v1/ml/clusters?k=4` — **Spherical K-Means++ Clustering** (Arthur-Vassilvitskii $D^2$ centroid seeding + cosine Lloyd iterations) over active `RESEARCH`, `FUNDING`, and `PROGRAM` vectors on Explore & Matchmaker.
+- `POST /api/v1/ml/admission-readiness` — **Calibrated L2 Logistic Regression** $\sigma(w^\top x + b)$ over 6 standardized features (CGPA, IELTS, publications, project portfolio, 256d profile-to-target vector cosine, and degree-level selectivity fit), returning per-feature log-odds `featureAttributions` and `actionableGaps`. Includes the **Researcher Pro Interactive What-If Simulator** (`hypotheticalCgpa`, `hypotheticalIelts`, `extraPublications`, `extraProjects` -> live `deltaPercent`; cleanly locked with `whatIfLockedForFree = true` on `FREE_SCHOLAR`).
+- `POST /api/v1/ml/classify-text` — **Multinomial Naive Bayes** ($\alpha = 0.5$ Laplace smoothing across 8 canonical academic disciplines), powering auto-category & tag suggestions in Forums and discipline classification in the Publishing Hub.
+
+---
+
+## Four API-Call-Backed Embedded Agentic Workflows (`/api/v1/ai-workflows/**`)
+
+Routed through `AgenticLlmGateway`: tries **Google Gemini** (`GEMINI_API_KEY`) -> **OpenAI** (`OPENAI_API_KEY`) -> **Local Ollama** (`AGENT_LLM_ENABLED=true`), and automatically executes a **context-grounded multi-step synthesis fallback** when no API key is set so teammates always receive `200 OK` structured scholarly outputs.
+
+**Subscriber Credit Gate (`UserSubscription`):** `FREE_SCHOLAR` accounts include **5 monthly AI workflow credits** (`HTTP 402 PAYMENT_REQUIRED` once all 5 are used); **Researcher Pro** subscribers (`#/pricing`, including Regional PPP) receive **unlimited** agentic workflows (`remainingCredits = null`).
+
+1. **Paper Methodology Synthesis & Correspondence Copilot:**
+   - `POST /api/v1/ai-workflows/paper-synthesis` — Synthesizes `methodologicalThesis`, `keyAssumptions`, `vulnerableEdgeCases`, `vivaPrepQuestions`, and `k-NN` `relatedLibraryResources` from DOI/abstract/section metadata (**copyright-safe:** never exposes verbatim private PDF full text).
+   - `POST /api/v1/ai-workflows/correspondence-copilot` — Drafts grounded `CANDIDATE_OUTREACH` or `FACULTY_FIT_SUMMARY` messages anchored in verified `FacultyMaterialRead` reviews, `FacultyInterviewSession` viva scores, and lab openings.
+2. **SOP & Programme Fit Critic:**
+   - `POST /api/v1/ai-workflows/application-critic` — Critiques applicant statements against target `PROGRAM` or `SCHOLARSHIP` rubrics inside `ApplyFlow`, combining L2 Logistic Regression readiness with `k-NN` matched faculty/labs and a polished scholarly opening excerpt.
+3. **Technical Grant Due-Diligence & Milestone Auditor:**
+   - `POST /api/v1/ai-workflows/grant-diligence` — Audits `FundingCampaign` itemized budget reconciliation, 7-pillar disclosure completeness, milestone verification checks, funder diligence questions, and `k-NN` comparable campaigns.
+4. **Vector-RAG Forum Grounding & Reviewer Rebuttal Matrix:**
+   - `POST /api/v1/ai-workflows/forum-grounding` — Retrieves 256d Vector-RAG sources across Library Resources, Faculty DOI Abstracts, and Lab Blogs to draft inline `[1]`, `[2]` cited forum replies and methodological checklists.
+   - `POST /api/v1/ai-workflows/rebuttal-matrix` — Parses peer-review decision letters into a structured point-by-point `RebuttalRowDto` matrix (`pointId`, `reviewerConcern`, `severity`, `diplomaticResponse`, `manuscriptChange`) plus an Editor cover note.
+
+---
+
+## Copyright-Safe DOI Paper Judge & Faculty-Private Priority Inbox
+
+- **Abstracts + Official DOIs Publicly; Private PDFs for AI Verification Only:** Public faculty hubs share paper metadata, official `https://doi.org/...` links, abstracts, and structural section outlines — never raw PDF downloads. Professors upload private PDFs (`Apache PDFBox`) solely so the **AI Review Cross-Check Judge** can verify genuine section-level comprehension and block abstract copy-pasting.
+- **Merit-Only, Faculty-Private Priority Tag:** Candidates earn Priority Prep status for Professor $X$ **only** by completing both verified paper reviews and a scored AI Viva for Professor $X$ (never via paid subscriptions). Priority metadata is strictly visible **only** when `viewer.id == faculty.id`.

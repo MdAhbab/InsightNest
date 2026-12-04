@@ -67,12 +67,17 @@ public class SecurityConfig {
                                 "/api/v1/community/network",
                                 "/api/v1/community/users/*/network",
                                 "/api/v1/users/*/public",
-                                "/api/v1/publishing/venues/**").permitAll()
+                                "/api/v1/publishing/venues/**",
+                                "/api/v1/ml/vector-status",
+                                "/api/v1/ml/similar/**",
+                                "/api/v1/ml/clusters").permitAll()
                         .requestMatchers(HttpMethod.POST,
                                 "/api/v1/contact",
                                 "/api/v1/publishing/match",
                                 "/api/v1/publishing/assist",
-                                "/api/v1/agent/counsellor").permitAll()
+                                "/api/v1/agent/counsellor",
+                                "/api/v1/ml/classify-text",
+                                "/api/v1/ml/admission-readiness").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(handling -> handling
                         .authenticationEntryPoint((request, response, ex) ->
