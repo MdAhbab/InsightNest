@@ -53,6 +53,7 @@ import {
   InstitutionTag,
   OrcidBadge,
   QuartileBadge,
+  sanitizeExternalHttpUrl,
   ScrollableTabRow,
 } from "../components/AcademicPrimitives";
 import { ActionDrawer } from "../components/ActionDrawer";
@@ -435,11 +436,11 @@ export default function Profile() {
   const joinedYear = joinedYearMatch ? joinedYearMatch[1] : new Date().getFullYear();
 
   const externalLinks = [
-    { label: "Google Scholar", url: sp?.googleScholarUrl },
-    { label: "GitHub / Code", url: sp?.githubUrl },
-    { label: "Website", url: sp?.websiteUrl || fp?.website },
-    { label: "LinkedIn", url: sp?.linkedInUrl || fp?.linkedIn },
-  ].filter((item): item is { label: string; url: string } => Boolean(item.url?.trim()));
+    { label: "Google Scholar", url: sanitizeExternalHttpUrl(sp?.googleScholarUrl) },
+    { label: "GitHub / Code", url: sanitizeExternalHttpUrl(sp?.githubUrl) },
+    { label: "Website", url: sanitizeExternalHttpUrl(sp?.websiteUrl || fp?.website) },
+    { label: "LinkedIn", url: sanitizeExternalHttpUrl(sp?.linkedInUrl || fp?.linkedIn) },
+  ].filter((item): item is { label: string; url: string } => Boolean(item.url));
 
   const researchAndGrantsCount = projects.length + campaigns.length;
 

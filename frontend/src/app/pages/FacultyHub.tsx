@@ -35,6 +35,7 @@ import {
   ScrollableTabRow,
   formatAffiliationLine,
   getAcademicInitials,
+  sanitizeExternalHttpUrl,
 } from "../components/AcademicPrimitives";
 import {
   BezelCard,
@@ -85,18 +86,19 @@ type HubTab = "readings" | "message" | "interview";
 type ReadingFilter = "ALL" | "REQUIRED" | "UNREAD";
 
 function normalizeExternalUrl(url: string): string {
-  const trimmed = url.trim();
-  if (!trimmed) return "";
-  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  return sanitizeExternalHttpUrl(url) ?? "";
 }
 
 function cleanDoi(raw?: string | null): string {
   if (!raw) return "";
-  return raw
+  const stripped = raw
+    .replace(/[\u0000-\u001F\u007F]/g, "")
     .trim()
     .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "")
     .replace(/^doi:\s*/i, "")
     .trim();
+  const match = stripped.match(/^(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)$/);
+  return match ? match[1] : "";
 }
 
 function deriveDoiHref(material: FacultyMaterialDto): { doi: string; href: string } | null {
@@ -104,8 +106,8 @@ function deriveDoiHref(material: FacultyMaterialDto): { doi: string; href: strin
   if (direct) {
     return { doi: direct, href: `https://doi.org/${direct}` };
   }
-  const ext = (material.externalUrl ?? "").trim();
-  const match = ext.match(/(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)/i);
+  const ext = (material.externalUrl ?? "").replace(/[\u0000-\u001F\u007F]/g, "").trim();
+  const match = ext.match(/(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)/);
   if (match) {
     return { doi: match[1], href: `https://doi.org/${match[1]}` };
   }
@@ -113,9 +115,12 @@ function deriveDoiHref(material: FacultyMaterialDto): { doi: string; href: strin
 }
 
 function toHashHref(route: string): string {
-  const trimmed = (route ?? "").trim();
-  if (!trimmed) return "#/";
-  if (trimmed.startsWith("#")) return trimmed;
+  const trimmed = (route ?? "").replace(/[\u0000-\u001F\u007F]/g, "").trim();
+  if (!trimmed || /\s/.test(trimmed) || /[<>"'`]/.test(trimmed)) return "#/";
+  if (/^(?:javascript|data|vbscript|file|blob):/i.test(trimmed)) return "#/";
+  if (trimmed.startsWith("//") || trimmed.startsWith("/\\")) return "#/";
+  if (trimmed.startsWith("#/")) return trimmed;
+  if (trimmed.startsWith("#")) return `#/${trimmed.slice(1).replace(/^\/+/, "")}`;
   return `#${trimmed.startsWith("/") ? "" : "/"}${trimmed}`;
 }
 
@@ -755,6 +760,9 @@ export default function FacultyHub() {
     : null;
 
   const selectedDoiInfo = selectedMaterial ? deriveDoiHref(selectedMaterial) : null;
+  const selectedExternalHref = selectedMaterial?.externalUrl
+    ? normalizeExternalUrl(selectedMaterial.externalUrl)
+    : "";
   const isPaperOrPreprint =
     selectedMaterial?.materialType === "PAPER" || selectedMaterial?.materialType === "PREPRINT";
   const activeVerdict = selectedMaterial ? verdictMap[selectedMaterial.id] ?? null : null;
@@ -2422,11 +2430,11 @@ export default function FacultyHub() {
                         <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                       </a>
                     )}
-                    {selectedMaterial.externalUrl &&
+                    {selectedExternalHref &&
                       (!selectedDoiInfo ||
-                        !selectedMaterial.externalUrl.includes(selectedDoiInfo.doi)) && (
+                        !selectedExternalHref.includes(selectedDoiInfo.doi)) && (
                         <a
-                          href={normalizeExternalUrl(selectedMaterial.externalUrl)}
+                          href={selectedExternalHref}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 rounded-full bg-[var(--paper-raised)] px-3.5 py-1.5 text-xs font-semibold text-[var(--oxford)] ring-1 ring-[var(--rule-strong)] hover:ring-[var(--oxford)] transition-colors"
@@ -2635,8 +2643,8 @@ export default function FacultyHub() {
                   url={
                     selectedDoiInfo
                       ? selectedDoiInfo.href
-                      : selectedMaterial.externalUrl
-                      ? normalizeExternalUrl(selectedMaterial.externalUrl)
+                      : selectedExternalHref
+                      ? selectedExternalHref
                       : `${window.location.origin}${window.location.pathname}#/faculty/${hub.userId}?openMaterial=${selectedMaterial.id}`
                   }
                   refCode={`FM-${selectedMaterial.id}`}

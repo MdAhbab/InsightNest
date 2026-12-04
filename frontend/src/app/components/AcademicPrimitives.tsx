@@ -276,7 +276,113 @@ export function downloadIcsFile(filename: string, events: IcsEventInput[]): void
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// ─── 3. <AcademicMetaStrip /> ─────────────────────────────────────────────────
+// ─── 3. Safe URI Validation & <AcademicMetaStrip /> ──────────────────────────
+
+const DANGEROUS_URI_SCHEME_RE = /^(?:javascript|data|vbscript|file|blob|filesystem|about|jar|gopher):/i;
+const EXPLICIT_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
+const BARE_DOMAIN_URL_RE =
+  /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?:[/?#][^\s<>"'`]*)?$/i;
+const SAFE_MAILTO_RE = /^mailto:[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+const SAFE_DOI_TOKEN_RE = /^10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+$/;
+
+function decodeUriSafe(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function stripControlAndWrapperChars(raw?: string | null): string {
+  if (!raw) return "";
+  let cleaned = raw.replace(/[\u0000-\u001F\u007F]/g, "").trim();
+  if (cleaned.startsWith("<") && cleaned.endsWith(">")) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  return cleaned;
+}
+
+function hasDangerousSchemeOrBreakout(cleaned: string): boolean {
+  if (!cleaned) return true;
+  if (/[<>"'`]/.test(cleaned)) return true;
+  const compact = cleaned.replace(/\s+/g, "");
+  const decodedCompact = decodeUriSafe(compact).replace(/[\u0000-\u001F\u007F\s]+/g, "");
+  return (
+    DANGEROUS_URI_SCHEME_RE.test(compact) ||
+    DANGEROUS_URI_SCHEME_RE.test(decodedCompact) ||
+    cleaned.startsWith("//") ||
+    cleaned.startsWith("/\\")
+  );
+}
+
+/**
+ * Validates and normalizes external scholarly profile/publisher URLs.
+ * Allows valid `http://` and `https://` URLs (or bare domains normalized to `https://`),
+ * and strips `javascript:`, `data:`, `vbscript:`, `file:`, `blob:`, protocol-relative `//`,
+ * embedded credentials, and HTML breakout characters by returning `null`.
+ */
+export function sanitizeExternalHttpUrl(raw?: string | null): string | null {
+  const cleaned = stripControlAndWrapperChars(raw);
+  if (!cleaned || hasDangerousSchemeOrBreakout(cleaned) || /\s/.test(cleaned)) {
+    return null;
+  }
+
+  let candidate: string;
+  if (/^https?:\/\//i.test(cleaned)) {
+    candidate = cleaned;
+  } else if (EXPLICIT_SCHEME_RE.test(cleaned)) {
+    return null;
+  } else if (BARE_DOMAIN_URL_RE.test(cleaned)) {
+    candidate = `https://${cleaned}`;
+  } else {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    if (!parsed.hostname || !parsed.hostname.includes(".") && parsed.hostname !== "localhost") {
+      return null;
+    }
+    if (parsed.username || parsed.password) {
+      return null;
+    }
+    return candidate;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Validates hrefs for scholarly UI links and markdown content.
+ * Permits `#/...` routes, `#section` anchors, single-slash internal paths, safe `mailto:`,
+ * and validated `http(s)://` URLs. Neutralizes all dangerous schemes by returning `null`.
+ */
+export function sanitizeScholarlyHref(raw?: string | null): string | null {
+  const cleaned = stripControlAndWrapperChars(raw);
+  if (!cleaned || hasDangerousSchemeOrBreakout(cleaned)) {
+    return null;
+  }
+
+  if (cleaned.startsWith("#/") && !/\s/.test(cleaned)) {
+    return cleaned;
+  }
+  if (/^#[A-Za-z0-9_-]+$/.test(cleaned)) {
+    return cleaned;
+  }
+  if (cleaned.startsWith("/") && !cleaned.startsWith("//") && !cleaned.startsWith("/\\") && !/\s/.test(cleaned)) {
+    return cleaned;
+  }
+  if (SAFE_MAILTO_RE.test(cleaned)) {
+    return cleaned;
+  }
+  if (/^https?:\/\//i.test(cleaned)) {
+    return sanitizeExternalHttpUrl(cleaned);
+  }
+  return null;
+}
 
 export interface AcademicMetaStripItem {
   label?: string;
@@ -303,12 +409,13 @@ export function AcademicMetaStrip({
       style={{ boxShadow: "var(--bezel-inner-highlight)" }}
     >
       {visible.map((item, idx) => {
-        const external = Boolean(item.href && /^https?:\/\//i.test(item.href));
+        const safeHref = sanitizeScholarlyHref(item.href);
+        const external = Boolean(safeHref && /^https?:\/\//i.test(safeHref));
         const valNode = (
           <span
             className={`font-medium text-[var(--ink)] ${
               item.mono ? "font-mono tabular-nums tracking-tight" : ""
-            } ${item.href ? "underline-offset-2 group-hover:text-[var(--oxford)] group-hover:underline" : ""}`}
+            } ${safeHref ? "underline-offset-2 group-hover:text-[var(--oxford)] group-hover:underline" : ""}`}
           >
             {item.value}
           </span>
@@ -325,10 +432,10 @@ export function AcademicMetaStrip({
           </span>
         );
 
-        return item.href ? (
+        return safeHref ? (
           <a
             key={idx}
-            href={item.href}
+            href={safeHref}
             target={external ? "_blank" : undefined}
             rel={external ? "noopener noreferrer" : undefined}
             className="group inline-flex min-w-0 items-center gap-1 rounded-md py-0.5 transition-colors hover:text-[var(--oxford)]"
@@ -351,9 +458,15 @@ export function AcademicMetaStrip({
 // ─── 4. <OrcidBadge /> ────────────────────────────────────────────────────────
 
 function normalizeOrcidId(raw: string): string {
-  const trimmed = raw.trim();
+  const trimmed = raw.replace(/[\u0000-\u001F\u007F]/g, "").trim();
   const match = trimmed.match(/(\d{4}-\d{4}-\d{4}-\d{3}[\dXx])/);
-  return match ? match[1].toUpperCase() : trimmed.replace(/^https?:\/\/orcid\.org\//i, "").trim();
+  if (match) {
+    return match[1].toUpperCase();
+  }
+  return trimmed
+    .replace(/^https?:\/\/(?:www\.)?orcid\.org\//i, "")
+    .replace(/[^0-9A-Za-z-]/g, "")
+    .slice(0, 32);
 }
 
 export function OrcidBadge({
@@ -372,7 +485,8 @@ export function OrcidBadge({
 
   if (!orcid || !orcid.trim()) return null;
   const cleanId = normalizeOrcidId(orcid);
-  const href = `https://orcid.org/${cleanId}`;
+  if (!cleanId) return null;
+  const href = `https://orcid.org/${encodeURIComponent(cleanId)}`;
 
   const handleCopy = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -511,7 +625,9 @@ export function InstitutionTag({
 }) {
   if (!name || !name.trim()) return null;
   const monogram = getInstitutionMonogram(name);
-  const resolvedHref = href ?? (universityId ? `#/universities/${universityId}` : undefined);
+  const safeHref = sanitizeScholarlyHref(
+    href ?? (universityId ? `#/universities/${universityId}` : undefined)
+  );
 
   const inner = (
     <>
@@ -534,11 +650,11 @@ export function InstitutionTag({
     </>
   );
 
-  if (resolvedHref) {
-    const external = /^https?:\/\//i.test(resolvedHref);
+  if (safeHref) {
+    const external = /^https?:\/\//i.test(safeHref);
     return (
       <a
-        href={resolvedHref}
+        href={safeHref}
         target={external ? "_blank" : undefined}
         rel={external ? "noopener noreferrer" : undefined}
         className={`group inline-flex max-w-full items-center gap-2.5 rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] px-2.5 py-1.5 transition-colors hover:border-[var(--rule-strong)] ${className}`}
@@ -614,8 +730,17 @@ export function CitationBlock({
   const authorList = useMemo(() => normalizeAuthorList(authors), [authors]);
   const yearStr = String(year || new Date().getFullYear());
   const cleanVenue = venue?.trim() || "InsightNest Academic Archive";
-  const cleanDoi = doi?.trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "");
-  const resolvedUrl = url?.trim() || (typeof window !== "undefined" ? window.location.href : "");
+  const rawDoiCandidate = doi
+    ?.replace(/[\u0000-\u001F\u007F]/g, "")
+    .trim()
+    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "")
+    .replace(/^doi:\s*/i, "")
+    .trim();
+  const cleanDoi =
+    rawDoiCandidate && SAFE_DOI_TOKEN_RE.test(rawDoiCandidate) ? rawDoiCandidate : undefined;
+  const resolvedUrl =
+    sanitizeScholarlyHref(url) ||
+    (typeof window !== "undefined" ? sanitizeScholarlyHref(window.location.href) ?? "" : "");
 
   const formatted = useMemo<Record<CitationFormat, string>>(() => {
     const authorComma = authorList.join(", ");
@@ -896,7 +1021,7 @@ function stripInlineMarkdownSyntax(text: string): string {
     .replace(/`([^`]+)`/g, "$1")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/\*([^*]+)\*/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\[([^\]]+)\]\((?:[^()\r\n]*(?:\([^()\r\n]*\)[^()\r\n]*)*)\)/g, "$1")
     .trim();
 }
 
@@ -944,16 +1069,26 @@ export function extractMarkdownHeadings(content: string): MarkdownHeadingItem[] 
   return headings;
 }
 
-function isSafeHref(raw: string): boolean {
-  const trimmed = raw.trim();
-  return (
-    trimmed.startsWith("#/") ||
-    trimmed.startsWith("/") ||
-    /^https?:\/\//i.test(trimmed) ||
-    /^mailto:/i.test(trimmed)
-  );
+function extractMarkdownLinkHref(rawDestination: string): string | null {
+  let cleaned = stripControlAndWrapperChars(rawDestination);
+  if (!cleaned) return null;
+  if (DANGEROUS_URI_SCHEME_RE.test(cleaned.replace(/\s+/g, ""))) {
+    return null;
+  }
+  // Strip optional markdown link title: `[label](https://example.org "Optional Title")`
+  const titleMatch = cleaned.match(/^(\S+)\s+(?:"[^"]*"|'[^']*')$/);
+  if (titleMatch) {
+    cleaned = stripControlAndWrapperChars(titleMatch[1]);
+  }
+  return sanitizeScholarlyHref(cleaned);
 }
 
+/**
+ * Renders inline markdown strictly into React nodes (NEVER `dangerouslySetInnerHTML`).
+ * Raw HTML tags remain escaped plain text, dangerous link schemes (`javascript:`, `data:`,
+ * `vbscript:`, `file:`, `//`) are neutralized to plain text, and external links enforce
+ * `target="_blank"` + `rel="noopener noreferrer"`.
+ */
 function renderInlineMarkdown(
   text: string,
   onCitationClick?: (index: number) => void,
@@ -961,9 +1096,9 @@ function renderInlineMarkdown(
 ): ReactNode[] {
   if (!text) return [];
 
-  // Combined inline tokenizer: `code` | [label](url) | [12] | **bold** | *italic*
+  // Combined inline tokenizer: `code` | [label](url with optional balanced parens) | [12] | **bold** | *italic*
   const tokenRegex =
-    /(`[^`]+`)|(\[([^\]]+)\]\(([^)\s]+)\))|(\[(\d{1,3})\])|(\*\*([^*]+)\*\*)|(\*([^*\n]+)\*)/g;
+    /(`[^`]+`)|(\[([^\]]+)\]\(([^()\r\n]*(?:\([^()\r\n]*\)[^()\r\n]*)*)\))|(\[(\d{1,3})\])|(\*\*([^*]+)\*\*)|(\*([^*\n]+)\*)/g;
 
   const nodes: ReactNode[] = [];
   let lastIndex = 0;
@@ -991,13 +1126,13 @@ function renderInlineMarkdown(
     } else if (match[2]) {
       // Markdown link [label](url)
       const label = match[3];
-      const href = match[4];
-      if (isSafeHref(href)) {
-        const external = /^https?:\/\//i.test(href);
+      const safeHref = extractMarkdownLinkHref(match[4]);
+      if (safeHref) {
+        const external = /^https?:\/\//i.test(safeHref);
         nodes.push(
           <a
             key={key}
-            href={href}
+            href={safeHref}
             target={external ? "_blank" : undefined}
             rel={external ? "noopener noreferrer" : undefined}
             className="font-medium text-[var(--oxford)] underline decoration-[color-mix(in_srgb,var(--oxford)_40%,transparent)] underline-offset-3 hover:decoration-[var(--oxford)]"
@@ -1006,7 +1141,11 @@ function renderInlineMarkdown(
           </a>
         );
       } else {
-        nodes.push(label);
+        nodes.push(
+          <Fragment key={key}>
+            {renderInlineMarkdown(label, onCitationClick, `${key}-nl`)}
+          </Fragment>
+        );
       }
     } else if (match[5]) {
       // Numeric citation [1]

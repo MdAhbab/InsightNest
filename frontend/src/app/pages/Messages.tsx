@@ -83,9 +83,13 @@ function resolveOtherParty(
 }
 
 function extractFacultyRoute(message: string, recipientId: number | null): string {
-  const match = message.match(/#\/faculty\/\d+(?:\?[^\s)]+)?/);
+  const match = message.match(
+    /#\/faculty\/\d+(?:\?(?:openMaterial=\d+|tab=(?:readings|message|interview)))?/
+  );
   if (match) return match[0];
-  if (recipientId != null) return `#/faculty/${recipientId}`;
+  if (recipientId != null && Number.isFinite(recipientId) && recipientId > 0) {
+    return `#/faculty/${recipientId}`;
+  }
   return "#/faculty";
 }
 
@@ -144,10 +148,8 @@ export default function Messages() {
   const openMaterialParam = query.get("openMaterial");
 
   useEffect(() => {
-    if (openMaterialParam && presetRecipientId != null) {
-      window.location.hash = `#/faculty/${presetRecipientId}?openMaterial=${encodeURIComponent(
-        openMaterialParam
-      )}`;
+    if (openMaterialParam && /^\d+$/.test(openMaterialParam) && presetRecipientId != null) {
+      window.location.hash = `#/faculty/${presetRecipientId}?openMaterial=${openMaterialParam}`;
     }
   }, [openMaterialParam, presetRecipientId]);
 
@@ -197,10 +199,14 @@ export default function Messages() {
 
   const priorityCount = useMemo(
     () =>
-      isFacultyViewer
-        ? allConvBaseline.filter((c) => c.facultyPriority?.priorityQualified === true).length
+      isFacultyViewer && myId != null
+        ? allConvBaseline.filter(
+            (c) =>
+              (c.recipient?.id === myId || c.initiator?.id === myId) &&
+              c.facultyPriority?.priorityQualified === true
+          ).length
         : 0,
-    [isFacultyViewer, allConvBaseline]
+    [isFacultyViewer, myId, allConvBaseline]
   );
 
   const unreadThreadCount = useMemo(
@@ -356,8 +362,12 @@ export default function Messages() {
                     const party = resolveOtherParty(c, myId);
                     const roleLabel = resolveRoleLabel(party?.roles);
                     const hasUnread = (c.unreadCount ?? 0) > 0;
+                    const isOwnFacultyThread =
+                      isFacultyViewer &&
+                      myId != null &&
+                      (c.recipient?.id === myId || c.initiator?.id === myId);
                     const priority =
-                      isFacultyViewer && c.facultyPriority?.priorityQualified === true
+                      isOwnFacultyThread && c.facultyPriority?.priorityQualified === true
                         ? c.facultyPriority
                         : null;
                     const matchedNeeds = priority?.matchedFacultyNeeds?.slice(0, 3) ?? [];
@@ -572,10 +582,15 @@ function PrivateFacultyEvaluationBanner({
   convId: number;
   onInsertReply: (draftText: string) => void;
 }) {
+  const { session } = useSession();
   const { refreshSubscription } = useSubscription();
   const toast = useToast();
   const [copilot, setCopilot] = useState<CorrespondenceCopilotResponse | null>(null);
   const [busy, setBusy] = useState(false);
+
+  if (!session.signedIn || session.role !== "Faculty" || !priority.priorityQualified) {
+    return null;
+  }
 
   const handleRunCopilot = async () => {
     if (busy) return;
@@ -827,11 +842,16 @@ function ConversationView({
   const roleLabel = resolveRoleLabel(otherParty?.roles);
   const openedAt = messages[0]?.sentAt;
 
-  // STRICT FACULTY-ONLY GUARD: never render priority/evaluation banner unless viewer is Faculty AND priorityQualified === true
-  const facultyPriority =
+  // STRICT FACULTY-ONLY & PARTICIPANT-OWNED GUARD:
+  // Never render priority/evaluation banner unless viewer is signed-in Faculty,
+  // is a participant of this conversation, and priorityQualified === true.
+  const isOwnFacultyThread =
     session.signedIn &&
     session.role === "Faculty" &&
-    detail.facultyPriority?.priorityQualified === true
+    myId != null &&
+    (detail.recipient?.id === myId || detail.initiator?.id === myId);
+  const facultyPriority =
+    isOwnFacultyThread && detail.facultyPriority?.priorityQualified === true
       ? detail.facultyPriority
       : null;
 
