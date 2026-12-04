@@ -51,7 +51,15 @@ public class PublishingDataSeeder implements CommandLineRunner {
             }
         }
         int backfilled = 0;
+        java.util.Set<String> existingNames = new java.util.HashSet<>();
+        java.util.Set<String> existingShorts = new java.util.HashSet<>();
         for (AcademicVenue existing : venueRepository.findAll()) {
+            if (existing.getName() != null) {
+                existingNames.add(existing.getName().toLowerCase(Locale.ROOT));
+            }
+            if (existing.getShortName() != null) {
+                existingShorts.add(existing.getShortName().toLowerCase(Locale.ROOT));
+            }
             if (existing.getIssn() != null && !existing.getIssn().isBlank()) {
                 continue;
             }
@@ -72,6 +80,18 @@ public class PublishingDataSeeder implements CommandLineRunner {
                 venueRepository.save(existing);
                 backfilled++;
             }
+        }
+        java.util.List<AcademicVenue> missing = new java.util.ArrayList<>();
+        for (AcademicVenue s : seedVenues) {
+            boolean byName = s.getName() != null && existingNames.contains(s.getName().toLowerCase(Locale.ROOT));
+            boolean byShort = s.getShortName() != null && existingShorts.contains(s.getShortName().toLowerCase(Locale.ROOT));
+            if (!byName && !byShort) {
+                missing.add(s);
+            }
+        }
+        if (!missing.isEmpty()) {
+            venueRepository.saveAll(missing);
+            log.info("PublishingDataSeeder inserted {} missing flagship venue(s).", missing.size());
         }
         if (backfilled > 0) {
             log.info("PublishingDataSeeder backfilled scholarly metadata on {} existing venue(s).", backfilled);
