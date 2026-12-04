@@ -1,6 +1,7 @@
 package com.insightnest.messaging.dto;
 
 import com.insightnest.faculty.dto.CandidateReadinessDto;
+import com.insightnest.faculty.dto.FacultyInboxPriorityDto;
 import com.insightnest.messaging.Conversation;
 import com.insightnest.user.dto.UserSummary;
 
@@ -15,10 +16,11 @@ public record ConversationThreadResponse(
         Instant createdAt,
         List<MessageResponse> messages,
         UserSummary otherParty,
-        CandidateReadinessDto candidateReadiness
+        CandidateReadinessDto candidateReadiness,
+        FacultyInboxPriorityDto facultyPriority
 ) {
     public static ConversationThreadResponse from(Conversation conversation, List<MessageResponse> messages) {
-        return from(conversation, messages, null, null);
+        return from(conversation, messages, null, null, null);
     }
 
     public static ConversationThreadResponse from(
@@ -26,6 +28,16 @@ public record ConversationThreadResponse(
             List<MessageResponse> messages,
             UserSummary otherParty,
             CandidateReadinessDto candidateReadiness
+    ) {
+        return from(conversation, messages, otherParty, candidateReadiness, null);
+    }
+
+    public static ConversationThreadResponse from(
+            Conversation conversation,
+            List<MessageResponse> messages,
+            UserSummary otherParty,
+            CandidateReadinessDto candidateReadiness,
+            FacultyInboxPriorityDto facultyPriority
     ) {
         return new ConversationThreadResponse(
                 conversation.getId(),
@@ -35,7 +47,8 @@ public record ConversationThreadResponse(
                 conversation.getCreatedAt(),
                 messages,
                 otherParty,
-                candidateReadiness
+                candidateReadiness,
+                facultyPriority
         );
     }
 }

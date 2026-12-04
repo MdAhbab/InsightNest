@@ -6,6 +6,8 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
+import java.util.List;
+
 public class CreateFacultyMaterialRequest {
 
     @NotBlank(message = "Title is required")
@@ -26,11 +28,15 @@ public class CreateFacultyMaterialRequest {
 
     private String keyTakeaways;
 
-    @NotBlank(message = "Readable content text is required")
     private String contentText;
 
     @Size(max = 1000)
     private String externalUrl;
+
+    @Size(max = 180)
+    private String doi;
+
+    private List<String> sectionOutline;
 
     private Boolean requiredForContact = Boolean.TRUE;
 
@@ -102,6 +108,22 @@ public class CreateFacultyMaterialRequest {
 
     public void setExternalUrl(String externalUrl) {
         this.externalUrl = externalUrl;
+    }
+
+    public String getDoi() {
+        return doi;
+    }
+
+    public void setDoi(String doi) {
+        this.doi = doi;
+    }
+
+    public List<String> getSectionOutline() {
+        return sectionOutline;
+    }
+
+    public void setSectionOutline(List<String> sectionOutline) {
+        this.sectionOutline = sectionOutline;
     }
 
     public Boolean getRequiredForContact() {

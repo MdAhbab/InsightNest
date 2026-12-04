@@ -2,6 +2,8 @@ package com.insightnest.faculty.dto;
 
 import com.insightnest.faculty.FacultyMaterialType;
 
+import java.util.List;
+
 public class UpdateFacultyMaterialRequest {
     private String title;
     private FacultyMaterialType materialType;
@@ -11,6 +13,8 @@ public class UpdateFacultyMaterialRequest {
     private String keyTakeaways;
     private String contentText;
     private String externalUrl;
+    private String doi;
+    private List<String> sectionOutline;
     private Boolean requiredForContact;
     private Integer estimatedReadMinutes;
     private Integer displayOrder;
@@ -31,6 +35,10 @@ public class UpdateFacultyMaterialRequest {
     public void setContentText(String contentText) { this.contentText = contentText; }
     public String getExternalUrl() { return externalUrl; }
     public void setExternalUrl(String externalUrl) { this.externalUrl = externalUrl; }
+    public String getDoi() { return doi; }
+    public void setDoi(String doi) { this.doi = doi; }
+    public List<String> getSectionOutline() { return sectionOutline; }
+    public void setSectionOutline(List<String> sectionOutline) { this.sectionOutline = sectionOutline; }
     public Boolean getRequiredForContact() { return requiredForContact; }
     public void setRequiredForContact(Boolean requiredForContact) { this.requiredForContact = requiredForContact; }
     public Integer getEstimatedReadMinutes() { return estimatedReadMinutes; }

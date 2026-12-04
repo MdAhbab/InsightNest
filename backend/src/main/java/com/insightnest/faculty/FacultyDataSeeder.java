@@ -270,7 +270,7 @@ public class FacultyDataSeeder implements CommandLineRunner {
                 2026,
                 "Environmental Science & Technology (Preprint)",
                 "Evaluates hierarchical Bayesian calibration transfer for low-cost turbidity and dissolved-oxygen sensors deployed across community-managed watersheds.",
-                "• Biofouling introduces nonlinear baseline drift within 14–21 days in warm surface waters.\n"
+                "• Biofouling introduces nonlinear baseline drift within 14 to 21 days in warm surface waters.\n"
                         + "• Sparse reference grab samples combined with hierarchical calibration keep error below 9% over 90-day deployments.\n"
                         + "• Open-source firmware enables anomaly alerts directly on solar microcontrollers.",
                 "Community-led environmental monitoring holds enormous promise for closing freshwater quality data gaps, yet low-cost optical turbidity and electrochemical dissolved-oxygen probes suffer severe calibration drift when left unattended in nutrient-rich rivers. Without systematic recalibration, citizen-science datasets are frequently rejected by regulatory agencies.\n\n"
@@ -421,7 +421,37 @@ public class FacultyDataSeeder implements CommandLineRunner {
         m.setRequiredForContact(required);
         m.setEstimatedReadMinutes(readMinutes);
         m.setDisplayOrder(order);
+        String syntheticDoi = deriveSeederDoi(venue, year, title, order);
+        m.setDoi(syntheticDoi);
+        m.setExternalUrl("https://doi.org/" + syntheticDoi);
+        m.setSectionOutlineJson(FacultyMaterialOutlineUtil.toJsonArray(
+                FacultyMaterialOutlineUtil.detectSectionOutline(contentText, type)
+        ));
         return m;
+    }
+
+    private String deriveSeederDoi(String venue, int year, String title, int order) {
+        String v = venue == null ? "" : venue.toLowerCase(Locale.ROOT);
+        int hash = Math.abs(title.hashCode() % 89999) + 10000;
+        if (v.contains("nature")) {
+            return "10.1038/s42256-025-" + hash + "-" + order;
+        }
+        if (v.contains("water resources")) {
+            return "10.1029/" + year + "WR0" + hash;
+        }
+        if (v.contains("remote sensing")) {
+            return "10.1016/j.rse." + year + "." + hash;
+        }
+        if (v.contains("lancet")) {
+            return "10.1016/S2589-7500(" + (year % 100) + ")" + hash + "-X";
+        }
+        if (v.contains("arxiv")) {
+            return "10.48550/arXiv." + (year % 100) + "03." + hash;
+        }
+        if (v.contains("environmental science")) {
+            return "10.1021/acs.est." + (year % 100) + "c" + hash;
+        }
+        return "10.5281/zenodo." + (1000000 + hash + order);
     }
 
     private String buildContextBlob(FacultyProfile profile, List<ResearchProject> projects) {

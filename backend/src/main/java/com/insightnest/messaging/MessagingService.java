@@ -6,6 +6,7 @@ import com.insightnest.community.UserFollowRepository;
 import com.insightnest.exception.ApiException;
 import com.insightnest.faculty.FacultyGateService;
 import com.insightnest.faculty.dto.CandidateReadinessDto;
+import com.insightnest.faculty.dto.FacultyInboxPriorityDto;
 import com.insightnest.faculty.dto.GateStatusResponse;
 import com.insightnest.messaging.dto.ConversationSummaryResponse;
 import com.insightnest.messaging.dto.ConversationThreadResponse;
@@ -22,6 +23,7 @@ import com.insightnest.user.dto.UserSummary;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -29,7 +31,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Collectors;
 
 @Service
@@ -72,16 +77,97 @@ public class MessagingService {
         this.userFollowRepository = userFollowRepository;
     }
 
+    @Transactional(readOnly = true)
     public Page<ConversationSummaryResponse> listMyConversations(Pageable pageable) {
+        return listMyConversations(pageable, "ALL");
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ConversationSummaryResponse> listMyConversations(Pageable pageable, String filter) {
         User me = userService.getCurrentUser();
-        return conversationRepository.findByParticipant(me, pageable).map(conv -> {
-            boolean isInitiator = conv.getInitiator().getId().equals(me.getId());
+        Pageable effectivePageable = pageable != null ? pageable : PageRequest.of(0, 20);
+        String normalizedFilter = filter == null ? "ALL" : filter.trim().toUpperCase(Locale.ROOT);
+        boolean viewerIsFaculty = me.getRoles() != null && me.getRoles().contains(Role.FACULTY);
+
+        List<Conversation> conversations = conversationRepository.findAllByParticipant(me);
+        if ((conversations == null || conversations.isEmpty())) {
+            Page<Conversation> fallbackPage = conversationRepository.findByParticipant(me, effectivePageable);
+            if (fallbackPage != null && !fallbackPage.isEmpty()) {
+                conversations = fallbackPage.getContent();
+            } else if (conversations == null) {
+                conversations = List.of();
+            }
+        }
+
+        List<ConversationSummaryResponse> summaries = new ArrayList<>(conversations.size());
+        for (Conversation conv : conversations) {
+            boolean isInitiator = conv.getInitiator() != null
+                    && conv.getInitiator().getId() != null
+                    && conv.getInitiator().getId().equals(me.getId());
             long unread = messageRepository.countUnreadForUser(conv, me);
             List<ConversationMessage> lastMsgs = messageRepository.findLastMessage(conv, PageRequest.of(0, 1));
-            String preview = lastMsgs.isEmpty() ? "" : lastMsgs.get(0).getBody();
-            if (preview.length() > 100) preview = preview.substring(0, 100) + "…";
-            return ConversationSummaryResponse.from(conv, unread, preview, isInitiator);
-        });
+            String preview = (lastMsgs == null || lastMsgs.isEmpty() || lastMsgs.get(0).getBody() == null)
+                    ? ""
+                    : lastMsgs.get(0).getBody();
+            if (preview.length() > 100) {
+                preview = preview.substring(0, 100) + "...";
+            }
+
+            ThreadFacultyContext ctx = resolveFacultyCandidatePair(conv);
+            CandidateReadinessDto readiness = null;
+            FacultyInboxPriorityDto priority = null;
+            if (viewerIsFaculty
+                    && ctx != null
+                    && me.getId() != null
+                    && me.getId().equals(ctx.faculty().getId())) {
+                readiness = facultyGateService.buildCandidateReadiness(
+                        ctx.candidate(),
+                        ctx.faculty(),
+                        conv.getInterviewSessionId()
+                );
+                priority = facultyGateService.buildFacultyInboxPriority(
+                        ctx.candidate(),
+                        ctx.faculty(),
+                        me,
+                        conv.getInterviewSessionId()
+                );
+            }
+
+            summaries.add(ConversationSummaryResponse.from(conv, unread, preview, isInitiator, readiness, priority));
+        }
+
+        List<ConversationSummaryResponse> filtered = summaries.stream()
+                .filter(c -> {
+                    if ("PRIORITY".equals(normalizedFilter)) {
+                        return c.facultyPriority() != null && c.facultyPriority().priorityQualified();
+                    }
+                    if ("UNREAD".equals(normalizedFilter)) {
+                        return c.unreadCount() > 0;
+                    }
+                    return true;
+                })
+                .collect(Collectors.toCollection(ArrayList::new));
+
+        if (viewerIsFaculty) {
+            filtered.sort(Comparator
+                    .comparing((ConversationSummaryResponse c) ->
+                            c.facultyPriority() != null && c.facultyPriority().priorityQualified(), Comparator.reverseOrder())
+                    .thenComparing(c -> c.unreadCount() > 0, Comparator.reverseOrder())
+                    .thenComparingInt(c -> c.facultyPriority() != null ? -c.facultyPriority().priorityScore() : 0)
+                    .thenComparing(ConversationSummaryResponse::lastMessageAt, Comparator.nullsLast(Comparator.reverseOrder())));
+        } else {
+            filtered.sort(Comparator.comparing(
+                    ConversationSummaryResponse::lastMessageAt,
+                    Comparator.nullsLast(Comparator.reverseOrder())
+            ));
+        }
+
+        if (effectivePageable.isUnpaged()) {
+            return new PageImpl<>(filtered, effectivePageable, filtered.size());
+        }
+        int start = (int) Math.min(filtered.size(), effectivePageable.getOffset());
+        int end = Math.min(filtered.size(), start + effectivePageable.getPageSize());
+        return new PageImpl<>(filtered.subList(start, end), effectivePageable, filtered.size());
     }
 
     @Transactional(readOnly = true)
@@ -158,7 +244,7 @@ public class MessagingService {
         messageRepository.save(msg);
 
         // Notify recipient
-        String preview = request.getBody().length() > 100 ? request.getBody().substring(0, 100) + "…" : request.getBody();
+        String preview = request.getBody().length() > 100 ? request.getBody().substring(0, 100) + "..." : request.getBody();
         eventPublisher.publishEvent(new NewMessageEvent(recipient, me.getFullName(), request.getSubject(), preview));
         eventPublisher.publishEvent(new AuditEvent(me, "MESSAGE_SENT", "Conversation", conv.getId(), request.getSubject()));
 
@@ -179,11 +265,31 @@ public class MessagingService {
                 .stream().map(MessageResponse::from).toList();
         User otherParty = conv.getInitiator().getId().equals(me.getId()) ? conv.getRecipient() : conv.getInitiator();
 
-        CandidateReadinessDto readiness = resolveThreadReadiness(conv);
-        return ConversationThreadResponse.from(conv, messages, UserSummary.from(otherParty), readiness);
+        CandidateReadinessDto readiness = null;
+        FacultyInboxPriorityDto priority = null;
+        ThreadFacultyContext ctx = resolveFacultyCandidatePair(conv);
+        if (ctx != null
+                && me.getId() != null
+                && me.getId().equals(ctx.faculty().getId())
+                && me.getRoles() != null
+                && me.getRoles().contains(Role.FACULTY)) {
+            readiness = facultyGateService.buildCandidateReadiness(
+                    ctx.candidate(),
+                    ctx.faculty(),
+                    conv.getInterviewSessionId()
+            );
+            priority = facultyGateService.buildFacultyInboxPriority(
+                    ctx.candidate(),
+                    ctx.faculty(),
+                    me,
+                    conv.getInterviewSessionId()
+            );
+        }
+
+        return ConversationThreadResponse.from(conv, messages, UserSummary.from(otherParty), readiness, priority);
     }
 
-    private CandidateReadinessDto resolveThreadReadiness(Conversation conv) {
+    private ThreadFacultyContext resolveFacultyCandidatePair(Conversation conv) {
         User init = conv.getInitiator();
         User rec = conv.getRecipient();
         if (init == null || rec == null) {
@@ -194,14 +300,22 @@ public class MessagingService {
         boolean initLearner = init.getRoles() != null && init.getRoles().contains(Role.LEARNER);
         boolean recLearner = rec.getRoles() != null && rec.getRoles().contains(Role.LEARNER);
 
-        if (recFaculty && initLearner) {
-            return facultyGateService.buildCandidateReadiness(init, rec, conv.getInterviewSessionId());
+        if (recFaculty && !initFaculty && initLearner) {
+            return new ThreadFacultyContext(init, rec);
         }
-        if (initFaculty && recLearner) {
-            return facultyGateService.buildCandidateReadiness(rec, init, conv.getInterviewSessionId());
+        if (initFaculty && !recFaculty && recLearner) {
+            return new ThreadFacultyContext(rec, init);
+        }
+        if (recFaculty && !initFaculty) {
+            return new ThreadFacultyContext(init, rec);
+        }
+        if (initFaculty && !recFaculty) {
+            return new ThreadFacultyContext(rec, init);
         }
         return null;
     }
+
+    private record ThreadFacultyContext(User candidate, User faculty) {}
 
     @Transactional
     public MessageResponse reply(Long conversationId, ReplyRequest request) {
@@ -223,7 +337,7 @@ public class MessagingService {
 
         // Notify the other party
         User otherParty = conv.getInitiator().getId().equals(me.getId()) ? conv.getRecipient() : conv.getInitiator();
-        String preview = request.getBody().length() > 100 ? request.getBody().substring(0, 100) + "…" : request.getBody();
+        String preview = request.getBody().length() > 100 ? request.getBody().substring(0, 100) + "..." : request.getBody();
         eventPublisher.publishEvent(new NewMessageEvent(otherParty, me.getFullName(), conv.getSubject(), preview));
         eventPublisher.publishEvent(new AuditEvent(me, "MESSAGE_SENT", "Conversation", conv.getId(), conv.getSubject()));
 

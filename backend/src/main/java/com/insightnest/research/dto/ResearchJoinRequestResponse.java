@@ -1,6 +1,7 @@
 package com.insightnest.research.dto;
 
 import com.insightnest.faculty.dto.CandidateReadinessDto;
+import com.insightnest.faculty.dto.FacultyInboxPriorityDto;
 import com.insightnest.research.ResearchJoinRequest;
 import com.insightnest.research.ResearchJoinStatus;
 import com.insightnest.user.dto.UserSummary;
@@ -12,16 +13,25 @@ public record ResearchJoinRequestResponse(
         ResearchJoinStatus status,
         String message,
         String skills,
+        Long interviewSessionId,
         ResearchProjectResponse project,
         UserSummary requester,
         Instant createdAt,
-        CandidateReadinessDto candidateReadiness
+        CandidateReadinessDto candidateReadiness,
+        FacultyInboxPriorityDto facultyPriority
 ) {
     public static ResearchJoinRequestResponse from(ResearchJoinRequest request) {
-        return from(request, null);
+        return from(request, null, null);
     }
 
-    public static ResearchJoinRequestResponse from(ResearchJoinRequest request, CandidateReadinessDto candidateReadiness) {
+    public static ResearchJoinRequestResponse from(ResearchJoinRequest request,
+                                                   CandidateReadinessDto candidateReadiness) {
+        return from(request, candidateReadiness, null);
+    }
+
+    public static ResearchJoinRequestResponse from(ResearchJoinRequest request,
+                                                   CandidateReadinessDto candidateReadiness,
+                                                   FacultyInboxPriorityDto facultyPriority) {
         if (request == null) {
             return null;
         }
@@ -30,10 +40,12 @@ public record ResearchJoinRequestResponse(
                 request.getStatus(),
                 request.getMessage(),
                 request.getSkills(),
+                request.getInterviewSessionId(),
                 ResearchProjectResponse.from(request.getProject()),
                 UserSummary.from(request.getRequester()),
                 request.getCreatedAt(),
-                candidateReadiness
+                candidateReadiness,
+                facultyPriority
         );
     }
 }

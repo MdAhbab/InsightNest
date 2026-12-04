@@ -2,10 +2,14 @@ package com.insightnest.auth;
 
 import com.insightnest.auth.dto.AuthResponse;
 import com.insightnest.auth.dto.LoginRequest;
+import com.insightnest.auth.dto.PersonaLoginRequest;
 import com.insightnest.auth.dto.RefreshRequest;
 import com.insightnest.auth.dto.RegisterRequest;
+import com.insightnest.auth.dto.ShowcasePersonaDto;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -14,6 +18,16 @@ public class AuthController {
 
     public AuthController(AuthService authService) {
         this.authService = authService;
+    }
+
+    @GetMapping("/personas")
+    public List<ShowcasePersonaDto> listPersonas() {
+        return authService.listPersonas();
+    }
+
+    @PostMapping("/persona-login")
+    public AuthResponse personaLogin(@Valid @RequestBody PersonaLoginRequest request) {
+        return authService.personaLogin(request);
     }
 
     @PostMapping("/register")

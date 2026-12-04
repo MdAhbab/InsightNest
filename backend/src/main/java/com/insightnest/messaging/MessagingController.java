@@ -25,8 +25,9 @@ public class MessagingController {
 
     @GetMapping
     public Page<ConversationSummaryResponse> listConversations(
+            @RequestParam(required = false, defaultValue = "ALL") String filter,
             @PageableDefault(size = 20, sort = "lastMessageAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return messagingService.listMyConversations(pageable);
+        return messagingService.listMyConversations(pageable, filter);
     }
 
     @GetMapping("/unread-count")

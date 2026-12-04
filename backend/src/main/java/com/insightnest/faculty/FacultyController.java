@@ -8,9 +8,12 @@ import com.insightnest.faculty.dto.GateStatusResponse;
 import com.insightnest.faculty.dto.InterviewReplyRequest;
 import com.insightnest.faculty.dto.InterviewSessionResponse;
 import com.insightnest.faculty.dto.MarkMaterialReadRequest;
+import com.insightnest.faculty.dto.PaperReviewVerdictDto;
 import com.insightnest.faculty.dto.StartInterviewRequest;
 import com.insightnest.faculty.dto.UpdateFacultyMaterialRequest;
+import com.insightnest.faculty.dto.VerifyPaperReviewRequest;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -40,13 +43,23 @@ public class FacultyController {
     private final FacultyMaterialService materialService;
     private final FacultyGateService gateService;
     private final FacultyInterviewService interviewService;
+    private final PaperReviewJudgeService reviewJudgeService;
 
     public FacultyController(FacultyMaterialService materialService,
                              FacultyGateService gateService,
                              FacultyInterviewService interviewService) {
+        this(materialService, gateService, interviewService, null);
+    }
+
+    @Autowired
+    public FacultyController(FacultyMaterialService materialService,
+                             FacultyGateService gateService,
+                             FacultyInterviewService interviewService,
+                             PaperReviewJudgeService reviewJudgeService) {
         this.materialService = materialService;
         this.gateService = gateService;
         this.interviewService = interviewService;
+        this.reviewJudgeService = reviewJudgeService;
     }
 
     // ─── Directory & Hub ───────────────────────────────────────────────────────
@@ -100,6 +113,8 @@ public class FacultyController {
             @RequestParam(required = false) String keyTakeaways,
             @RequestParam(required = false) String contentText,
             @RequestParam(required = false) String externalUrl,
+            @RequestParam(required = false) String doi,
+            @RequestParam(required = false) String sectionOutline,
             @RequestParam(defaultValue = "true") boolean requiredForContact,
             @RequestParam(required = false) Integer estimatedReadMinutes,
             @RequestParam(required = false) MultipartFile file) {
@@ -112,6 +127,8 @@ public class FacultyController {
                 keyTakeaways,
                 contentText,
                 externalUrl,
+                doi,
+                sectionOutline,
                 requiredForContact,
                 estimatedReadMinutes,
                 file
@@ -143,6 +160,12 @@ public class FacultyController {
     public GateStatusResponse markMaterialRead(@PathVariable Long id,
                                                @Valid @RequestBody(required = false) MarkMaterialReadRequest request) {
         return gateService.markMaterialRead(id, request);
+    }
+
+    @PostMapping("/materials/{id}/verify-review")
+    public PaperReviewVerdictDto verifyMaterialReview(@PathVariable Long id,
+                                                      @RequestBody VerifyPaperReviewRequest request) {
+        return reviewJudgeService.verifyReview(id, request);
     }
 
     // ─── AI Faculty Interview Simulator (Gemini) ───────────────────────────────

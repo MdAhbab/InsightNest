@@ -130,6 +130,7 @@ public class FacultyMaterialService {
         Optional<User> currentUser = userService.findCurrentUser();
         Set<Long> myReadMaterialIds = currentUser
                 .map(user -> readRepository.findByReader(user).stream()
+                        .filter(FacultyMaterialRead::isReviewVerified)
                         .map(r -> r.getMaterial().getId())
                         .collect(Collectors.toSet()))
                 .orElse(Set.of());
@@ -212,8 +213,18 @@ public class FacultyMaterialService {
                         .collect(Collectors.toMap(r -> r.getMaterial().getId(), r -> r, (a, b) -> a)))
                 .orElse(Map.of());
 
+        boolean canViewPrivateContent = currentUser.isPresent()
+                && ((currentUser.get().getRoles() != null && currentUser.get().getRoles().contains(Role.ADMIN))
+                || (faculty.getId() != null && faculty.getId().equals(currentUser.get().getId())));
+        boolean redactContent = !canViewPrivateContent;
+
         List<FacultyMaterialResponse> materialResponses = materials.stream()
-                .map(m -> FacultyMaterialResponse.from(m, readByMaterialId.get(m.getId()), readRepository.countByMaterial(m)))
+                .map(m -> FacultyMaterialResponse.from(
+                        m,
+                        readByMaterialId.get(m.getId()),
+                        readRepository.countByMaterial(m),
+                        redactContent
+                ))
                 .toList();
 
         GateStatusResponse gateStatus = gateService.checkGate(currentUser.orElse(null), faculty);
@@ -240,7 +251,7 @@ public class FacultyMaterialService {
     public List<FacultyMaterialResponse> listMyMaterials() {
         User me = userService.getCurrentUser();
         return materialRepository.findByFacultyOrderByDisplayOrderAscCreatedAtAsc(me).stream()
-                .map(m -> FacultyMaterialResponse.from(m, null, readRepository.countByMaterial(m)))
+                .map(m -> FacultyMaterialResponse.from(m, null, readRepository.countByMaterial(m), false))
                 .toList();
     }
 
@@ -279,6 +290,15 @@ public class FacultyMaterialService {
             if (request.getExternalUrl() != null) {
                 material.setExternalUrl(trimToNull(request.getExternalUrl()));
             }
+            if (request.getDoi() != null) {
+                String normalizedDoi = FacultyMaterialOutlineUtil.normalizeDoi(request.getDoi(), material.getExternalUrl());
+                material.setDoi(normalizedDoi != null ? normalizedDoi : trimToNull(request.getDoi()));
+            } else if (material.getDoi() == null && material.getExternalUrl() != null) {
+                material.setDoi(FacultyMaterialOutlineUtil.normalizeDoi(null, material.getExternalUrl()));
+            }
+            if (request.getSectionOutline() != null) {
+                material.setSectionOutlineJson(FacultyMaterialOutlineUtil.toJsonArray(request.getSectionOutline()));
+            }
             if (request.getRequiredForContact() != null) {
                 material.setRequiredForContact(request.getRequiredForContact());
             }
@@ -297,7 +317,7 @@ public class FacultyMaterialService {
                 saved.getId(),
                 saved.getTitle()
         ));
-        return FacultyMaterialResponse.from(saved, null, readRepository.countByMaterial(saved));
+        return FacultyMaterialResponse.from(saved, null, readRepository.countByMaterial(saved), false);
     }
 
     @Transactional
@@ -307,13 +327,36 @@ public class FacultyMaterialService {
         FacultyMaterial material = new FacultyMaterial();
         material.setFaculty(me);
         material.setTitle(request.getTitle().trim());
-        material.setMaterialType(request.getMaterialType() != null ? request.getMaterialType() : FacultyMaterialType.PAPER);
+        FacultyMaterialType resolvedType = request.getMaterialType() != null
+                ? request.getMaterialType()
+                : FacultyMaterialType.PAPER;
+        material.setMaterialType(resolvedType);
         material.setPublicationYear(request.getPublicationYear());
         material.setVenue(trimToNull(request.getVenue()));
         material.setSummary(request.getSummary().trim());
         material.setKeyTakeaways(trimToNull(request.getKeyTakeaways()));
-        material.setContentText(request.getContentText().trim());
-        material.setExternalUrl(trimToNull(request.getExternalUrl()));
+
+        String resolvedContent = request.getContentText() != null && !request.getContentText().isBlank()
+                ? request.getContentText().trim()
+                : request.getSummary().trim();
+        material.setContentText(resolvedContent);
+
+        String externalUrl = trimToNull(request.getExternalUrl());
+        String normalizedDoi = FacultyMaterialOutlineUtil.normalizeDoi(request.getDoi(), externalUrl);
+        if (normalizedDoi == null && request.getDoi() != null && !request.getDoi().isBlank()) {
+            normalizedDoi = request.getDoi().trim();
+        }
+        if (externalUrl == null && normalizedDoi != null) {
+            externalUrl = "https://doi.org/" + normalizedDoi;
+        }
+        material.setExternalUrl(externalUrl);
+        material.setDoi(normalizedDoi);
+
+        List<String> outline = request.getSectionOutline() != null && !request.getSectionOutline().isEmpty()
+                ? request.getSectionOutline()
+                : FacultyMaterialOutlineUtil.detectSectionOutline(resolvedContent, resolvedType);
+        material.setSectionOutlineJson(FacultyMaterialOutlineUtil.toJsonArray(outline));
+
         material.setRequiredForContact(request.getRequiredForContact() == null || request.getRequiredForContact());
         material.setEstimatedReadMinutes(request.getEstimatedReadMinutes() != null
                 ? request.getEstimatedReadMinutes()
@@ -345,6 +388,37 @@ public class FacultyMaterialService {
                                                   boolean requiredForContact,
                                                   Integer estimatedReadMinutes,
                                                   MultipartFile file) {
+        return uploadMaterial(
+                title,
+                materialType,
+                publicationYear,
+                venue,
+                summary,
+                keyTakeaways,
+                contentText,
+                externalUrl,
+                null,
+                null,
+                requiredForContact,
+                estimatedReadMinutes,
+                file
+        );
+    }
+
+    @Transactional
+    public FacultyMaterialResponse uploadMaterial(String title,
+                                                  FacultyMaterialType materialType,
+                                                  Integer publicationYear,
+                                                  String venue,
+                                                  String summary,
+                                                  String keyTakeaways,
+                                                  String contentText,
+                                                  String externalUrl,
+                                                  String doi,
+                                                  String sectionOutlineRaw,
+                                                  boolean requiredForContact,
+                                                  Integer estimatedReadMinutes,
+                                                  MultipartFile file) {
         User me = userService.getCurrentUser();
         if (title == null || title.isBlank()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Title is required");
@@ -353,9 +427,11 @@ public class FacultyMaterialService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Summary is required");
         }
 
+        FacultyMaterialType resolvedType = materialType != null ? materialType : FacultyMaterialType.PAPER;
         String originalName = null;
         String storedFilePath = null;
         String resolvedContent = contentText != null ? contentText.trim() : "";
+        List<String> extractedHeadings = null;
 
         if (file != null && !file.isEmpty()) {
             if (file.getSize() > MAX_FILE_SIZE_BYTES) {
@@ -381,7 +457,16 @@ public class FacultyMaterialService {
                 file.transferTo(destination);
                 storedFilePath = destination.toString();
 
-                if (resolvedContent.isBlank() && ("txt".equalsIgnoreCase(extension) || "md".equalsIgnoreCase(extension))) {
+                if ("pdf".equalsIgnoreCase(extension)) {
+                    FacultyMaterialOutlineUtil.PdfExtractionResult pdfResult =
+                            FacultyMaterialOutlineUtil.extractFromPdf(destination.toFile());
+                    if (!pdfResult.fullText().isBlank()) {
+                        resolvedContent = resolvedContent.isBlank()
+                                ? pdfResult.fullText()
+                                : resolvedContent + "\n\n" + pdfResult.fullText();
+                    }
+                    extractedHeadings = pdfResult.sectionOutline();
+                } else if (resolvedContent.isBlank() && ("txt".equalsIgnoreCase(extension) || "md".equalsIgnoreCase(extension))) {
                     resolvedContent = Files.readString(destination, StandardCharsets.UTF_8).trim();
                 }
             } catch (IOException ex) {
@@ -393,16 +478,34 @@ public class FacultyMaterialService {
             resolvedContent = summary.trim();
         }
 
+        List<String> finalOutline = FacultyMaterialOutlineUtil.fromJsonArray(sectionOutlineRaw);
+        if (finalOutline.isEmpty()) {
+            finalOutline = extractedHeadings != null && !extractedHeadings.isEmpty()
+                    ? extractedHeadings
+                    : FacultyMaterialOutlineUtil.detectSectionOutline(resolvedContent, resolvedType);
+        }
+
+        String cleanedUrl = trimToNull(externalUrl);
+        String normalizedDoi = FacultyMaterialOutlineUtil.normalizeDoi(doi, cleanedUrl);
+        if (normalizedDoi == null && doi != null && !doi.isBlank()) {
+            normalizedDoi = doi.trim();
+        }
+        if (cleanedUrl == null && normalizedDoi != null) {
+            cleanedUrl = "https://doi.org/" + normalizedDoi;
+        }
+
         FacultyMaterial material = new FacultyMaterial();
         material.setFaculty(me);
         material.setTitle(title.trim());
-        material.setMaterialType(materialType != null ? materialType : FacultyMaterialType.PAPER);
+        material.setMaterialType(resolvedType);
         material.setPublicationYear(publicationYear);
         material.setVenue(trimToNull(venue));
         material.setSummary(summary.trim());
         material.setKeyTakeaways(trimToNull(keyTakeaways));
         material.setContentText(resolvedContent);
-        material.setExternalUrl(trimToNull(externalUrl));
+        material.setExternalUrl(cleanedUrl);
+        material.setDoi(normalizedDoi);
+        material.setSectionOutlineJson(FacultyMaterialOutlineUtil.toJsonArray(finalOutline));
         material.setFileName(originalName);
         material.setFilePath(storedFilePath);
         material.setRequiredForContact(requiredForContact);
@@ -456,8 +559,21 @@ public class FacultyMaterialService {
 
     @Transactional(readOnly = true)
     public FacultyMaterial getDownloadableMaterial(Long id) {
+        User me = userService.getCurrentUser();
         FacultyMaterial material = materialRepository.findById(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Faculty material not found"));
+
+        boolean isAdmin = me.getRoles() != null && me.getRoles().contains(Role.ADMIN);
+        boolean isOwner = material.getFaculty() != null
+                && material.getFaculty().getId() != null
+                && material.getFaculty().getId().equals(me.getId());
+        if (!isAdmin && !isOwner) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN,
+                    "Full PDF files are stored privately for AI review verification. Please access the paper via its official DOI link."
+            );
+        }
+
         if (material.getFilePath() == null || material.getFilePath().isBlank()) {
             throw new ApiException(HttpStatus.NOT_FOUND, "No file attachment is stored for this material");
         }
@@ -523,7 +639,10 @@ public class FacultyMaterialService {
             }
         }
         for (FacultyMaterial m : materials) {
-            if (contains(m.getTitle(), q) || contains(m.getVenue(), q) || contains(m.getSummary(), q)) {
+            if (contains(m.getTitle(), q)
+                    || contains(m.getVenue(), q)
+                    || contains(m.getSummary(), q)
+                    || contains(m.getDoi(), q)) {
                 return true;
             }
         }

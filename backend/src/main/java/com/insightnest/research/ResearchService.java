@@ -6,6 +6,7 @@ import com.insightnest.common.events.JoinRequestSubmittedEvent;
 import com.insightnest.exception.ApiException;
 import com.insightnest.faculty.FacultyGateService;
 import com.insightnest.faculty.dto.CandidateReadinessDto;
+import com.insightnest.faculty.dto.FacultyInboxPriorityDto;
 import com.insightnest.research.dto.ResearchJoinRequestDto;
 import com.insightnest.research.dto.ResearchJoinRequestResponse;
 import com.insightnest.research.dto.ResearchJoinStatusRequest;
@@ -20,7 +21,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 @Service
 public class ResearchService {
@@ -122,9 +128,43 @@ public class ResearchService {
         return saved;
     }
 
+    @Transactional(readOnly = true)
     public List<ResearchJoinRequest> getOwnedRequests() {
         User user = userService.getCurrentUser();
-        return joinRequestRepository.findByProjectCreatedBy(user);
+        List<ResearchJoinRequest> raw = joinRequestRepository.findByProjectCreatedBy(user);
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        List<ResearchJoinRequest> sorted = new ArrayList<>(raw);
+        if (facultyGateService != null && user.getRoles() != null && user.getRoles().contains(Role.FACULTY)) {
+            Map<ResearchJoinRequest, FacultyInboxPriorityDto> priorityMap = new HashMap<>();
+            for (ResearchJoinRequest req : sorted) {
+                User owner = req.getProject() != null ? req.getProject().getCreatedBy() : user;
+                FacultyInboxPriorityDto priority = facultyGateService.buildFacultyInboxPriority(
+                        req.getRequester(),
+                        owner,
+                        user,
+                        req.getInterviewSessionId()
+                );
+                priorityMap.put(req, priority);
+            }
+            sorted.sort(Comparator
+                    .comparing((ResearchJoinRequest r) -> {
+                        FacultyInboxPriorityDto p = priorityMap.get(r);
+                        return p != null && p.priorityQualified();
+                    }, Comparator.reverseOrder())
+                    .thenComparingInt(r -> {
+                        FacultyInboxPriorityDto p = priorityMap.get(r);
+                        return p != null ? -p.priorityScore() : 0;
+                    })
+                    .thenComparing(ResearchJoinRequest::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())));
+        } else {
+            sorted.sort(Comparator.comparing(
+                    ResearchJoinRequest::getCreatedAt,
+                    Comparator.nullsLast(Comparator.reverseOrder())
+            ));
+        }
+        return sorted;
     }
 
     public ResearchJoinRequest updateJoinRequest(Long id, ResearchJoinStatusRequest request) {
@@ -149,19 +189,46 @@ public class ResearchService {
         if (req == null) {
             return null;
         }
+        User viewer = resolveCurrentViewer();
         CandidateReadinessDto readiness = null;
+        FacultyInboxPriorityDto facultyPriority = null;
+        User projectOwner = req.getProject() != null ? req.getProject().getCreatedBy() : null;
+
         if (facultyGateService != null
-                && req.getProject() != null
-                && req.getProject().getCreatedBy() != null
-                && req.getProject().getCreatedBy().getRoles() != null
-                && req.getProject().getCreatedBy().getRoles().contains(Role.FACULTY)
+                && viewer != null
+                && viewer.getId() != null
+                && projectOwner != null
+                && viewer.getId().equals(projectOwner.getId())
+                && projectOwner.getRoles() != null
+                && projectOwner.getRoles().contains(Role.FACULTY)
                 && req.getRequester() != null) {
             readiness = facultyGateService.buildCandidateReadiness(
                     req.getRequester(),
-                    req.getProject().getCreatedBy(),
+                    projectOwner,
+                    req.getInterviewSessionId()
+            );
+            facultyPriority = facultyGateService.buildFacultyInboxPriority(
+                    req.getRequester(),
+                    projectOwner,
+                    viewer,
                     req.getInterviewSessionId()
             );
         }
-        return ResearchJoinRequestResponse.from(req, readiness);
+        return ResearchJoinRequestResponse.from(req, readiness, facultyPriority);
+    }
+
+    private User resolveCurrentViewer() {
+        try {
+            Optional<User> current = userService.findCurrentUser();
+            if (current != null && current.isPresent()) {
+                return current.get();
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            return userService.getCurrentUser();
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 }
