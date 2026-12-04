@@ -140,6 +140,8 @@ def run_cmd(
         cwd=str(cwd),
         env=env,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         timeout=timeout,
@@ -157,6 +159,8 @@ def command_output(command: Iterable[str], env: Dict[str, str], timeout: int = 1
             list(command),
             env=env,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             timeout=timeout,
@@ -820,6 +824,8 @@ def start_process(
         "cwd": str(cwd),
         "env": env,
         "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
         "stdout": subprocess.PIPE,
         "stderr": subprocess.STDOUT,
         "bufsize": 1,
@@ -895,7 +901,7 @@ def serve(
     while time.time() < deadline:
         if backend.poll() is not None:
             raise LaunchError(f"Backend exited early with code {backend.returncode}.{failure_hint('backend')}")
-        if wait_for_http(health_url, timeout=2) or wait_for_socket("127.0.0.1", backend_port, timeout=1):
+        if wait_for_http(health_url, timeout=2):
             backend_ready = True
             break
         time.sleep(1)
@@ -954,6 +960,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     if sys.version_info < (3, 9):
         raise LaunchError("Python 3.9 or newer is required to run InsightNest.")
 
@@ -966,6 +977,8 @@ def main() -> int:
     env = dict(os.environ)
     env.update(load_env_file(BACKEND_DIR / ".env"))
     env.update(load_env_file(FRONTEND_DIR / ".env"))
+    if "-Dfile.encoding" not in env.get("MAVEN_OPTS", ""):
+        env["MAVEN_OPTS"] = (env.get("MAVEN_OPTS", "") + " -Dfile.encoding=UTF-8").strip()
 
     env = ensure_java(env)
     env = ensure_maven(env)
