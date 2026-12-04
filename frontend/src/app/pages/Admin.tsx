@@ -1,24 +1,35 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
   ArrowUpRight,
   Award,
   BookMarked,
   BookOpen,
   Building2,
   Calendar,
+  Check,
   ClipboardCheck,
   Coins,
+  Cpu,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileText,
   GraduationCap,
   HelpCircle,
+  KeyRound,
   LayoutDashboard,
   Mail,
   MessageSquare,
   Microscope,
   Newspaper,
   Pencil,
+  Play,
   Plus,
+  RefreshCw,
+  RotateCcw,
   Search,
   Shield,
   Trash2,
@@ -116,6 +127,15 @@ import {
   type BlogCategory,
   type BlogPostDto,
 } from "../api/communityApi";
+import {
+  adminGetAiConfig,
+  adminTestAiConfig,
+  adminUpdateAiConfig,
+  type AdminAiConfigDto,
+  type AdminAiProbeResponse,
+  type UpdateAdminAiConfigRequest,
+} from "../api/adminAiApi";
+import { mlGetVectorStatus, type VectorStatusDto } from "../api/mlApi";
 
 interface NavItem {
   k: string;
@@ -156,6 +176,7 @@ const NAV_GROUPS: { group: string; items: NavItem[] }[] = [
   {
     group: "Governance & Accounts",
     items: [
+      { k: "ai", label: "AI & Models", Icon: Cpu },
       { k: "users", label: "Users & roles", Icon: Users },
       { k: "audit", label: "Audit & governance", Icon: Shield },
     ],
@@ -345,6 +366,8 @@ export default function Admin() {
       ? "resources"
       : rawSection === "settings"
       ? "audit"
+      : rawSection === "ai-config" || rawSection === "models"
+      ? "ai"
       : rawSection;
   const knownKeys = new Set(ALL_NAV_ITEMS.map((item) => item.k));
   const section = knownKeys.has(normalizedSection) ? normalizedSection : "overview";
@@ -364,7 +387,7 @@ export default function Admin() {
               Admin operations
             </h1>
             <p className="mt-2.5 max-w-[60ch] !text-sm leading-relaxed text-[var(--ink-soft)] sm:!text-base">
-              Oversee the academic catalogue, review incoming applications, curate venues and funding campaigns, moderate community records, and govern accounts.
+              Oversee the academic catalogue, review incoming applications, curate venues and funding campaigns, govern AI model cascades, and audit platform accounts.
             </p>
           </div>
           <div className="flex items-center gap-3 rounded-2xl border border-[var(--rule)] bg-[var(--paper-raised)]/85 px-4 py-3">
@@ -493,6 +516,7 @@ export default function Admin() {
           {section === "webinars" && <WebinarsSection />}
           {section === "forums" && <ForumsSection />}
           {section === "faqs" && <FaqsSection />}
+          {section === "ai" && <AiModelsStudioSection />}
           {section === "users" && <UsersSection currentUserId={session.user?.id} />}
           {section === "letters" && <LettersSection />}
           {section === "audit" && <AuditGovernanceSection />}
@@ -606,6 +630,27 @@ function Overview() {
           onRetry={load}
         />
       </div>
+
+      <BezelCard innerClassName="p-5 sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <div className="font-mono text-[11px] font-semibold text-[var(--oxford)]">
+              AI &amp; ML cascade governance
+            </div>
+            <h2 className="serif mt-1 !text-xl font-medium text-[var(--ink)]">
+              Gemini 2.5 to 3.8 Flash &amp; Groq failover studio
+            </h2>
+            <p className="mt-1 max-w-[62ch] !text-xs leading-relaxed text-[var(--ink-soft)]">
+              Manage AES-256-GCM encrypted API credentials, reorder multi-provider priority, curate Flash and Flash-Lite model cascades, and run live latency probes.
+            </p>
+          </div>
+          <div className="shrink-0">
+            <PillLink href="#/admin/ai" variant="primary">
+              Open AI &amp; Models
+            </PillLink>
+          </div>
+        </div>
+      </BezelCard>
 
       <BezelCard>
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-4">
@@ -5118,6 +5163,1816 @@ function LettersSection() {
   );
 }
 
+// ─── AI & Models Cascade Studio (#/admin/ai) ──────────────────────────────────
+
+const CANONICAL_AI_PROVIDERS = ["gemini", "groq", "openai", "ollama"] as const;
+
+const DEFAULT_GEMINI_MODEL_CATALOG = [
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-3-flash-preview",
+  "gemini-3.1-flash-lite-preview",
+  "gemini-3.7-flash",
+  "gemini-3.7-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-3.8-flash-lite",
+  "gemini-2.0-flash",
+  "gemini-2.0-flash-lite",
+];
+
+const DEFAULT_GROQ_MODEL_CATALOG = [
+  "llama-3.3-70b-versatile",
+  "llama-3.1-8b-instant",
+  "meta-llama/llama-4-scout-17b-16e-instruct",
+  "qwen/qwen3-32b",
+  "gemma2-9b-it",
+  "mixtral-8x7b-32768",
+];
+
+type AiKeySlotId =
+  | "geminiPrimary"
+  | "geminiFallback"
+  | "groqPrimary"
+  | "groqFallback";
+
+const AI_PROVIDER_META: Record<
+  string,
+  { title: string; subtitle: string; badge: string }
+> = {
+  gemini: {
+    title: "Google Gemini",
+    subtitle: "Google AI Studio (AIza) and Vertex AI Express (AQ.) dual-endpoint cascade",
+    badge: "Flash 2.0 to 3.8",
+  },
+  groq: {
+    title: "Groq Cloud",
+    subtitle: "OpenAI-compatible low-latency LPU endpoint (api.groq.com)",
+    badge: "Free-quota failover",
+  },
+  openai: {
+    title: "OpenAI",
+    subtitle: "Environment-configured OpenAI chat completions fallback",
+    badge: "Env credential",
+  },
+  ollama: {
+    title: "Ollama Local",
+    subtitle: "Self-hosted local model runtime when available on host network",
+    badge: "On-premise",
+  },
+};
+
+function normalizeAiProviderOrder(raw?: string[] | null): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw ?? []) {
+    const cleaned = item?.trim().toLowerCase();
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    result.push(cleaned);
+  }
+  for (const canonical of CANONICAL_AI_PROVIDERS) {
+    if (!seen.has(canonical)) {
+      seen.add(canonical);
+      result.push(canonical);
+    }
+  }
+  return result;
+}
+
+function mergeUniqueModelIds(...lists: (string[] | null | undefined)[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const list of lists) {
+    for (const raw of list ?? []) {
+      const cleaned = raw?.trim();
+      if (!cleaned || seen.has(cleaned)) continue;
+      seen.add(cleaned);
+      out.push(cleaned);
+    }
+  }
+  return out;
+}
+
+function arraysEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function formatAiProviderName(provider?: string | null): string {
+  if (!provider) return "None";
+  const key = provider.trim().toLowerCase();
+  return AI_PROVIDER_META[key]?.title ?? provider;
+}
+
+function describeModelBadge(modelId: string, builtInSet: Set<string>): string {
+  if (!builtInSet.has(modelId)) return "Custom";
+  const lower = modelId.toLowerCase();
+  if (lower.includes("preview")) return "Preview";
+  if (lower.includes("flash-lite")) return "Flash-Lite";
+  if (lower.includes("3.7") || lower.includes("3.8")) return "3.x Series";
+  if (lower.includes("2.5")) return "2.5 Series";
+  if (lower.includes("instant")) return "Instant";
+  if (lower.includes("versatile") || lower.includes("70b")) return "70B";
+  if (lower.includes("scout")) return "Llama 4";
+  return "Catalog";
+}
+
+function detectTypedKeyFormat(provider: "gemini" | "groq", raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (provider === "gemini") {
+    if (trimmed.startsWith("AQ.")) {
+      return "Detected Google Cloud Express key (AQ.) · routes via aiplatform v1 with v1beta fallback.";
+    }
+    if (trimmed.startsWith("AIza")) {
+      return "Detected Google AI Studio key (AIza) · routes via generativelanguage v1beta.";
+    }
+    return "New Gemini credential staged · encrypted with AES-256-GCM on save.";
+  }
+  if (trimmed.startsWith("gsk_")) {
+    return "Detected Groq Cloud key (gsk_) · routes via OpenAI-compatible chat/completions.";
+  }
+  return "New Groq credential staged · encrypted with AES-256-GCM on save.";
+}
+
+function AiModelsStudioSection() {
+  const toast = useToast();
+
+  const [config, setConfig] = useState<AdminAiConfigDto | null>(null);
+  const [vectorStatus, setVectorStatus] = useState<VectorStatusDto | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  // Editable draft fields (secret inputs never receive masked or raw server values)
+  const [enabled, setEnabled] = useState(true);
+  const [providerOrder, setProviderOrder] = useState<string[]>([
+    ...CANONICAL_AI_PROVIDERS,
+  ]);
+  const [geminiModels, setGeminiModels] = useState<string[]>([
+    ...DEFAULT_GEMINI_MODEL_CATALOG,
+  ]);
+  const [groqModels, setGroqModels] = useState<string[]>([
+    ...DEFAULT_GROQ_MODEL_CATALOG,
+  ]);
+  const [temperature, setTemperature] = useState(0.3);
+  const [timeoutSeconds, setTimeoutSeconds] = useState(12);
+
+  const [keyInputs, setKeyInputs] = useState<Record<AiKeySlotId, string>>({
+    geminiPrimary: "",
+    geminiFallback: "",
+    groqPrimary: "",
+    groqFallback: "",
+  });
+  const [revealedSlots, setRevealedSlots] = useState<Record<AiKeySlotId, boolean>>({
+    geminiPrimary: false,
+    geminiFallback: false,
+    groqPrimary: false,
+    groqFallback: false,
+  });
+
+  const [customGeminiModel, setCustomGeminiModel] = useState("");
+  const [customGroqModel, setCustomGroqModel] = useState("");
+  const [customCatalogExtras, setCustomCatalogExtras] = useState<{
+    gemini: string[];
+    groq: string[];
+  }>({ gemini: [], groq: [] });
+
+  const [saving, setSaving] = useState(false);
+  const [clearingSlot, setClearingSlot] = useState<AiKeySlotId | null>(null);
+  const [confirmClearSlot, setConfirmClearSlot] = useState<AiKeySlotId | null>(null);
+
+  const [probing, setProbing] = useState(false);
+  const [probeResult, setProbeResult] = useState<AdminAiProbeResponse | null>(null);
+  const [cooldownElapsedSec, setCooldownElapsedSec] = useState(0);
+
+  const applyServerConfig = useCallback((dto: AdminAiConfigDto, clearTypedKeys = true) => {
+    setConfig(dto);
+    setCooldownElapsedSec(0);
+    setEnabled(dto.enabled ?? true);
+    setProviderOrder(normalizeAiProviderOrder(dto.providerOrder));
+    setGeminiModels(
+      dto.geminiModels && dto.geminiModels.length > 0
+        ? mergeUniqueModelIds(dto.geminiModels)
+        : [...DEFAULT_GEMINI_MODEL_CATALOG]
+    );
+    setGroqModels(
+      dto.groqModels && dto.groqModels.length > 0
+        ? mergeUniqueModelIds(dto.groqModels)
+        : [...DEFAULT_GROQ_MODEL_CATALOG]
+    );
+    setTemperature(
+      typeof dto.temperature === "number" && Number.isFinite(dto.temperature)
+        ? Math.min(1.5, Math.max(0, Number(dto.temperature.toFixed(2))))
+        : 0.3
+    );
+    setTimeoutSeconds(
+      typeof dto.timeoutSeconds === "number" && Number.isFinite(dto.timeoutSeconds)
+        ? Math.min(60, Math.max(3, Math.round(dto.timeoutSeconds)))
+        : 12
+    );
+    if (clearTypedKeys) {
+      setKeyInputs({
+        geminiPrimary: "",
+        geminiFallback: "",
+        groqPrimary: "",
+        groqFallback: "",
+      });
+      setRevealedSlots({
+        geminiPrimary: false,
+        geminiFallback: false,
+        groqPrimary: false,
+        groqFallback: false,
+      });
+    }
+  }, []);
+
+  const loadStudio = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setLoading(true);
+        setError("");
+      }
+      try {
+        const [aiDto, vecDto] = await Promise.all([
+          adminGetAiConfig(),
+          mlGetVectorStatus().catch(() => null),
+        ]);
+        applyServerConfig(aiDto, !silent);
+        if (vecDto) setVectorStatus(vecDto);
+      } catch (e) {
+        const msg =
+          e instanceof ApiError ? e.message : "Failed to load AI governance configuration.";
+        if (!silent) setError(msg);
+        else toast(msg, "err");
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [applyServerConfig, toast]
+  );
+
+  useEffect(() => {
+    loadStudio(false);
+  }, [loadStudio]);
+
+  const hasCoolingDownEntries = useMemo(
+    () =>
+      Boolean(
+        config?.modelHealth?.some(
+          (entry) =>
+            entry.coolingDown &&
+            Math.max(0, (entry.cooldownRemainingSeconds ?? 0) - cooldownElapsedSec) > 0
+        )
+      ),
+    [config?.modelHealth, cooldownElapsedSec]
+  );
+
+  useEffect(() => {
+    if (!hasCoolingDownEntries) return;
+    const timer = window.setInterval(() => {
+      setCooldownElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasCoolingDownEntries]);
+
+  const builtInGeminiSet = useMemo(
+    () =>
+      new Set(
+        mergeUniqueModelIds(config?.availableGeminiCatalog, DEFAULT_GEMINI_MODEL_CATALOG)
+      ),
+    [config?.availableGeminiCatalog]
+  );
+
+  const builtInGroqSet = useMemo(
+    () =>
+      new Set(
+        mergeUniqueModelIds(config?.availableGroqCatalog, DEFAULT_GROQ_MODEL_CATALOG)
+      ),
+    [config?.availableGroqCatalog]
+  );
+
+  const geminiCatalog = useMemo(
+    () =>
+      mergeUniqueModelIds(
+        config?.availableGeminiCatalog,
+        DEFAULT_GEMINI_MODEL_CATALOG,
+        config?.geminiModels,
+        geminiModels,
+        customCatalogExtras.gemini
+      ),
+    [
+      config?.availableGeminiCatalog,
+      config?.geminiModels,
+      geminiModels,
+      customCatalogExtras.gemini,
+    ]
+  );
+
+  const groqCatalog = useMemo(
+    () =>
+      mergeUniqueModelIds(
+        config?.availableGroqCatalog,
+        DEFAULT_GROQ_MODEL_CATALOG,
+        config?.groqModels,
+        groqModels,
+        customCatalogExtras.groq
+      ),
+    [
+      config?.availableGroqCatalog,
+      config?.groqModels,
+      groqModels,
+      customCatalogExtras.groq,
+    ]
+  );
+
+  const hasPendingSecretInput = useMemo(
+    () =>
+      Boolean(
+        keyInputs.geminiPrimary.trim() ||
+          keyInputs.geminiFallback.trim() ||
+          keyInputs.groqPrimary.trim() ||
+          keyInputs.groqFallback.trim()
+      ),
+    [keyInputs]
+  );
+
+  const isDirty = useMemo(() => {
+    if (!config) return false;
+    const serverOrder = normalizeAiProviderOrder(config.providerOrder);
+    const serverGemini =
+      config.geminiModels && config.geminiModels.length > 0
+        ? mergeUniqueModelIds(config.geminiModels)
+        : [...DEFAULT_GEMINI_MODEL_CATALOG];
+    const serverGroq =
+      config.groqModels && config.groqModels.length > 0
+        ? mergeUniqueModelIds(config.groqModels)
+        : [...DEFAULT_GROQ_MODEL_CATALOG];
+    const serverTemp =
+      typeof config.temperature === "number"
+        ? Number(config.temperature.toFixed(2))
+        : 0.3;
+    const serverTimeout =
+      typeof config.timeoutSeconds === "number"
+        ? Math.round(config.timeoutSeconds)
+        : 12;
+
+    return (
+      enabled !== Boolean(config.enabled) ||
+      !arraysEqual(providerOrder, serverOrder) ||
+      !arraysEqual(geminiModels, serverGemini) ||
+      !arraysEqual(groqModels, serverGroq) ||
+      Math.abs(temperature - serverTemp) > 0.005 ||
+      timeoutSeconds !== serverTimeout ||
+      hasPendingSecretInput
+    );
+  }, [
+    config,
+    enabled,
+    providerOrder,
+    geminiModels,
+    groqModels,
+    temperature,
+    timeoutSeconds,
+    hasPendingSecretInput,
+  ]);
+
+  const effectiveHealth = useMemo(() => {
+    const raw = config?.modelHealth ?? [];
+    return raw.map((entry) => {
+      const rem = Math.max(
+        0,
+        Math.round((entry.cooldownRemainingSeconds ?? 0) - cooldownElapsedSec)
+      );
+      return {
+        ...entry,
+        effectiveCoolingDown: Boolean(entry.coolingDown && rem > 0),
+        effectiveRemainingSeconds: rem,
+      };
+    });
+  }, [config?.modelHealth, cooldownElapsedSec]);
+
+  const modelCooldownLookup = useMemo(() => {
+    const map = new Map<string, { coolingDown: boolean; remaining: number }>();
+    for (const item of effectiveHealth) {
+      const key = `${item.provider.toLowerCase()}::${item.model}`;
+      const existing = map.get(key);
+      if (item.effectiveCoolingDown) {
+        const nextRem = existing?.coolingDown
+          ? Math.min(existing.remaining, item.effectiveRemainingSeconds)
+          : item.effectiveRemainingSeconds;
+        map.set(key, { coolingDown: true, remaining: nextRem });
+      } else if (!existing) {
+        map.set(key, { coolingDown: false, remaining: 0 });
+      }
+    }
+    return map;
+  }, [effectiveHealth]);
+
+  const moveProvider = (index: number, delta: -1 | 1) => {
+    setProviderOrder((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
+
+  const promoteProviderTop = (index: number) => {
+    if (index <= 0) return;
+    setProviderOrder((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.unshift(moved);
+      return next;
+    });
+  };
+
+  const toggleModelSelection = (provider: "gemini" | "groq", modelId: string) => {
+    const setter = provider === "gemini" ? setGeminiModels : setGroqModels;
+    setter((prev) => {
+      if (prev.includes(modelId)) {
+        if (prev.length <= 1) {
+          toast("Keep at least one active model in each provider cascade.", "info");
+          return prev;
+        }
+        return prev.filter((m) => m !== modelId);
+      }
+      return [...prev, modelId];
+    });
+  };
+
+  const moveSelectedModel = (
+    provider: "gemini" | "groq",
+    index: number,
+    delta: -1 | 1
+  ) => {
+    const setter = provider === "gemini" ? setGeminiModels : setGroqModels;
+    setter((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
+
+  const addCustomModel = (provider: "gemini" | "groq") => {
+    const raw = provider === "gemini" ? customGeminiModel : customGroqModel;
+    const cleaned = raw.trim();
+    if (!cleaned) return;
+    if (/\s/.test(cleaned)) {
+      toast("Model IDs cannot contain spaces.", "err");
+      return;
+    }
+
+    setCustomCatalogExtras((prev) => ({
+      ...prev,
+      [provider]: mergeUniqueModelIds(prev[provider], [cleaned]),
+    }));
+
+    if (provider === "gemini") {
+      setGeminiModels((prev) =>
+        prev.includes(cleaned) ? prev : [...prev, cleaned]
+      );
+      setCustomGeminiModel("");
+    } else {
+      setGroqModels((prev) => (prev.includes(cleaned) ? prev : [...prev, cleaned]));
+      setCustomGroqModel("");
+    }
+    toast(`Added ${cleaned} to ${provider === "gemini" ? "Gemini" : "Groq"} cascade.`, "ok");
+  };
+
+  const buildUpdatePayload = (): UpdateAdminAiConfigRequest => {
+    const payload: UpdateAdminAiConfigRequest = {
+      enabled,
+      providerOrder,
+      geminiModels,
+      groqModels,
+      temperature: Number(Math.min(1.5, Math.max(0, temperature)).toFixed(2)),
+      timeoutSeconds: Math.min(60, Math.max(3, Math.round(timeoutSeconds))),
+    };
+    if (keyInputs.geminiPrimary.trim()) {
+      payload.geminiPrimaryKey = keyInputs.geminiPrimary.trim();
+    }
+    if (keyInputs.geminiFallback.trim()) {
+      payload.geminiFallbackKey = keyInputs.geminiFallback.trim();
+    }
+    if (keyInputs.groqPrimary.trim()) {
+      payload.groqPrimaryKey = keyInputs.groqPrimary.trim();
+    }
+    if (keyInputs.groqFallback.trim()) {
+      payload.groqFallbackKey = keyInputs.groqFallback.trim();
+    }
+    return payload;
+  };
+
+  const handleSaveConfig = async (silentToast = false): Promise<boolean> => {
+    setSaving(true);
+    try {
+      const updated = await adminUpdateAiConfig(buildUpdatePayload());
+      applyServerConfig(updated, true);
+      if (!silentToast) {
+        toast("AI governance settings and encrypted credentials saved.", "ok");
+      }
+      return true;
+    } catch (e) {
+      toast(
+        e instanceof ApiError ? e.message : "Failed to save AI configuration.",
+        "err"
+      );
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleClearKeySlot = async (slot: AiKeySlotId) => {
+    setClearingSlot(slot);
+    try {
+      const req: UpdateAdminAiConfigRequest = {};
+      if (slot === "geminiPrimary") req.clearGeminiPrimaryKey = true;
+      if (slot === "geminiFallback") req.clearGeminiFallbackKey = true;
+      if (slot === "groqPrimary") req.clearGroqPrimaryKey = true;
+      if (slot === "groqFallback") req.clearGroqFallbackKey = true;
+
+      const updated = await adminUpdateAiConfig(req);
+      setConfig(updated);
+      setCooldownElapsedSec(0);
+      setKeyInputs((prev) => ({ ...prev, [slot]: "" }));
+      setRevealedSlots((prev) => ({ ...prev, [slot]: false }));
+      toast("Stored API key cleared from slot.", "ok");
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Failed to clear API key.", "err");
+    } finally {
+      setClearingSlot(null);
+      setConfirmClearSlot(null);
+    }
+  };
+
+  const handleRunLiveProbe = async () => {
+    setProbing(true);
+    try {
+      if (isDirty) {
+        const saved = await handleSaveConfig(true);
+        if (!saved) {
+          setProbing(false);
+          return;
+        }
+      }
+      const res = await adminTestAiConfig();
+      setProbeResult(res);
+      toast(
+        res.anyLiveProviderSucceeded
+          ? `Cascade verified via ${formatAiProviderName(res.resolvedProvider)} (${res.resolvedModel}) in ${res.latencyMs} ms.`
+          : "No live provider succeeded during probe. Check attempt diagnostics below.",
+        res.anyLiveProviderSucceeded ? "ok" : "info"
+      );
+      try {
+        const refreshed = await adminGetAiConfig();
+        applyServerConfig(refreshed, false);
+      } catch {
+        // Non-blocking telemetry refresh
+      }
+    } catch (e) {
+      toast(
+        e instanceof ApiError ? e.message : "Live provider cascade probe failed.",
+        "err"
+      );
+    } finally {
+      setProbing(false);
+    }
+  };
+
+  const providerReadinessLabel = (provider: string): { text: string; active: boolean } => {
+    if (!config) return { text: "Loading", active: false };
+    if (provider === "gemini") {
+      const count =
+        (config.geminiPrimaryConfigured ? 1 : 0) +
+        (config.geminiFallbackConfigured ? 1 : 0);
+      if (count === 2) return { text: "Primary + fallback configured", active: true };
+      if (config.geminiPrimaryConfigured) return { text: "Primary key configured", active: true };
+      if (config.geminiFallbackConfigured) return { text: "Fallback key configured", active: true };
+      return { text: "No key set · skips to next", active: false };
+    }
+    if (provider === "groq") {
+      const count =
+        (config.groqPrimaryConfigured ? 1 : 0) +
+        (config.groqFallbackConfigured ? 1 : 0);
+      if (count === 2) return { text: "Primary + fallback configured", active: true };
+      if (config.groqPrimaryConfigured) return { text: "Primary key configured", active: true };
+      if (config.groqFallbackConfigured) return { text: "Fallback key configured", active: true };
+      return { text: "No key set · skips to next", active: false };
+    }
+    if (provider === "openai") {
+      return { text: "Environment key if present", active: false };
+    }
+    if (provider === "ollama") {
+      return { text: "Local host daemon fallback", active: false };
+    }
+    return { text: "Configured runtime", active: false };
+  };
+
+  const keySlotDefinitions: {
+    id: AiKeySlotId;
+    provider: "gemini" | "groq";
+    title: string;
+    caption: string;
+    placeholderNew: string;
+    placeholderReplace: string;
+    configured: boolean;
+    masked?: string | null;
+  }[] = [
+    {
+      id: "geminiPrimary",
+      provider: "gemini",
+      title: "Gemini Primary API Key",
+      caption: "Supports Google AI Studio (AIza...) and Google Cloud Express (AQ....) keys.",
+      placeholderNew: "Paste AIza... or AQ.... primary key",
+      placeholderReplace: "Enter new AIza... or AQ.... key to replace stored credential",
+      configured: Boolean(config?.geminiPrimaryConfigured),
+      masked: config?.geminiPrimaryKeyMasked,
+    },
+    {
+      id: "geminiFallback",
+      provider: "gemini",
+      title: "Gemini Fallback API Key",
+      caption: "Tried automatically across selected Gemini models if primary hits quota or auth limits.",
+      placeholderNew: "Paste secondary AIza... or AQ.... fallback key",
+      placeholderReplace: "Enter new Gemini fallback key to replace stored credential",
+      configured: Boolean(config?.geminiFallbackConfigured),
+      masked: config?.geminiFallbackKeyMasked,
+    },
+    {
+      id: "groqPrimary",
+      provider: "groq",
+      title: "Groq Primary API Key",
+      caption: "Free-quota OpenAI-compatible LPU endpoint (gsk_...) at api.groq.com.",
+      placeholderNew: "Paste gsk_... primary Groq key",
+      placeholderReplace: "Enter new gsk_... key to replace stored credential",
+      configured: Boolean(config?.groqPrimaryConfigured),
+      masked: config?.groqPrimaryKeyMasked,
+    },
+    {
+      id: "groqFallback",
+      provider: "groq",
+      title: "Groq Fallback API Key",
+      caption: "Secondary Groq free-quota key for multi-key rate-limit resilience.",
+      placeholderNew: "Paste secondary gsk_... fallback key",
+      placeholderReplace: "Enter new Groq fallback key to replace stored credential",
+      configured: Boolean(config?.groqFallbackConfigured),
+      masked: config?.groqFallbackKeyMasked,
+    },
+  ];
+
+  const slotTitleForConfirm =
+    keySlotDefinitions.find((s) => s.id === confirmClearSlot)?.title ?? "API key";
+
+  const coolingDownCount = effectiveHealth.filter((h) => h.effectiveCoolingDown).length;
+
+  const renderCascadeCatalogCard = (provider: "gemini" | "groq") => {
+    const isGemini = provider === "gemini";
+    const activeModels = isGemini ? geminiModels : groqModels;
+    const fullCatalog = isGemini ? geminiCatalog : groqCatalog;
+    const defaultCatalog = isGemini
+      ? DEFAULT_GEMINI_MODEL_CATALOG
+      : DEFAULT_GROQ_MODEL_CATALOG;
+    const builtInSet = isGemini ? builtInGeminiSet : builtInGroqSet;
+    const uncheckedModels = fullCatalog.filter((m) => !activeModels.includes(m));
+    const customInputValue = isGemini ? customGeminiModel : customGroqModel;
+    const setCustomInputValue = isGemini ? setCustomGeminiModel : setCustomGroqModel;
+    const setActiveModels = isGemini ? setGeminiModels : setGroqModels;
+
+    return (
+      <div className="flex flex-col rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--rule)] pb-3.5">
+          <div className="min-w-0">
+            <div className="font-mono text-[11px] font-semibold text-[var(--oxford)]">
+              {isGemini ? "Gemini 2.5 to 3.8 + 2.0 cascade" : "Groq free-quota LPU cascade"}
+            </div>
+            <h3 className="serif mt-0.5 !text-lg font-medium text-[var(--ink)]">
+              {isGemini ? "Google Gemini model order" : "Groq Cloud model order"}
+            </h3>
+            <p className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--ink-faint)]">
+              {activeModels.length} of {fullCatalog.length} models active in cascade
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveModels(mergeUniqueModelIds(activeModels, fullCatalog))}
+              className="rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-semibold text-[var(--ink-soft)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+            >
+              Enable all
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveModels([...defaultCatalog])}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3 py-1 text-xs font-semibold text-[var(--ink-soft)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)]"
+            >
+              <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+              <span>Default order</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Active ordered cascade list */}
+        <div className="mt-3.5 space-y-2">
+          {activeModels.map((modelId, idx) => {
+            const healthInfo = modelCooldownLookup.get(`${provider}::${modelId}`);
+            const badgeText = describeModelBadge(modelId, builtInSet);
+            return (
+              <div
+                key={modelId}
+                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] px-3 py-2.5"
+              >
+                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
+                  <input
+                    type="checkbox"
+                    checked
+                    onChange={() => toggleModelSelection(provider, modelId)}
+                    className="h-4 w-4 shrink-0 rounded border-[var(--rule-strong)] accent-[var(--oxford)]"
+                  />
+                  <span className="shrink-0 rounded-md bg-[var(--paper-deep)] px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[var(--oxford)]">
+                    #{idx + 1}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="break-all font-mono text-xs font-semibold text-[var(--ink)]">
+                      {modelId}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-[10.5px] text-[var(--ink-faint)]">
+                        {badgeText}
+                      </span>
+                      {healthInfo && (
+                        <span
+                          className="rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
+                          style={
+                            healthInfo.coolingDown
+                              ? {
+                                  color: "var(--oxblood)",
+                                  background:
+                                    "color-mix(in srgb, var(--oxblood) 12%, var(--paper-raised))",
+                                }
+                              : {
+                                  color: "var(--moss)",
+                                  background:
+                                    "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
+                                }
+                          }
+                        >
+                          {healthInfo.coolingDown
+                            ? `Cooldown ${healthInfo.remaining}s`
+                            : "Healthy"}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </label>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => moveSelectedModel(provider, idx, -1)}
+                    aria-label={`Move ${modelId} higher in priority`}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--rule)] bg-[var(--paper)] text-[var(--ink-soft)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)] disabled:pointer-events-none disabled:opacity-35"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === activeModels.length - 1}
+                    onClick={() => moveSelectedModel(provider, idx, 1)}
+                    aria-label={`Move ${modelId} lower in priority`}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--rule)] bg-[var(--paper)] text-[var(--ink-soft)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)] disabled:pointer-events-none disabled:opacity-35"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Unchecked catalog models available to enable */}
+        {uncheckedModels.length > 0 && (
+          <div className="mt-4 border-t border-[var(--rule)] pt-3">
+            <div className="mb-2 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+              Available in catalog (unchecked)
+            </div>
+            <div className="space-y-1.5">
+              {uncheckedModels.map((modelId) => (
+                <label
+                  key={modelId}
+                  className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-dashed border-[var(--rule-strong)] bg-[var(--paper-deep)]/55 px-3 py-2 transition-colors hover:border-[var(--oxford)]"
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={false}
+                      onChange={() => toggleModelSelection(provider, modelId)}
+                      className="h-4 w-4 shrink-0 rounded border-[var(--rule-strong)] accent-[var(--oxford)]"
+                    />
+                    <span className="break-all font-mono text-xs text-[var(--ink-soft)]">
+                      {modelId}
+                    </span>
+                  </span>
+                  <span className="shrink-0 font-mono text-[10.5px] text-[var(--oxford)]">
+                    + Enable
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Custom model ID addition */}
+        <div className="mt-4 border-t border-[var(--rule)] pt-3.5">
+          <label
+            htmlFor={`custom-model-${provider}`}
+            className="block text-xs font-medium text-[var(--ink-soft)]"
+          >
+            Add custom {isGemini ? "Gemini" : "Groq"} model ID
+          </label>
+          <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
+            <input
+              id={`custom-model-${provider}`}
+              type="text"
+              value={customInputValue}
+              onChange={(e) => setCustomInputValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addCustomModel(provider);
+                }
+              }}
+              placeholder={
+                isGemini
+                  ? "e.g. gemini-3.9-flash-preview"
+                  : "e.g. deepseek-r1-distill-llama-70b"
+              }
+              className="min-w-0 flex-1 rounded-xl bg-[var(--paper-raised)] px-3.5 py-2 font-mono text-[16px] text-[var(--ink)] placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:outline-none focus:ring-2 focus:ring-[var(--oxford)] sm:text-xs"
+            />
+            <button
+              type="button"
+              onClick={() => addCustomModel(provider)}
+              disabled={!customInputValue.trim()}
+              className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-4 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)] disabled:pointer-events-none disabled:opacity-45"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>Add model</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  if (loading) {
+    return (
+      <div className="space-y-6">
+        <BezelCard>
+          <Skeleton lines={4} />
+        </BezelCard>
+        <BezelCard>
+          <Skeleton lines={5} />
+        </BezelCard>
+      </div>
+    );
+  }
+
+  if (error && !config) {
+    return <ErrorRetry message={error} onRetry={() => loadStudio(false)} />;
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Studio Header & Runtime Telemetry Counters */}
+      <BezelCard innerClassName="p-5 sm:p-7">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0">
+            <div className="font-mono text-[11px] font-semibold text-[var(--oxford)]">
+              Runtime LLM &amp; ML governance
+            </div>
+            <h2 className="serif mt-1 !text-2xl font-medium text-[var(--ink)] sm:!text-3xl">
+              AI &amp; Models cascade studio
+            </h2>
+            <p className="mt-1.5 max-w-[62ch] !text-xs leading-relaxed text-[var(--ink-soft)] sm:!text-sm">
+              Govern live LLM routing across Google Gemini (2.5 to 3.8 Flash and Flash-Lite, supporting AI Studio and Vertex Express keys) and Groq Cloud free-quota cascades, with automatic cooldown tracking and deterministic local fallback.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {isDirty && config && (
+              <button
+                type="button"
+                onClick={() => applyServerConfig(config, true)}
+                disabled={saving || probing}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-soft)] transition-colors hover:text-[var(--ink)] disabled:opacity-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Discard edits</span>
+              </button>
+            )}
+            <PillButton
+              variant="ghost"
+              withIcon={false}
+              disabled={probing || saving}
+              onClick={handleRunLiveProbe}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Play className="h-3.5 w-3.5 text-[var(--oxford)]" strokeWidth={1.75} />
+                <span>{probing ? "Testing cascade..." : "Test Live Provider Cascade"}</span>
+              </span>
+            </PillButton>
+            <PillButton
+              variant="accent"
+              withIcon={false}
+              disabled={saving || probing || !isDirty}
+              onClick={() => void handleSaveConfig(false)}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Check className="h-4 w-4" strokeWidth={1.75} />
+                <span>
+                  {saving
+                    ? "Saving..."
+                    : isDirty
+                    ? "Save configuration"
+                    : "Saved"}
+                </span>
+              </span>
+            </PillButton>
+          </div>
+        </div>
+
+        {/* Runtime Counters */}
+        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-3.5 sm:p-4">
+            <div className="text-xs font-medium text-[var(--ink-soft)]">Routing status</div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span
+                className="rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                style={
+                  enabled
+                    ? {
+                        color: "var(--moss)",
+                        background:
+                          "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
+                      }
+                    : {
+                        color: "var(--ink-soft)",
+                        background: "var(--paper-deep)",
+                      }
+                }
+              >
+                {enabled ? "Live cascade active" : "Paused · local fallback"}
+              </span>
+            </div>
+            <div className="mt-2 font-mono text-[11px] text-[var(--ink-faint)]">
+              {config?.updatedAt ? `Updated ${safeDate(config.updatedAt)}` : "Default policy"}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-3.5 sm:p-4">
+            <div className="text-xs font-medium text-[var(--ink-soft)]">
+              Calls succeeded
+            </div>
+            <div className="mt-2 font-mono text-2xl font-semibold leading-none tabular-nums text-[var(--ink)] sm:text-3xl">
+              {(config?.totalCallsSucceeded ?? 0).toLocaleString()}
+            </div>
+            <div className="mt-2 font-mono text-[11px] text-[var(--ink-faint)]">
+              Verified live completions
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-3.5 sm:p-4">
+            <div className="text-xs font-medium text-[var(--ink-soft)]">
+              Fallbacks triggered
+            </div>
+            <div className="mt-2 font-mono text-2xl font-semibold leading-none tabular-nums text-[var(--ink)] sm:text-3xl">
+              {(config?.totalFallbacksTriggered ?? 0).toLocaleString()}
+            </div>
+            <div className="mt-2 font-mono text-[11px] text-[var(--ink-faint)]">
+              Key or model failovers
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-3.5 sm:p-4">
+            <div className="text-xs font-medium text-[var(--ink-soft)]">
+              Last active model
+            </div>
+            <div className="mt-2 break-all font-mono text-xs font-semibold text-[var(--ink)] sm:text-sm">
+              {config?.lastActiveModel || "No live call yet"}
+            </div>
+            <div className="mt-1.5 font-mono text-[11px] text-[var(--oxford)]">
+              {config?.lastActiveProvider
+                ? `Provider: ${formatAiProviderName(config.lastActiveProvider)}`
+                : "Awaiting first live dispatch"}
+            </div>
+          </div>
+        </div>
+      </BezelCard>
+
+      {/* 1. Provider Priority & Runtime Controls */}
+      <BezelCard innerClassName="p-5 sm:p-7">
+        <header className="border-b border-[var(--rule)] pb-4">
+          <div className="font-mono text-[11px] font-semibold text-[var(--oxford)]">
+            01 · Routing &amp; parameters
+          </div>
+          <h3 className="serif mt-1 !text-xl font-medium text-[var(--ink)]">
+            Provider priority &amp; runtime controls
+          </h3>
+          <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">
+            Requests cascade top-to-bottom across enabled providers and fall back to InsightNest&apos;s deterministic scholarly engine if all external endpoints are disabled or unreachable.
+          </p>
+        </header>
+
+        {/* Live LLM Toggle */}
+        <div className="mt-5 flex flex-col gap-3 rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-[var(--ink)]">
+              Enable live external LLM routing
+            </div>
+            <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">
+              Turn off to force zero-latency deterministic local heuristics across Faculty Viva, Paper Judge, Publishing Lab, and Counsellor flows.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-label="Enable live external LLM routing"
+            onClick={() => setEnabled((v) => !v)}
+            className="inline-flex shrink-0 items-center gap-2.5 self-start rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--oxford)] sm:self-center"
+          >
+            <span
+              className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors"
+              style={{
+                background: enabled ? "var(--oxford)" : "var(--rule-strong)",
+              }}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                  enabled ? "translate-x-4" : "translate-x-1"
+                }`}
+              />
+            </span>
+            <span>{enabled ? "Enabled" : "Disabled"}</span>
+          </button>
+        </div>
+
+        {/* Reorderable Provider Priority Pills */}
+        <div className="mt-5">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[var(--ink)]">
+              Provider cascade priority (top tried first)
+            </span>
+            <button
+              type="button"
+              onClick={() => setProviderOrder([...CANONICAL_AI_PROVIDERS])}
+              className="font-mono text-[11px] font-semibold text-[var(--oxford)] hover:underline"
+            >
+              Reset to Gemini -&gt; Groq -&gt; OpenAI -&gt; Ollama
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            {providerOrder.map((prov, idx) => {
+              const meta = AI_PROVIDER_META[prov] ?? {
+                title: prov.toUpperCase(),
+                subtitle: "Configured LLM provider",
+                badge: "Custom",
+              };
+              const readiness = providerReadinessLabel(prov);
+              return (
+                <div
+                  key={prov}
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-3.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-[var(--oxford)] px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white">
+                        #{idx + 1}
+                      </span>
+                      <span className="text-sm font-semibold text-[var(--ink)]">
+                        {meta.title}
+                      </span>
+                      <span className="rounded-full border border-[var(--rule)] bg-[var(--paper-deep)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ink-soft)]">
+                        {meta.badge}
+                      </span>
+                    </div>
+                    <p className="mt-1 !text-xs text-[var(--ink-soft)]">{meta.subtitle}</p>
+                    <div
+                      className="mt-1.5 font-mono text-[11px]"
+                      style={{
+                        color: readiness.active ? "var(--moss)" : "var(--ink-faint)",
+                      }}
+                    >
+                      {readiness.text}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 flex-col items-end gap-1.5 sm:flex-row sm:items-center">
+                    {idx > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => promoteProviderTop(idx)}
+                        className="rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-2.5 py-1 font-mono text-[10.5px] font-semibold text-[var(--oxford)] hover:border-[var(--oxford)]"
+                      >
+                        #1
+                      </button>
+                    )}
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveProvider(idx, -1)}
+                        aria-label={`Move ${meta.title} higher in priority`}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] text-[var(--ink-soft)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)] disabled:pointer-events-none disabled:opacity-35"
+                      >
+                        <ArrowUp className="h-4 w-4" strokeWidth={1.75} />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === providerOrder.length - 1}
+                        onClick={() => moveProvider(idx, 1)}
+                        aria-label={`Move ${meta.title} lower in priority`}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] text-[var(--ink-soft)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)] disabled:pointer-events-none disabled:opacity-35"
+                      >
+                        <ArrowDown className="h-4 w-4" strokeWidth={1.75} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Temperature & Timeout Controls */}
+        <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="ai-temperature-range"
+                className="text-xs font-semibold text-[var(--ink)]"
+              >
+                Sampling temperature
+              </label>
+              <span className="rounded-md bg-[var(--paper-deep)] px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-[var(--oxford)]">
+                {temperature.toFixed(2)}
+              </span>
+            </div>
+            <input
+              id="ai-temperature-range"
+              type="range"
+              min={0}
+              max={1.5}
+              step={0.05}
+              value={temperature}
+              onChange={(e) => setTemperature(Number(e.target.value))}
+              className="mt-3 w-full accent-[var(--oxford)]"
+            />
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  [0.1, "0.10 Strict"],
+                  [0.3, "0.30 Scholarly"],
+                  [0.7, "0.70 Exploratory"],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => setTemperature(val)}
+                  className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-medium transition-colors ${
+                    Math.abs(temperature - val) < 0.01
+                      ? "bg-[var(--oxford)] text-white"
+                      : "border border-[var(--rule)] bg-[var(--paper-raised)] text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="ai-timeout-input"
+                className="text-xs font-semibold text-[var(--ink)]"
+              >
+                Per-attempt cascade timeout (seconds)
+              </label>
+              <span className="rounded-md bg-[var(--paper-deep)] px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-[var(--oxford)]">
+                {timeoutSeconds}s
+              </span>
+            </div>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <input
+                id="ai-timeout-input"
+                type="number"
+                min={3}
+                max={60}
+                step={1}
+                value={timeoutSeconds}
+                onChange={(e) => {
+                  const parsed = Number(e.target.value);
+                  if (Number.isFinite(parsed)) {
+                    setTimeoutSeconds(Math.min(60, Math.max(3, Math.round(parsed))));
+                  }
+                }}
+                className="w-24 rounded-xl bg-[var(--paper-raised)] px-3 py-2 font-mono text-[16px] tabular-nums text-[var(--ink)] ring-1 ring-[var(--rule-strong)] focus:outline-none focus:ring-2 focus:ring-[var(--oxford)] sm:text-xs"
+              />
+              {(
+                [
+                  [8, "8s Fast"],
+                  [12, "12s Balanced"],
+                  [20, "20s Deep"],
+                ] as const
+              ).map(([sec, label]) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => setTimeoutSeconds(sec)}
+                  className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-medium transition-colors ${
+                    timeoutSeconds === sec
+                      ? "bg-[var(--oxford)] text-white"
+                      : "border border-[var(--rule)] bg-[var(--paper-raised)] text-[var(--ink-soft)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 !text-[11px] text-[var(--ink-faint)]">
+              Snappy timeouts allow rapid failover across secondary keys and backup models.
+            </p>
+          </div>
+        </div>
+      </BezelCard>
+
+      {/* 2. Primary & Fallback Key Vault (Gemini + Groq) */}
+      <BezelCard innerClassName="p-5 sm:p-7">
+        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--rule)] pb-4">
+          <div className="min-w-0">
+            <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[var(--oxford)]">
+              <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>02 · Encrypted credential vault</span>
+            </div>
+            <h3 className="serif mt-1 !text-xl font-medium text-[var(--ink)]">
+              Primary &amp; fallback API key vault
+            </h3>
+            <p className="mt-0.5 max-w-[65ch] !text-xs text-[var(--ink-soft)]">
+              Keys are encrypted at rest with AES-256-GCM in MySQL and returned strictly as masked previews. Leaving an input blank preserves the existing stored or environment credential.
+            </p>
+          </div>
+          {hasPendingSecretInput && (
+            <PillButton
+              variant="accent"
+              withIcon={false}
+              disabled={saving || probing}
+              onClick={() => void handleSaveConfig(false)}
+            >
+              {saving ? "Encrypting & saving..." : "Save staged keys"}
+            </PillButton>
+          )}
+        </header>
+
+        <div className="mt-5 grid grid-cols-1 gap-4 xl:grid-cols-2">
+          {keySlotDefinitions.map((slot) => {
+            const draftVal = keyInputs[slot.id];
+            const isRevealed = revealedSlots[slot.id];
+            const formatHint = detectTypedKeyFormat(slot.provider, draftVal);
+            return (
+              <div
+                key={slot.id}
+                className="flex flex-col justify-between rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-4 space-y-3"
+              >
+                <div>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <label
+                      htmlFor={`ai-key-${slot.id}`}
+                      className="text-sm font-semibold text-[var(--ink)]"
+                    >
+                      {slot.title}
+                    </label>
+                    <span
+                      className="rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold"
+                      style={
+                        slot.configured
+                          ? {
+                              color: "var(--moss)",
+                              background:
+                                "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
+                            }
+                          : {
+                              color: "var(--ink-soft)",
+                              background: "var(--paper-deep)",
+                            }
+                      }
+                    >
+                      {slot.configured
+                        ? `Configured: ${slot.masked || "Encrypted key"}`
+                        : "Not set · falling back to next provider"}
+                    </span>
+                  </div>
+                  <p className="mt-1 !text-xs text-[var(--ink-soft)]">{slot.caption}</p>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <div className="relative min-w-0 flex-1">
+                      <input
+                        id={`ai-key-${slot.id}`}
+                        type={isRevealed ? "text" : "password"}
+                        autoComplete="new-password"
+                        spellCheck={false}
+                        value={draftVal}
+                        onChange={(e) =>
+                          setKeyInputs((prev) => ({
+                            ...prev,
+                            [slot.id]: e.target.value,
+                          }))
+                        }
+                        placeholder={
+                          slot.configured ? slot.placeholderReplace : slot.placeholderNew
+                        }
+                        className="w-full rounded-xl bg-[var(--paper-raised)] py-2.5 pl-3.5 pr-10 font-mono text-[16px] text-[var(--ink)] placeholder:font-sans placeholder:text-xs placeholder:text-[var(--ink-faint)] ring-1 ring-[var(--rule-strong)] focus:outline-none focus:ring-2 focus:ring-[var(--oxford)] sm:text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRevealedSlots((prev) => ({
+                            ...prev,
+                            [slot.id]: !prev[slot.id],
+                          }))
+                        }
+                        aria-label={
+                          isRevealed
+                            ? `Hide typed ${slot.title}`
+                            : `Reveal typed ${slot.title}`
+                        }
+                        className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-faint)] hover:text-[var(--ink)]"
+                      >
+                        {isRevealed ? (
+                          <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        )}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!slot.configured || clearingSlot !== null || saving}
+                      onClick={() => setConfirmClearSlot(slot.id)}
+                      className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper-raised)] px-3.5 py-2 text-xs font-semibold text-[var(--oxblood)] transition-colors hover:border-[var(--oxblood)] disabled:pointer-events-none disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>
+                        {clearingSlot === slot.id ? "Clearing..." : "Clear key"}
+                      </span>
+                    </button>
+                  </div>
+
+                  {formatHint && (
+                    <div className="font-mono text-[11px] text-[var(--oxford)]">
+                      {formatHint}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </BezelCard>
+
+      {/* 3. Gemini 2.5 -> 3.8 Flash / Flash-Lite & Groq Free-Quota Model Cascade Selector */}
+      <BezelCard innerClassName="p-5 sm:p-7">
+        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--rule)] pb-4">
+          <div className="min-w-0">
+            <div className="font-mono text-[11px] font-semibold text-[var(--oxford)]">
+              03 · Model cascade matrix
+            </div>
+            <h3 className="serif mt-1 !text-xl font-medium text-[var(--ink)]">
+              Gemini Flash / Flash-Lite &amp; Groq model cascade selector
+            </h3>
+            <p className="mt-0.5 max-w-[65ch] !text-xs text-[var(--ink-soft)]">
+              Toggle models in or out of rotation, reorder failover priority, or register new preview/custom model tags without redeploying backend services.
+            </p>
+          </div>
+          {isDirty && (
+            <PillButton
+              variant="accent"
+              withIcon={false}
+              disabled={saving || probing}
+              onClick={() => void handleSaveConfig(false)}
+            >
+              {saving ? "Saving..." : "Save cascade order"}
+            </PillButton>
+          )}
+        </header>
+
+        <div className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-2">
+          {renderCascadeCatalogCard("gemini")}
+          {renderCascadeCatalogCard("groq")}
+        </div>
+      </BezelCard>
+
+      {/* 4. Live Cascade Probe & Cooldown Telemetry */}
+      <BezelCard innerClassName="p-5 sm:p-7">
+        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--rule)] pb-4">
+          <div className="min-w-0">
+            <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[var(--oxford)]">
+              <Activity className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>04 · Live verification &amp; cooldown health</span>
+            </div>
+            <h3 className="serif mt-1 !text-xl font-medium text-[var(--ink)]">
+              Live cascade probe &amp; slot cooldown telemetry
+            </h3>
+            <p className="mt-0.5 max-w-[65ch] !text-xs text-[var(--ink-soft)]">
+              Dispatch a real verification prompt through your configured cascade to confirm key validity, endpoint routing, latency, and per-slot cooldown status.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={probing || saving}
+              onClick={() => void loadStudio(true)}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-[var(--rule-strong)] bg-[var(--paper)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-soft)] transition-colors hover:border-[var(--oxford)] hover:text-[var(--oxford)] disabled:opacity-50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>Refresh telemetry</span>
+            </button>
+            <PillButton
+              variant="primary"
+              withIcon={false}
+              disabled={probing || saving}
+              onClick={handleRunLiveProbe}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Play className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>
+                  {probing ? "Probing live cascade..." : "Test Live Provider Cascade"}
+                </span>
+              </span>
+            </PillButton>
+          </div>
+        </header>
+
+        {/* Probe Output */}
+        <div className="mt-5">
+          {probing && (
+            <div className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-5">
+              <div className="font-mono text-xs font-semibold text-[var(--oxford)]">
+                Executing live cascade probe across configured providers...
+              </div>
+              <Skeleton lines={3} />
+            </div>
+          )}
+
+          {!probing && !probeResult && (
+            <div className="rounded-2xl border border-dashed border-[var(--rule-strong)] bg-[var(--paper)] px-5 py-6 text-center sm:text-left">
+              <div className="text-sm font-semibold text-[var(--ink)]">
+                No live probe executed in this session
+              </div>
+              <p className="mt-1 !text-xs text-[var(--ink-soft)]">
+                Select &ldquo;Test Live Provider Cascade&rdquo; above to verify your active API keys, inspect Vertex Express vs AI Studio vs Groq OpenAI routing, and measure round-trip latency.
+              </p>
+            </div>
+          )}
+
+          {!probing && probeResult && (
+            <div className="space-y-4 rounded-2xl border border-[var(--rule-strong)] bg-[var(--paper)] p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-3.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span
+                    className="rounded-full px-3 py-1 text-xs font-semibold"
+                    style={
+                      probeResult.anyLiveProviderSucceeded
+                        ? {
+                            color: "var(--moss)",
+                            background:
+                              "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
+                          }
+                        : {
+                            color: "var(--oxblood)",
+                            background:
+                              "color-mix(in srgb, var(--oxblood) 12%, var(--paper-raised))",
+                          }
+                    }
+                  >
+                    {probeResult.anyLiveProviderSucceeded
+                      ? "Live provider verified"
+                      : "All live attempts failed · local fallback"}
+                  </span>
+                  <span className="font-mono text-xs font-semibold text-[var(--ink)]">
+                    Resolved: {formatAiProviderName(probeResult.resolvedProvider)} ·{" "}
+                    {probeResult.resolvedModel || "deterministic-local"}
+                  </span>
+                </div>
+                <span className="rounded-full bg-[var(--paper-deep)] px-3 py-1 font-mono text-xs font-semibold tabular-nums text-[var(--oxford)]">
+                  {probeResult.latencyMs} ms total
+                </span>
+              </div>
+
+              <div>
+                <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+                  Sample verification reply
+                </div>
+                <div className="mt-1.5 rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] p-3.5 font-mono text-xs leading-relaxed text-[var(--ink)] break-words">
+                  {probeResult.sampleReply || "(Empty response payload)"}
+                </div>
+              </div>
+
+              {/* Attempts Trace */}
+              <div>
+                <div className="mb-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+                  Step-by-step cascade attempts ({probeResult.attempts?.length ?? 0})
+                </div>
+
+                {(probeResult.attempts?.length ?? 0) === 0 ? (
+                  <p className="!text-xs text-[var(--ink-soft)]">
+                    No external provider slots were attempted (check that live routing is enabled and at least one API key is configured).
+                  </p>
+                ) : (
+                  <>
+                    {/* Mobile <768px stacked attempt cards */}
+                    <div className="space-y-2.5 md:hidden">
+                      {probeResult.attempts.map((att, idx) => (
+                        <div
+                          key={`${att.provider}-${att.keySlot}-${att.model}-${idx}`}
+                          className="rounded-xl border border-[var(--rule)] bg-[var(--paper-raised)] p-3.5 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-xs font-semibold text-[var(--ink)]">
+                              #{idx + 1} · {formatAiProviderName(att.provider)} ({att.keySlot})
+                            </span>
+                            <span
+                              className="rounded-full px-2.5 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums"
+                              style={
+                                att.success
+                                  ? {
+                                      color: "var(--moss)",
+                                      background:
+                                        "color-mix(in srgb, var(--moss) 12%, var(--paper))",
+                                    }
+                                  : {
+                                      color: "var(--oxblood)",
+                                      background:
+                                        "color-mix(in srgb, var(--oxblood) 12%, var(--paper))",
+                                    }
+                              }
+                            >
+                              {att.success ? "Succeeded" : "Failed"} · {att.latencyMs} ms
+                            </span>
+                          </div>
+                          <div className="break-all font-mono text-xs text-[var(--oxford)]">
+                            {att.model}
+                            {att.endpointMode ? ` · ${att.endpointMode}` : ""}
+                          </div>
+                          {att.detail && (
+                            <div className="text-xs text-[var(--ink-soft)] break-words">
+                              {att.detail}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Desktop md+ table */}
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-[var(--rule)] font-semibold text-[var(--ink-faint)]">
+                            <th className="py-2.5 pr-3">#</th>
+                            <th className="py-2.5 pr-3">Provider &amp; slot</th>
+                            <th className="py-2.5 pr-3">Model</th>
+                            <th className="py-2.5 pr-3">Endpoint</th>
+                            <th className="py-2.5 pr-3 text-right">Latency</th>
+                            <th className="py-2.5 pr-3">Status</th>
+                            <th className="py-2.5">Detail</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--rule)]">
+                          {probeResult.attempts.map((att, idx) => (
+                            <tr key={`${att.provider}-${att.keySlot}-${att.model}-${idx}`}>
+                              <td className="py-2.5 pr-3 font-mono tabular-nums text-[var(--ink-faint)]">
+                                {idx + 1}
+                              </td>
+                              <td className="py-2.5 pr-3 font-medium text-[var(--ink)] whitespace-nowrap">
+                                {formatAiProviderName(att.provider)}{" "}
+                                <span className="font-mono text-[11px] text-[var(--ink-soft)]">
+                                  ({att.keySlot})
+                                </span>
+                              </td>
+                              <td className="py-2.5 pr-3 font-mono text-[var(--oxford)]">
+                                {att.model}
+                              </td>
+                              <td className="py-2.5 pr-3 font-mono text-[11px] text-[var(--ink-soft)]">
+                                {att.endpointMode || "standard"}
+                              </td>
+                              <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-[var(--ink)] whitespace-nowrap">
+                                {att.latencyMs} ms
+                              </td>
+                              <td className="py-2.5 pr-3 whitespace-nowrap">
+                                <span
+                                  className="rounded-full px-2.5 py-0.5 font-mono text-[10.5px] font-semibold"
+                                  style={
+                                    att.success
+                                      ? {
+                                          color: "var(--moss)",
+                                          background:
+                                            "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
+                                        }
+                                      : {
+                                          color: "var(--oxblood)",
+                                          background:
+                                            "color-mix(in srgb, var(--oxblood) 12%, var(--paper-raised))",
+                                        }
+                                  }
+                                >
+                                  {att.success ? "Succeeded" : "Failed"}
+                                </span>
+                              </td>
+                              <td className="py-2.5 text-[var(--ink-soft)] break-words">
+                                {att.detail || "OK"}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Model Health & Cooldown Badges */}
+        <div className="mt-6 border-t border-[var(--rule)] pt-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-semibold text-[var(--ink)]">
+                Model &amp; key-slot cooldown health
+              </h4>
+              <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">
+                Automatic circuit-breaker cooldowns skip 429 rate-limited (90s), 401/403 unauthorized (10m), and unprovisioned 404 model tags (15m).
+              </p>
+            </div>
+            <span
+              className="rounded-full px-3 py-1 font-mono text-xs font-semibold tabular-nums"
+              style={
+                coolingDownCount > 0
+                  ? {
+                      color: "var(--oxblood)",
+                      background:
+                        "color-mix(in srgb, var(--oxblood) 12%, var(--paper))",
+                    }
+                  : {
+                      color: "var(--moss)",
+                      background:
+                        "color-mix(in srgb, var(--moss) 12%, var(--paper))",
+                    }
+              }
+            >
+              {coolingDownCount > 0
+                ? `${coolingDownCount} in cooldown`
+                : "All slots Healthy"}
+            </span>
+          </div>
+
+          {effectiveHealth.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--rule)] bg-[var(--paper)] px-4 py-3.5">
+              <span className="text-xs text-[var(--ink-soft)]">
+                Zero active cooldowns recorded across configured provider keys and model cascades.
+              </span>
+              <span
+                className="rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold"
+                style={{
+                  color: "var(--moss)",
+                  background: "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
+                }}
+              >
+                Healthy
+              </span>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+              {effectiveHealth.map((h, i) => (
+                <div
+                  key={`${h.provider}-${h.keySlot}-${h.model}-${i}`}
+                  className="rounded-2xl border border-[var(--rule)] bg-[var(--paper)] p-3.5 space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-semibold text-[var(--ink)] break-all">
+                      {h.model}
+                    </span>
+                    <span
+                      className="shrink-0 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums"
+                      style={
+                        h.effectiveCoolingDown
+                          ? {
+                              color: "var(--oxblood)",
+                              background:
+                                "color-mix(in srgb, var(--oxblood) 12%, var(--paper-raised))",
+                            }
+                          : {
+                              color: "var(--moss)",
+                              background:
+                                "color-mix(in srgb, var(--moss) 12%, var(--paper-raised))",
+                            }
+                      }
+                    >
+                      {h.effectiveCoolingDown
+                        ? `Cooldown ${h.effectiveRemainingSeconds}s`
+                        : "Healthy"}
+                    </span>
+                  </div>
+                  <div className="font-mono text-[11px] text-[var(--ink-faint)]">
+                    {formatAiProviderName(h.provider)} · slot: {h.keySlot}
+                  </div>
+                  {h.lastError && (
+                    <div className="text-xs text-[var(--ink-soft)] break-words">
+                      {h.lastError}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </BezelCard>
+
+      {/* 5. Classical ML & Hybrid Vector Index Telemetry */}
+      {vectorStatus && (
+        <BezelCard innerClassName="p-5 sm:p-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <div className="font-mono text-[11px] font-semibold text-[var(--oxford)]">
+                05 · Hybrid vector &amp; classical ML index
+              </div>
+              <h3 className="serif mt-1 !text-lg font-medium text-[var(--ink)]">
+                In-memory semantic &amp; lexical retrieval telemetry
+              </h3>
+              <p className="mt-0.5 !text-xs text-[var(--ink-soft)]">
+                Engine: <span className="font-mono text-[var(--ink)]">{vectorStatus.hybridEngine}</span> · Provider:{" "}
+                <span className="font-mono text-[var(--ink)]">{vectorStatus.provider}</span>
+                {vectorStatus.lastIndexedAt
+                  ? ` · Indexed ${safeDate(vectorStatus.lastIndexedAt)}`
+                  : ""}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <span className="rounded-full border border-[var(--rule)] bg-[var(--paper)] px-3 py-1 font-mono text-xs font-semibold tabular-nums text-[var(--oxford)]">
+                {vectorStatus.totalVectors.toLocaleString()} vectors ({vectorStatus.dimension}d)
+              </span>
+            </div>
+          </div>
+
+          {vectorStatus.countsByEntity &&
+            Object.keys(vectorStatus.countsByEntity).length > 0 && (
+              <div className="mt-4 flex flex-wrap gap-2">
+                {Object.entries(vectorStatus.countsByEntity).map(([entity, count]) => (
+                  <span
+                    key={entity}
+                    className="rounded-full border border-[var(--rule)] bg-[var(--paper)] px-3 py-1 font-mono text-[11px] tabular-nums text-[var(--ink-soft)]"
+                  >
+                    {entity}: <strong className="text-[var(--ink)]">{count}</strong>
+                  </span>
+                ))}
+              </div>
+            )}
+        </BezelCard>
+      )}
+
+      <Confirm
+        open={!!confirmClearSlot}
+        onClose={() => setConfirmClearSlot(null)}
+        onConfirm={() => {
+          if (confirmClearSlot) {
+            void handleClearKeySlot(confirmClearSlot);
+          }
+        }}
+        title={`Clear ${slotTitleForConfirm}?`}
+        body="This removes the stored credential from this slot and marks it cleared until a new API key is saved. Requests will automatically route to the next configured key slot or fallback provider."
+        confirmLabel={clearingSlot ? "Clearing..." : "Clear stored key"}
+        danger
+      />
+    </div>
+  );
+}
+
 // ─── Audit & Governance (#/admin/audit & #/admin/settings alias) ──────────────
 
 function AuditGovernanceSection() {
@@ -5183,6 +7038,9 @@ function AuditGovernanceSection() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <PillLink href="#/admin/ai" variant="ghost">
+              AI &amp; Models
+            </PillLink>
             <PillLink href="#/admin/faqs" variant="ghost">
               Manage FAQs
             </PillLink>
