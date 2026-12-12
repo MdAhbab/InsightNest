@@ -9,7 +9,7 @@ import {
   RotateCcw,
   Send,
 } from "lucide-react";
-import { ApiError } from "../api/client";
+import { ApiError, IS_STATIC_MODE } from "../api/client";
 import {
   agentCounsellor,
   type AgentCitation,
@@ -204,9 +204,14 @@ export default function Counsellor() {
         return copy;
       });
     } catch (e) {
+      const isAuthGate = e instanceof ApiError && e.status === 401;
+      const isGuestQuotaGate =
+        IS_STATIC_MODE && !session.signedIn && e instanceof ApiError && e.status === 401;
       const errMessage =
         e instanceof ApiError
-          ? `Could not complete that request: ${sanitizeText(e.message)}.`
+          ? isAuthGate
+            ? sanitizeText(e.message) || "Sign in required to continue."
+            : `Could not complete that request: ${sanitizeText(e.message)}.`
           : "The catalogue could not be consulted right now. Please try again.";
       setMsgs((m) => {
         const copy = [...m];
@@ -215,11 +220,18 @@ export default function Counsellor() {
           text: errMessage,
           streaming: false,
           error: true,
-          retryPrompt: q,
+          retryPrompt: isAuthGate ? undefined : q,
         };
         return copy;
       });
-      toast("Counsellor request failed. You can retry with one click.", "err");
+      toast(
+        isGuestQuotaGate
+          ? "Guest preview limit reached — sign in to continue with Free Scholar or Pro credits."
+          : isAuthGate
+          ? "Sign in required to continue."
+          : "Counsellor request failed. You can retry with one click.",
+        isAuthGate ? "info" : "err"
+      );
     } finally {
       setPending(false);
     }

@@ -140,6 +140,12 @@ function cleanCopy(text?: string | null): string {
   return (text ?? "").replace(/[\u2013\u2014]/g, "·").trim();
 }
 
+function sanitizeNextPath(raw: string): string {
+  if (!/^\/[A-Za-z0-9]/.test(raw)) return "";
+  if (/^\/(login|register)(\b|\/|\?|$)/i.test(raw)) return "";
+  return raw;
+}
+
 const PROTOTYPE_ROLES = [
   {
     role: "Learner" as Role,
@@ -196,7 +202,7 @@ function PrototypeAuth() {
   const { session, setRole } = useSession();
   const { query } = useRouter();
   const nextRaw = query.get("next") ?? "";
-  const next = /^\/[A-Za-z0-9]/.test(nextRaw) ? nextRaw : "";
+  const next = sanitizeNextPath(nextRaw);
   const [selected, setSelected] = useState<Role>("Learner");
 
   useEffect(() => {
@@ -377,7 +383,7 @@ function AuthPanel({ mode }: { mode: "login" | "register" }) {
   const { login, loginAsPersona, register, logout, session } = useSession();
   const { query } = useRouter();
   const nextRaw = query.get("next") ?? "";
-  const next = /^\/[A-Za-z0-9]/.test(nextRaw) ? nextRaw : "";
+  const next = sanitizeNextPath(nextRaw);
   const nextSuffix = next ? `?next=${encodeURIComponent(next)}` : "";
 
   const [personas, setPersonas] = useState<ShowcasePersonaDto[]>(FALLBACK_SHOWCASE_PERSONAS);

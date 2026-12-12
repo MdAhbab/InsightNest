@@ -3,34 +3,18 @@ import path from 'path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 
-
-function customAssetResolver() {
-  return {
-    name: 'custom-asset-resolver',
-    resolveId(id: string) {
-      if (id.startsWith('custom:asset/')) {
-        const filename = id.replace('custom:asset/', '')
-        return path.resolve(__dirname, 'src/assets', filename)
-      }
-    },
-  }
-}
-
 export default defineConfig({
   plugins: [
-    customAssetResolver(),
-    // The React and Tailwind plugins are both required, even if
-    // Tailwind is not being actively used – do not remove them
     react(),
     tailwindcss(),
   ],
   resolve: {
     alias: {
-      // Alias @ to the src directory
       '@': path.resolve(__dirname, './src'),
     },
   },
   build: {
+    chunkSizeWarningLimit: 2000,
     rollupOptions: {
       output: {
         manualChunks(id: string) {
@@ -40,8 +24,7 @@ export default defineConfig({
             if (
               normalized.includes('/node_modules/react/') ||
               normalized.includes('/node_modules/react-dom/') ||
-              normalized.includes('/node_modules/scheduler/') ||
-              normalized.includes('/node_modules/react-router')
+              normalized.includes('/node_modules/scheduler/')
             ) {
               return 'react-vendor'
             }
@@ -53,13 +36,22 @@ export default defineConfig({
             ) {
               return 'motion-vendor'
             }
-            if (
-              normalized.includes('/node_modules/lucide-react/') ||
-              normalized.includes('/node_modules/@mui/icons-material/')
-            ) {
+            if (normalized.includes('/node_modules/lucide-react/')) {
               return 'icons-vendor'
             }
-            return 'ui-vendor'
+            return 'vendor'
+          }
+
+          if (normalized.includes('/src/app/static/atlas/')) {
+            return 'atlas-data'
+          }
+
+          if (
+            normalized.includes('/src/app/static/') &&
+            !normalized.endsWith('/src/app/static/types.ts') &&
+            !normalized.endsWith('/src/app/static/accessPolicy.ts')
+          ) {
+            return 'static-engine'
           }
 
           if (
@@ -135,6 +127,5 @@ export default defineConfig({
     },
   },
 
-  // File types to support raw imports. Never add .css, .tsx, or .ts files to this.
   assetsInclude: ['**/*.svg', '**/*.csv'],
 })

@@ -205,6 +205,11 @@ export default function Profile() {
       let unified: UnifiedProfileData;
 
       if (isMeRoute) {
+        if (!session.signedIn) {
+          setProfile(null);
+          setError({ status: 401, message: "Sign in to view your academic dossier." });
+          return;
+        }
         const settings = await usersSettingsGet();
         let followerCount = 0;
         let followingCount = 0;
@@ -291,7 +296,7 @@ export default function Profile() {
     } finally {
       setLoading(false);
     }
-  }, [isMeRoute, parsedId]);
+  }, [isMeRoute, parsedId, session.signedIn]);
 
   useEffect(() => {
     void loadDossier();
@@ -374,27 +379,39 @@ export default function Profile() {
   }
 
   if (error || !profile) {
+    const isSignInRequired = error?.status === 401;
     const isMembersOnly = error?.status === 403;
     const isNotFound = error?.status === 404;
     return (
       <main className="mx-auto max-w-[1280px] px-5 pb-24 pt-28 sm:px-8">
         <CleanEmptyState
           title={
-            isMembersOnly
+            isSignInRequired
+              ? "Sign in to view your dossier"
+              : isMembersOnly
               ? "Members-only academic dossier"
               : isNotFound
               ? "Scholar dossier not found"
               : "Could not load dossier"
           }
           description={
-            isMembersOnly
+            isSignInRequired
+              ? "Sign in to inspect your personal academic dossier, publications, and privacy controls."
+              : isMembersOnly
               ? "This scholar restricts their academic dossier to signed-in InsightNest members."
               : isNotFound
               ? "The profile you requested does not exist or belongs to a deactivated account."
               : error?.message ?? "Please try loading this profile again."
           }
           action={
-            isMembersOnly ? (
+            isSignInRequired ? (
+              <PillLink
+                href={`#/login?next=${encodeURIComponent("/profile/me")}`}
+                variant="accent"
+              >
+                Sign in to view dossier
+              </PillLink>
+            ) : isMembersOnly ? (
               <PillLink
                 href={`#/login?next=${encodeURIComponent(`/profile/${parsedId}`)}`}
                 variant="accent"
@@ -706,6 +723,13 @@ export default function Profile() {
               {lp?.nationality && <DetailRow label="Nationality" value={lp.nationality} />}
               {sp?.officeHours && <DetailRow label="Office hours" value={sp.officeHours} />}
             </dl>
+            {!isSelf && (
+              <p className="mt-3 rounded-xl border border-[var(--rule)] bg-[var(--paper-deep)]/60 px-3 py-2 text-[11.5px] leading-relaxed text-[var(--ink-soft)]">
+                {`Limited cross-stakeholder view: private contact email, ${
+                  Boolean(lp?.cgpa || lp?.ieltsScore) ? "" : "exam scores, "
+                }saved items, applications, funding ledgers, and account controls are restricted to the profile owner and authorized reviewers.`}
+              </p>
+            )}
           </SideCard>
 
           {isSelf && profile.email ? (

@@ -341,7 +341,7 @@ export default function FundingDetail() {
 
   const handleUnlockNda = async () => {
     if (!session.signedIn) {
-      window.location.hash = `#/login?next=/funding/${id}?tab=methodology`;
+      window.location.hash = `#/login?next=${encodeURIComponent(`/funding/${id}?tab=methodology`)}`;
       return;
     }
     setNdaPending(true);

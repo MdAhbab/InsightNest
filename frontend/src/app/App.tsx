@@ -202,7 +202,9 @@ function RouteGuard({ path, children }: { path: string; children: React.ReactNod
     return null;
   }
 
-  const needsAuth = PROTECTED.some((p) => path === p || path.startsWith(p + "/"));
+  const needsAuth =
+    path === "/profile" ||
+    PROTECTED.some((p) => path === p || path.startsWith(p + "/"));
 
   if (needsAuth && !session.signedIn) {
     return authPending ? <DemoSignInPending /> : <SignInWall path={path} />;

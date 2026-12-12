@@ -8,8 +8,18 @@ export const Router = Ctx.Provider;
 
 function parseHash(h: string) {
   const raw = (h || "#/").replace(/^#/, "");
-  const [path, qs = ""] = raw.split("?");
+  const qIdx = raw.indexOf("?");
+  const path = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+  const qs = qIdx >= 0 ? raw.slice(qIdx + 1) : "";
   return { path: path || "/", query: new URLSearchParams(qs) };
+}
+
+function safeDecodeSegment(seg: string): string {
+  try {
+    return decodeURIComponent(seg);
+  } catch {
+    return seg;
+  }
 }
 
 type Match = { Component: React.ComponentType; params: Record<string, string> };
@@ -24,7 +34,7 @@ export function matchRoute(path: string, routes: { pattern: string; Component: R
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i];
       if (p === "*") break;
-      if (p.startsWith(":")) { params[p.slice(1)] = decodeURIComponent(segs[i] ?? ""); continue; }
+      if (p.startsWith(":")) { params[p.slice(1)] = safeDecodeSegment(segs[i] ?? ""); continue; }
       if (p !== segs[i]) { ok = false; break; }
     }
     if (ok) return { Component: r.Component, params };

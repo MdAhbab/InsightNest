@@ -21,7 +21,9 @@ import {
 } from "../components/EditorialMedia";
 import { useSession } from "../providers/SessionProvider";
 import { useSavedItems } from "../hooks/useSavedItems";
+import { IS_STATIC_MODE } from "../api/client";
 import { learnerProfileGet, type LearnerProfileDto } from "../api/endpoints";
+import { getGuestQuotaStatus, type GuestQuotaStatus } from "../static/accessPolicy";
 
 const FLUID_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
@@ -128,6 +130,18 @@ export default function AIWorkspace() {
   const { session } = useSession();
   const { items: savedItems } = useSavedItems();
   const [learner, setLearner] = useState<LearnerProfileDto | null>(null);
+  const [guestQuota, setGuestQuota] = useState<GuestQuotaStatus>(() =>
+    IS_STATIC_MODE
+      ? getGuestQuotaStatus()
+      : { limit: 0, used: 0, remaining: 0, exhausted: false }
+  );
+
+  useEffect(() => {
+    if (!IS_STATIC_MODE) return;
+    const sync = () => setGuestQuota(getGuestQuotaStatus());
+    window.addEventListener("insightnest:guest-quota-change", sync);
+    return () => window.removeEventListener("insightnest:guest-quota-change", sync);
+  }, []);
 
   useEffect(() => {
     if (!session.signedIn || session.role !== "Learner") {
@@ -211,6 +225,21 @@ export default function AIWorkspace() {
                   className="font-semibold text-[var(--oxford)] hover:underline"
                 >
                   Refine dossier context
+                </a>
+              </>
+            ) : IS_STATIC_MODE ? (
+              <>
+                <span className="text-[var(--ink-soft)]">
+                  <strong className="font-semibold text-[var(--ink)]">
+                    Guest Preview Active ({guestQuota.remaining}/{guestQuota.limit} free AI runs left today):
+                  </strong>{" "}
+                  Explore Counsellor, Librarian, and Venue Matcher right away; sign in for 5 monthly Free Scholar credits (or unlimited with Researcher Pro) and personalized profile matching.
+                </span>
+                <a
+                  href="#/login?next=%2Fai"
+                  className="shrink-0 font-semibold text-[var(--oxford)] hover:underline"
+                >
+                  Sign in to unlock full credits
                 </a>
               </>
             ) : (

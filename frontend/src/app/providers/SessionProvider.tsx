@@ -17,6 +17,7 @@ import {
 import {
   clearAuth,
   getStoredAuth,
+  IS_STATIC_MODE,
   SESSION_EXPIRED_EVENT,
   type StoredAuth,
   AUTH_KEY,
@@ -79,10 +80,19 @@ export function roleHome(role: Role): string {
   }
 }
 
-function isAuthScreenHash(): boolean {
-  if (typeof window === "undefined") return false;
-  const raw = window.location.hash.replace(/^#/, "").split("?")[0];
-  return raw === "/login" || raw === "/register";
+function resolveNextHashTarget(): string | null {
+  if (typeof window === "undefined") return null;
+  const rawHash = window.location.hash.replace(/^#/, "");
+  const qIdx = rawHash.indexOf("?");
+  if (qIdx < 0) return null;
+  const nextRaw = new URLSearchParams(rawHash.slice(qIdx + 1)).get("next")?.trim() ?? "";
+  if (!nextRaw) return null;
+  const candidate = nextRaw.startsWith("#") ? nextRaw.slice(1) : nextRaw;
+  if (!candidate.startsWith("/") || candidate.startsWith("//")) return null;
+  const cQIdx = candidate.indexOf("?");
+  const cPath = cQIdx >= 0 ? candidate.slice(0, cQIdx) : candidate;
+  if (cPath === "/login" || cPath === "/register") return null;
+  return `#${candidate}`;
 }
 
 // ─── Session shape ────────────────────────────────────────────────────────────
@@ -177,7 +187,7 @@ const Ctx = createContext<SessionCtx>({
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session>(() => {
-    if (!PROTOTYPE_MODE) {
+    if (!PROTOTYPE_MODE && !IS_STATIC_MODE) {
       try {
         localStorage.removeItem("insightnest.session");
       } catch {}
@@ -193,13 +203,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
   }, []);
-
-  // Keep localStorage in sync when session changes
-  useEffect(() => {
-    if (!session.signedIn) {
-      clearAuth();
-    }
-  }, [session.signedIn]);
 
   const login = useCallback(async (email: string, password: string) => {
     clearDemoSignedOut();
@@ -307,7 +310,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         const data = prototypeAuth(backendRole) as AuthResponse;
         persistAuth(data);
         setSession(sessionFromAuth(data));
-        window.location.hash = roleHome(role);
+        window.location.hash = resolveNextHashTarget() ?? roleHome(role);
         return;
       }
       if (!DEMO_MODE) return;

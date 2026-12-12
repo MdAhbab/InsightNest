@@ -4,6 +4,8 @@
  */
 
 import {
+  API_BASE_URL,
+  IS_STATIC_MODE,
   apiGet,
   apiPost,
   apiPut,
@@ -15,6 +17,7 @@ import {
   type PageResponse,
 } from "./client";
 import { PROTOTYPE_MODE, prototypeDocumentUrl } from "./prototype";
+import { getCachedStaticPdfBlobUrl } from "../static/types";
 import type { CandidateReadinessDto } from "./facultyApi";
 
 // ─── Shared ───────────────────────────────────────────────────────────────────
@@ -834,9 +837,20 @@ export function resourcesDelete(id: number): Promise<void> {
 
 export function resourceDownloadUrl(id: number, inline = false): string {
   if (PROTOTYPE_MODE) return prototypeDocumentUrl();
-  const BASE =
-    (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8080/api/v1";
-  return `${BASE}/resources/${id}/download${inline ? "?inline=true" : ""}`;
+  if (IS_STATIC_MODE) {
+    return getCachedStaticPdfBlobUrl(
+      `res-${id}`,
+      `InsightNest Resource #${id}`,
+      [
+        "InsightNest Open Scholarly Archive",
+        `Resource ID: ${id}`,
+        inline
+          ? "Inline preview generated locally in static mode."
+          : "Document download prepared locally in static mode.",
+      ]
+    );
+  }
+  return `${API_BASE_URL}/resources/${id}/download${inline ? "?inline=true" : ""}`;
 }
 
 export function resourceDownload(id: number, inline = false): Promise<string> {
@@ -917,12 +931,12 @@ export function forumCommentsList(
     page?: number;
     size?: number;
   }
-): Promise<PageResponse<ForumCommentDto>> {
+): Promise<ForumCommentDto[]> {
   const sp = new URLSearchParams();
   if (params?.page != null) sp.set("page", String(params.page));
   if (params?.size != null) sp.set("size", String(params.size));
   const qs = sp.toString();
-  return apiGet<PageResponse<ForumCommentDto>>(
+  return apiGet<ForumCommentDto[]>(
     `/forums/threads/${threadId}/comments${qs ? `?${qs}` : ""}`
   );
 }
@@ -1287,7 +1301,7 @@ export interface LibrarianSource {
   title: string;
   author?: string;
   year?: number;
-  relevance?: string;
+  relevance?: string | number;
 }
 
 export interface LibrarianResponse {

@@ -10,11 +10,12 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import { ApiError } from "../api/client";
+import { ApiError, IS_STATIC_MODE } from "../api/client";
 import {
   agentLibrarian,
   type LibrarianResponse,
   type LibrarianSource,
+  resourceDownload,
   resourceDownloadUrl,
 } from "../api/endpoints";
 import { AcademicToolNav } from "../components/AcademicInsights";
@@ -58,16 +59,27 @@ function normalizeSources(raw: unknown): LibrarianSource[] {
   const out: LibrarianSource[] = [];
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
-    const cand = item as Partial<LibrarianSource>;
+    const cand = item as Partial<LibrarianSource> & { relevance?: unknown };
     const numericId = Number(cand.resourceId);
     if (!Number.isFinite(numericId) || numericId <= 0 || seen.has(numericId)) continue;
     seen.add(numericId);
+    const rawRel = cand.relevance;
+    let relevance: string | undefined;
+    if (typeof rawRel === "number") {
+      if (Number.isFinite(rawRel)) {
+        relevance = sanitizeText(
+          `${Math.round(rawRel <= 1 ? rawRel * 100 : rawRel)}% relevance`
+        );
+      }
+    } else if (rawRel != null && rawRel !== "") {
+      relevance = sanitizeText(String(rawRel)) || undefined;
+    }
     out.push({
       resourceId: numericId,
       title: sanitizeText(cand.title) || `Archive Source #${numericId}`,
       author: cand.author ? sanitizeText(cand.author) : undefined,
       year: typeof cand.year === "number" && Number.isFinite(cand.year) ? cand.year : undefined,
-      relevance: cand.relevance ? sanitizeText(cand.relevance) : undefined,
+      relevance,
     });
   }
   return out;
@@ -122,6 +134,7 @@ export default function Librarian() {
   const [lastFailedQuery, setLastFailedQuery] = useState("");
   const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null);
   const [citeSource, setCiteSource] = useState<LibrarianSource | null>(null);
+  const [downloadingId, setDownloadingId] = useState<number | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const autoAskedRef = useRef<string>("");
@@ -138,7 +151,7 @@ export default function Librarian() {
     async (questionOverride?: string) => {
       const finalQ = sanitizeText(questionOverride ?? q);
       if (!finalQ || loading) return;
-      if (!session.signedIn) {
+      if (!IS_STATIC_MODE && !session.signedIn) {
         toast("Sign in to query the Archive Librarian", "info");
         const nextUrl = `/resources/librarian?q=${encodeURIComponent(finalQ)}`;
         window.location.hash = `#/login?next=${encodeURIComponent(nextUrl)}`;
@@ -213,6 +226,41 @@ export default function Librarian() {
     }
   };
 
+  const handleDownloadSource = async (src: LibrarianSource) => {
+    if (downloadingId === src.resourceId) return;
+    setDownloadingId(src.resourceId);
+    try {
+      const blobUrl = await resourceDownload(src.resourceId);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = src.title || `resource-${src.resourceId}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (blobUrl.startsWith("blob:")) {
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+      }
+    } catch {
+      if (!IS_STATIC_MODE) {
+        try {
+          const fallback = resourceDownloadUrl(src.resourceId);
+          const a = document.createElement("a");
+          a.href = fallback;
+          a.download = src.title || `resource-${src.resourceId}`;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.click();
+          return;
+        } catch {
+          // fall through to toast
+        }
+      }
+      toast("Unable to download file right now.", "err");
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
   const handleClearHistory = () => {
     setHistory([]);
     setActiveTurnId(null);
@@ -281,7 +329,9 @@ export default function Librarian() {
 
             {!session.signedIn && (
               <p className="text-xs text-[var(--ink-soft)]">
-                Sign in is required to run live archive queries.{" "}
+                {IS_STATIC_MODE
+                  ? "Guest preview queries are enabled. Sign in for full monthly credits and saved history. "
+                  : "Sign in is required to run live archive queries. "}
                 <a
                   href={`#/login?next=${encodeURIComponent(
                     q.trim()
@@ -307,7 +357,7 @@ export default function Librarian() {
                       type="button"
                       onClick={() => {
                         setQ(ex);
-                        if (session.signedIn) {
+                        if (session.signedIn || IS_STATIC_MODE) {
                           void ask(ex);
                         } else {
                           inputRef.current?.focus();
@@ -539,15 +589,19 @@ export default function Librarian() {
                                   <span>Cite</span>
                                 </button>
 
-                                <a
-                                  href={resourceDownloadUrl(src.resourceId)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex min-h-7 items-center gap-1 rounded-full bg-[var(--paper-raised)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--oxford)] ring-1 ring-[var(--rule-strong)] transition-colors hover:bg-[var(--paper-deep)]"
+                                <button
+                                  type="button"
+                                  disabled={downloadingId === src.resourceId}
+                                  onClick={() => void handleDownloadSource(src)}
+                                  className="inline-flex min-h-7 items-center gap-1 rounded-full bg-[var(--paper-raised)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--oxford)] ring-1 ring-[var(--rule-strong)] transition-colors hover:bg-[var(--paper-deep)] disabled:opacity-60"
                                 >
                                   <Download className="h-3 w-3" strokeWidth={1.75} />
-                                  <span>Download</span>
-                                </a>
+                                  <span>
+                                    {downloadingId === src.resourceId
+                                      ? "Downloading..."
+                                      : "Download"}
+                                  </span>
+                                </button>
                               </div>
                             </div>
                           </div>

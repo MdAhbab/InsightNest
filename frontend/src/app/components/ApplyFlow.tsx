@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { ArrowUpRight, CheckCircle2, FileCheck2, FileText, Trash2, Upload, X } from "lucide-react";
-import { ApiError } from "../api/client";
+import { ApiError, IS_STATIC_MODE } from "../api/client";
 import {
   aiCritiqueApplication,
   type ApplicationCriticResponse,
@@ -233,7 +233,9 @@ export function ApplyFlow({
       fd.append("publicAccess", "false");
       fd.append("resourceType", "PDF");
       const uploaded = await resourcesUpload(fd);
-      const docUrl = resourceDownloadUrl(uploaded.id);
+      const docUrl = IS_STATIC_MODE
+        ? `resources/${uploaded.id}/${uploaded.fileName ?? file.name}`
+        : resourceDownloadUrl(uploaded.id);
       setV((prev) => ({
         ...prev,
         [fieldKey]: docUrl,
