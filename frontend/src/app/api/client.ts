@@ -17,10 +17,16 @@ function isLocalHost(): boolean {
   return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
 }
 
+function isLocalApiUrl(url: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url);
+}
+
 export const IS_STATIC_MODE: boolean =
   !PROTOTYPE_MODE &&
   (RAW_STATIC_FLAG === "true" ||
-    (RAW_STATIC_FLAG !== "false" && RAW_API_URL.length === 0 && !isLocalHost()));
+    (RAW_STATIC_FLAG !== "false" &&
+      !isLocalHost() &&
+      (RAW_API_URL.length === 0 || isLocalApiUrl(RAW_API_URL))));
 
 export const API_BASE_URL = RAW_API_URL || "http://localhost:8080/api/v1";
 
