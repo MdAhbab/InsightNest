@@ -10,7 +10,7 @@ Manages the production Docker Compose stack (`docker-compose.vm.yml`):
 Examples:
   python3 run_onVM.py                                     # Defaults to --up
   python3 run_onVM.py --install-docker --up               # Fresh Ubuntu/Debian GCP VM bootstrap + deploy
-  python3 run_onVM.py --domain api.yourdomain.com --cors-origin https://insightnest.vercel.app
+  python3 run_onVM.py --domain api.yourdomain.com --cors-origin https://insightnest-app.vercel.app
   python3 run_onVM.py --rebuild                           # Rebuild backend image and restart stack
   python3 run_onVM.py --status                            # Show container health and API readiness
   python3 run_onVM.py --logs                              # Stream container logs
@@ -92,6 +92,18 @@ def merge_cors_origins(existing: str, extra_origins: Sequence[str]) -> str:
     return ",".join(merged)
 
 
+def sanitize_domain(raw: str) -> str:
+    cleaned = raw.strip().lower()
+    for prefix in ("https://", "http://"):
+        if cleaned.startswith(prefix):
+            cleaned = cleaned[len(prefix) :]
+            break
+    cleaned = cleaned.rstrip("/")
+    if "/" in cleaned:
+        cleaned = cleaned.split("/", 1)[0]
+    return cleaned
+
+
 def ensure_env_vm(cors_origins: Sequence[str], domain: Optional[str]) -> Dict[str, str]:
     existing = parse_env_file(ENV_VM_FILE)
     backend_local = parse_env_file(BACKEND_ENV_FILE)
@@ -117,18 +129,26 @@ def ensure_env_vm(cors_origins: Sequence[str], domain: Optional[str]) -> Dict[st
 
     gemini_key = pick_existing_or_env("GEMINI_API_KEY", "")
     gemini_fallback_key = pick_existing_or_env("GEMINI_FALLBACK_API_KEY", "")
-    gemini_model = pick_existing_or_env("GEMINI_MODEL", "gemini-2.0-flash")
+    gemini_model = pick_existing_or_env("GEMINI_MODEL", "gemini-2.5-flash")
     groq_key = pick_existing_or_env("GROQ_API_KEY", "")
     groq_fallback_key = pick_existing_or_env("GROQ_FALLBACK_API_KEY", "")
+    groq_model = pick_existing_or_env("GROQ_MODEL", "llama-3.3-70b-versatile")
     openai_key = pick_existing_or_env("OPENAI_API_KEY", "")
+    openai_model = pick_existing_or_env("OPENAI_MODEL", "gpt-4o-mini")
 
     has_any_llm_key = bool(gemini_key or groq_key or openai_key)
     default_llm_enabled = "true" if has_any_llm_key else "false"
     agent_llm_enabled = existing.get("AGENT_LLM_ENABLED") or default_llm_enabled
+    agent_llm_providers = pick_existing_or_env("AGENT_LLM_PROVIDERS", "gemini,groq,openai,ollama")
+    agent_timeout_seconds = pick_existing_or_env("AGENT_TIMEOUT_SECONDS", "60")
     agent_embeddings_live = existing.get("AGENT_EMBEDDINGS_LIVE_API") or "false"
     showcase_auth = existing.get("SHOWCASE_AUTH_ENABLED") or "true"
 
-    resolved_domain = domain.strip().lower() if domain is not None else existing.get("VM_DOMAIN", "").strip()
+    resolved_domain = (
+        sanitize_domain(domain)
+        if domain is not None
+        else sanitize_domain(existing.get("VM_DOMAIN", ""))
+    )
     extra_cors = list(cors_origins)
     if resolved_domain:
         extra_cors.append(f"https://{resolved_domain}")
@@ -153,13 +173,17 @@ def ensure_env_vm(cors_origins: Sequence[str], domain: Optional[str]) -> Dict[st
         "SHOWCASE_AUTH_ENABLED": showcase_auth,
         "VM_DOMAIN": resolved_domain,
         "AGENT_LLM_ENABLED": agent_llm_enabled,
+        "AGENT_LLM_PROVIDERS": agent_llm_providers,
+        "AGENT_TIMEOUT_SECONDS": agent_timeout_seconds,
         "AGENT_EMBEDDINGS_LIVE_API": agent_embeddings_live,
         "GEMINI_API_KEY": gemini_key,
         "GEMINI_FALLBACK_API_KEY": gemini_fallback_key,
         "GEMINI_MODEL": gemini_model,
         "GROQ_API_KEY": groq_key,
         "GROQ_FALLBACK_API_KEY": groq_fallback_key,
+        "GROQ_MODEL": groq_model,
         "OPENAI_API_KEY": openai_key,
+        "OPENAI_MODEL": openai_model,
     }
 
     lines = [
@@ -175,15 +199,19 @@ def ensure_env_vm(cors_origins: Sequence[str], domain: Optional[str]) -> Dict[st
         f"SHOWCASE_AUTH_ENABLED={config['SHOWCASE_AUTH_ENABLED']}",
         f"VM_DOMAIN={config['VM_DOMAIN']}",
         "",
-        "# Optional AI Provider Keys (can also be configured live via #/admin AI Studio)",
+        "# Optional AI Provider Keys (can also be configured live via #/admin/ai AI Cascade Studio)",
         f"AGENT_LLM_ENABLED={config['AGENT_LLM_ENABLED']}",
+        f"AGENT_LLM_PROVIDERS={config['AGENT_LLM_PROVIDERS']}",
+        f"AGENT_TIMEOUT_SECONDS={config['AGENT_TIMEOUT_SECONDS']}",
         f"AGENT_EMBEDDINGS_LIVE_API={config['AGENT_EMBEDDINGS_LIVE_API']}",
         f"GEMINI_API_KEY={config['GEMINI_API_KEY']}",
         f"GEMINI_FALLBACK_API_KEY={config['GEMINI_FALLBACK_API_KEY']}",
         f"GEMINI_MODEL={config['GEMINI_MODEL']}",
         f"GROQ_API_KEY={config['GROQ_API_KEY']}",
         f"GROQ_FALLBACK_API_KEY={config['GROQ_FALLBACK_API_KEY']}",
+        f"GROQ_MODEL={config['GROQ_MODEL']}",
         f"OPENAI_API_KEY={config['OPENAI_API_KEY']}",
+        f"OPENAI_MODEL={config['OPENAI_MODEL']}",
         "",
     ]
     ENV_VM_FILE.write_text("\n".join(lines), encoding="utf-8")
@@ -287,22 +315,29 @@ def resolve_docker_prefix() -> List[str]:
     )
 
 
-def compose_base_cmd(docker_prefix: Sequence[str], *, tls_enabled: bool) -> List[str]:
-    cmd = list(docker_prefix) + [
-        "compose",
-        "--env-file",
-        str(ENV_VM_FILE),
-        "-f",
-        str(COMPOSE_FILE),
-    ]
+def compose_base_cmd(
+    docker_prefix: Sequence[str],
+    *,
+    tls_enabled: bool,
+    use_env_file: bool = True,
+) -> List[str]:
+    cmd = list(docker_prefix) + ["compose"]
+    if use_env_file and ENV_VM_FILE.exists():
+        cmd.extend(["--env-file", str(ENV_VM_FILE)])
+    cmd.extend(["-f", str(COMPOSE_FILE)])
     if tls_enabled:
         cmd.extend(["--profile", "tls"])
     return cmd
 
 
-def run_streaming(cmd: Sequence[str], *, check: bool = True) -> int:
+def run_streaming(
+    cmd: Sequence[str],
+    *,
+    check: bool = True,
+    env: Optional[Dict[str, str]] = None,
+) -> int:
     log(f"Executing: {' '.join(cmd)}")
-    proc = subprocess.run(list(cmd), cwd=str(ROOT))
+    proc = subprocess.run(list(cmd), cwd=str(ROOT), env=env)
     if check and proc.returncode != 0:
         raise VmDeployError(f"Command exited with status {proc.returncode}: {' '.join(cmd)}")
     return proc.returncode
@@ -456,7 +491,7 @@ def print_deployment_summary(config: Dict[str, str], telemetry: Optional[dict]) 
             "\n  NOTE FOR VERCEL HTTPS: Browsers block mixed-content HTTP calls from an\n"
             "  `https://*.vercel.app` page to a plain `http://` IP. Point a DNS A record\n"
             f"  (e.g. `api.yourdomain.com` -> {ext_ip}) and re-run:\n"
-            "     python3 run_onVM.py --domain api.yourdomain.com --cors-origin https://your-app.vercel.app"
+            "     python3 run_onVM.py --domain api.yourdomain.com --cors-origin https://insightnest-app.vercel.app"
         )
     print("=" * 76 + "\n", flush=True)
 
@@ -478,7 +513,7 @@ def parse_args() -> argparse.Namespace:
         action="append",
         default=[],
         metavar="ORIGIN",
-        help="Add allowed frontend origin(s), e.g. https://insightnest.vercel.app (repeatable).",
+        help="Add allowed frontend origin(s), e.g. https://insightnest-app.vercel.app (repeatable).",
     )
     parser.add_argument(
         "--domain",
@@ -512,30 +547,48 @@ def main() -> int:
     if args.install_docker:
         install_docker_ubuntu_debian()
 
-    config = ensure_env_vm(args.cors_origin, args.domain)
-    tls_enabled = bool(config.get("VM_DOMAIN", "").strip())
-    backend_port = config.get("BACKEND_PORT", "8080")
+    readonly_or_down = bool(args.down or args.logs or args.status)
+    compose_env: Optional[Dict[str, str]] = None
+
+    if readonly_or_down:
+        if ENV_VM_FILE.exists():
+            config = parse_env_file(ENV_VM_FILE)
+        else:
+            log("Note: .env.vm does not exist; skipping .env.vm creation for read-only/down command.")
+            config = {}
+            compose_env = dict(os.environ)
+            compose_env.setdefault("MYSQL_ROOT_PASSWORD", "placeholder-not-used")
+            compose_env.setdefault("JWT_SECRET", "placeholder-not-used-minimum-32-chars")
+    else:
+        config = ensure_env_vm(args.cors_origin, args.domain)
+
+    tls_enabled = bool(sanitize_domain(config.get("VM_DOMAIN", "")))
+    backend_port = config.get("BACKEND_PORT", "8080") or "8080"
 
     docker_prefix = resolve_docker_prefix()
-    base_cmd = compose_base_cmd(docker_prefix, tls_enabled=tls_enabled)
+    use_env_file = ENV_VM_FILE.exists()
+    base_cmd = compose_base_cmd(docker_prefix, tls_enabled=tls_enabled, use_env_file=use_env_file)
 
     if args.down:
         # Include tls profile on --down so Caddy is also stopped cleanly if it was running
-        down_cmd = compose_base_cmd(docker_prefix, tls_enabled=True) + ["down", "--remove-orphans"]
-        run_streaming(down_cmd)
+        down_cmd = compose_base_cmd(docker_prefix, tls_enabled=True, use_env_file=use_env_file) + [
+            "down",
+            "--remove-orphans",
+        ]
+        run_streaming(down_cmd, env=compose_env)
         log("InsightNest containers stopped (MySQL & storage volumes preserved).")
         return 0
 
     if args.logs:
         logs_cmd = base_cmd + ["logs", "-f", "--tail", str(args.tail)]
         try:
-            run_streaming(logs_cmd, check=False)
+            run_streaming(logs_cmd, check=False, env=compose_env)
         except KeyboardInterrupt:
             pass
         return 0
 
     if args.status:
-        run_streaming(base_cmd + ["ps"], check=False)
+        run_streaming(base_cmd + ["ps"], check=False, env=compose_env)
         telemetry = fetch_vector_status(backend_port)
         if telemetry is not None:
             log(f"Backend vector-status endpoint HTTP 200 OK: {json.dumps(telemetry)[:260]}")
@@ -545,7 +598,11 @@ def main() -> int:
         return 0
 
     if args.restart and not args.rebuild:
-        run_streaming(base_cmd + ["restart"])
+        if args.domain is not None or bool(args.cors_origin):
+            log("Applying updated --domain / --cors-origin settings via `up -d`...")
+            run_streaming(base_cmd + ["up", "-d", "--remove-orphans"])
+        else:
+            run_streaming(base_cmd + ["restart"])
         telemetry = wait_for_stack_healthy(docker_prefix, backend_port, tls_enabled=tls_enabled)
         print_deployment_summary(config, telemetry)
         return 0

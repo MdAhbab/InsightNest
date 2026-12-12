@@ -14,6 +14,7 @@ replay_pid*
 /frontend/*.tsbuildinfo
 /frontend/vite.config.js
 /frontend/vite.config.d.ts
+.vercel
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

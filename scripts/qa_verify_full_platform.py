@@ -2,7 +2,7 @@
 """
 InsightNest Live Full-Platform End-to-End QA Verification Runner.
 
-Pure Python 3 standard library runner (urllib.request) executing 34 live
+Pure Python 3 standard library runner (urllib.request) executing 35 live
 cross-stack assertions against the Spring Boot + MySQL 8.0 API:
 
   python scripts/qa_verify_full_platform.py --base-url http://localhost:8080/api/v1
@@ -1193,7 +1193,7 @@ def _run_offline_self_test() -> int:
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="InsightNest Live Full-Stack QA Verification Runner (25+ E2E assertions)."
+        description="InsightNest Live Full-Stack QA Verification Runner (35 E2E assertions)."
     )
     parser.add_argument(
         "--base-url",

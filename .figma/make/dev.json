@@ -1,4 +1,0 @@
-{
-  "installOn": ["frontend/package.json", "frontend/package-lock.json"],
-  "restartOn": ["frontend/vite.config.ts"]
-}

@@ -508,6 +508,28 @@ def choose_port(preferred: int) -> int:
     return port
 
 
+def parse_docker_published_port(output: str) -> Optional[int]:
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        match = re.search(r":(\d+)\s*$", line)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def build_jdbc_mysql_url(existing_url: str, host: str, port: int, database: str) -> str:
+    query = "createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+    if "?" in existing_url:
+        existing_query = existing_url.split("?", 1)[1].strip()
+        if existing_query:
+            query = existing_query
+            if "createDatabaseIfNotExist=" not in query:
+                query = f"{query}&createDatabaseIfNotExist=true"
+    return f"jdbc:mysql://{host}:{port}/{database}?{query}"
+
+
 def ensure_docker_mysql(env: Dict[str, str], host: str, port: int, database: str) -> Dict[str, str]:
     docker_cmd = which("docker", env)
     if not docker_cmd:
@@ -536,14 +558,31 @@ def ensure_docker_mysql(env: Dict[str, str], host: str, port: int, database: str
             run_cmd([docker_cmd, "start", DOCKER_MYSQL_CONTAINER], cwd=ROOT, env=env)
         else:
             log(f"Docker MySQL container '{DOCKER_MYSQL_CONTAINER}' is already running.")
+
+        port_code, port_out = command_output(
+            [docker_cmd, "port", DOCKER_MYSQL_CONTAINER, "3306/tcp"],
+            env,
+            timeout=10,
+        )
+        published_port = parse_docker_published_port(port_out) if port_code == 0 else None
+        if published_port is not None:
+            if published_port != port:
+                log(
+                    f"Existing Docker container '{DOCKER_MYSQL_CONTAINER}' is published on host port {published_port} "
+                    f"(DB_URL configured port {port}); updating DB_URL and probe port."
+                )
+            port = published_port
+            env["DB_URL"] = build_jdbc_mysql_url(env.get("DB_URL", ""), "127.0.0.1", port, database)
+        else:
+            log(
+                f"Warning: could not inspect published host port for '{DOCKER_MYSQL_CONTAINER}' "
+                f"via `docker port`; keeping port {port}."
+            )
     else:
         target_port = port if port_available(port) else choose_port(port)
         if target_port != port:
-            env["DB_URL"] = (
-                f"jdbc:mysql://127.0.0.1:{target_port}/{database}"
-                "?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
-            )
             port = target_port
+        env["DB_URL"] = build_jdbc_mysql_url(env.get("DB_URL", ""), "127.0.0.1", port, database)
 
         log(f"Creating local MySQL 8.0 Docker container '{DOCKER_MYSQL_CONTAINER}' on port {port}...")
         docker_args = [
@@ -725,11 +764,21 @@ def ensure_mysql_ready(env: Dict[str, str], *, docker_db: bool, skip_check: bool
 
 
 def maybe_import_legacy_seed(env: Dict[str, str], *, reseed: bool) -> None:
-    if not reseed or not SEED_FILE.exists():
+    if not reseed:
+        return
+    if not SEED_FILE.exists():
+        log(
+            f"Warning: --reseed was passed, but {SEED_FILE.relative_to(ROOT)} was not found; "
+            "skipping legacy SQL seed import (Spring Boot seeds the 16-region Academic Atlas automatically on startup)."
+        )
         return
     parsed = parse_jdbc_mysql_url(env.get("DB_URL", "jdbc:mysql://localhost:3306/insightnest"))
     cli = find_mysql_cli(env)
     if not parsed or not cli:
+        log(
+            "Warning: --reseed was passed, but mysql CLI or a valid MySQL DB_URL was not found; "
+            "skipping legacy SQL seed import."
+        )
         return
     host, port, database = parsed
     log(f"Importing {SEED_FILE.relative_to(ROOT)} (--reseed)...")
@@ -920,9 +969,10 @@ def serve(
     )
     processes.append(frontend)
 
+    frontend_probe_url = f"http://127.0.0.1:{frontend_port}"
     frontend_url = f"http://localhost:{frontend_port}"
-    log(f"Waiting for Vite dev server at {frontend_url}...")
-    if not wait_for_http(frontend_url, timeout=60):
+    log(f"Waiting for Vite dev server at {frontend_probe_url}...")
+    if not wait_for_http(frontend_probe_url, timeout=60):
         if frontend.poll() is not None:
             raise LaunchError(f"Frontend exited early with code {frontend.returncode}.{failure_hint('frontend')}")
         raise LaunchError("Frontend dev server did not respond within 60s.")
