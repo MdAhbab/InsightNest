@@ -1,6 +1,7 @@
 package com.insightnest.user;
 
 import com.insightnest.common.BaseEntity;
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
@@ -10,6 +11,7 @@ import java.time.Instant;
 @Entity
 @Table(name = "refresh_tokens")
 public class RefreshToken extends BaseEntity {
+    @Column(length = 512)
     private String token;
     private Instant expiresAt;
     private boolean revoked;

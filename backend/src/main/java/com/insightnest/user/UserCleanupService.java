@@ -96,6 +96,7 @@ public class UserCleanupService {
         execSafe("DELETE FROM notifications WHERE user_id = ?", userId);
         execSafe("DELETE FROM resources WHERE uploader_id = ?", userId);
         execSafe("DELETE FROM refresh_tokens WHERE user_id = ?", userId);
+        execSafe("DELETE FROM user_subscriptions WHERE user_id = ?", userId);
         execSafe("DELETE FROM learner_profiles WHERE user_id = ?", userId);
         execSafe("DELETE FROM faculty_profiles WHERE user_id = ?", userId);
         execSafe("DELETE FROM user_profiles WHERE user_id = ?", userId);

@@ -152,12 +152,21 @@ public class UserService {
     @Transactional
     public User updateMyInstitution(Long universityId) {
         User actor = getCurrentUser();
-        boolean allowed = actor.getRoles().contains(Role.UNIVERSITY_REP) || actor.getRoles().contains(Role.ADMIN);
+        boolean isAdmin = actor.getRoles() != null && actor.getRoles().contains(Role.ADMIN);
+        boolean allowed = isAdmin || (actor.getRoles() != null && actor.getRoles().contains(Role.UNIVERSITY_REP));
         if (!allowed) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Only university representatives or admins can bind an institution");
         }
         User managed = userRepository.findById(actor.getId())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "User not found"));
+        Long currentUniversityId = managed.getRepresentedUniversityId();
+        if (!isAdmin && currentUniversityId != null) {
+            if (universityId == null || !currentUniversityId.equals(universityId)) {
+                throw new ApiException(HttpStatus.FORBIDDEN,
+                        "Your account is already bound to an institution. Contact an administrator to reassign it.");
+            }
+            return managed;
+        }
         if (universityId == null) {
             managed.setRepresentedUniversity(null);
         } else {

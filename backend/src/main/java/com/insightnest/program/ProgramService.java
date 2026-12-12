@@ -45,35 +45,42 @@ public class ProgramService {
     }
 
     public Program createProgram(ProgramRequest request) {
+        User actor = userService.getCurrentUser();
         University university = universityRepository.findById(request.getUniversityId())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "University not found"));
+        enforceUniversityRepScope(actor, university);
         Program program = new Program();
         applyProgram(program, request, university, false);
         Program saved = programRepository.save(program);
-        eventPublisher.publishEvent(new AuditEvent(userService.getCurrentUser(), "PROGRAM_CREATED",
+        eventPublisher.publishEvent(new AuditEvent(actor, "PROGRAM_CREATED",
                 "Program", saved.getId(), saved.getName()));
         return saved;
     }
 
     public Program updateProgram(Long id, ProgramRequest request) {
+        User actor = userService.getCurrentUser();
         Program program = programRepository.findById(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Program not found"));
+        enforceUniversityRepScope(actor, program.getUniversity());
         University university = universityRepository.findById(request.getUniversityId())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "University not found"));
+        enforceUniversityRepScope(actor, university);
         applyProgram(program, request, university, true);
         Program saved = programRepository.save(program);
-        eventPublisher.publishEvent(new AuditEvent(userService.getCurrentUser(), "PROGRAM_UPDATED",
+        eventPublisher.publishEvent(new AuditEvent(actor, "PROGRAM_UPDATED",
                 "Program", saved.getId(), saved.getName()));
         return saved;
     }
 
     @Transactional
     public Program setArchived(Long id, boolean archived) {
+        User actor = userService.getCurrentUser();
         Program program = programRepository.findById(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Program not found"));
+        enforceUniversityRepScope(actor, program.getUniversity());
         program.setArchived(archived);
         Program saved = programRepository.save(program);
-        eventPublisher.publishEvent(new AuditEvent(userService.getCurrentUser(),
+        eventPublisher.publishEvent(new AuditEvent(actor,
                 archived ? "PROGRAM_ARCHIVED" : "PROGRAM_PUBLISHED",
                 "Program", saved.getId(), saved.getName()));
         return saved;
@@ -146,13 +153,24 @@ public class ProgramService {
     }
 
     public Page<ProgramApplication> getAllApplications(Long universityId, ProgramApplicationStatus status, Pageable pageable) {
-        if (universityId == null && status == null) {
+        Long effectiveUniversityId = universityId;
+        User actor = userService.findCurrentUser().orElse(null);
+        if (isScopedUniversityRep(actor)) {
+            Long repUniversityId = actor.getRepresentedUniversityId();
+            if (universityId != null && !repUniversityId.equals(universityId)) {
+                throw new ApiException(HttpStatus.FORBIDDEN,
+                        "University representatives can only view applications for their bound institution");
+            }
+            effectiveUniversityId = repUniversityId;
+        }
+        if (effectiveUniversityId == null && status == null) {
             return programApplicationRepository.findAll(pageable);
         }
+        Long targetUniversityId = effectiveUniversityId;
         Specification<ProgramApplication> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
-            if (universityId != null) {
-                predicates.add(cb.equal(root.get("program").get("university").get("id"), universityId));
+            if (targetUniversityId != null) {
+                predicates.add(cb.equal(root.get("program").get("university").get("id"), targetUniversityId));
             }
             if (status != null) {
                 predicates.add(cb.equal(root.get("status"), status));
@@ -184,8 +202,11 @@ public class ProgramService {
     }
 
     public ProgramApplication updateApplicationStatus(Long id, ApplicationStatusRequest request) {
+        User actor = userService.getCurrentUser();
         ProgramApplication application = programApplicationRepository.findById(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Application not found"));
+        University programUniversity = application.getProgram() != null ? application.getProgram().getUniversity() : null;
+        enforceUniversityRepScope(actor, programUniversity);
         application.setStatus(request.getStatus());
         if (request.getNotes() != null) {
             application.setNotes(request.getNotes());
@@ -193,9 +214,29 @@ public class ProgramService {
         ProgramApplication saved = programApplicationRepository.save(application);
         eventPublisher.publishEvent(new ApplicationStatusChangedEvent(saved.getLearner(),
                 "Program application", saved.getProgram().getName(), saved.getStatus().name()));
-        eventPublisher.publishEvent(new AuditEvent(userService.getCurrentUser(), "PROGRAM_APPLICATION_REVIEWED",
+        eventPublisher.publishEvent(new AuditEvent(actor, "PROGRAM_APPLICATION_REVIEWED",
                 "ProgramApplication", saved.getId(), saved.getStatus().name()));
         return saved;
+    }
+
+    private boolean isScopedUniversityRep(User actor) {
+        return actor != null
+                && actor.getRoles() != null
+                && !actor.getRoles().contains(Role.ADMIN)
+                && actor.getRoles().contains(Role.UNIVERSITY_REP)
+                && actor.getRepresentedUniversityId() != null;
+    }
+
+    private void enforceUniversityRepScope(User actor, University targetUniversity) {
+        if (!isScopedUniversityRep(actor)) {
+            return;
+        }
+        Long repUniversityId = actor.getRepresentedUniversityId();
+        Long targetId = targetUniversity != null ? targetUniversity.getId() : null;
+        if (!repUniversityId.equals(targetId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN,
+                    "University representatives can only manage programs for their bound institution");
+        }
     }
 
     private void applyProgram(Program program, ProgramRequest request, University university, boolean preserveImageIfNull) {

@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.Locale;
 
 @Component
-@Order(21)
+@Order(40)
 public class CommunityDataSeeder implements CommandLineRunner {
 
     private static final Logger log = LoggerFactory.getLogger(CommunityDataSeeder.class);

@@ -58,10 +58,12 @@ import com.insightnest.research.dto.ResearchJoinStatusRequest;
 import com.insightnest.research.dto.ResearchProjectRequest;
 import com.insightnest.research.dto.ResearchProjectStatusRequest;
 import com.insightnest.university.University;
+import com.insightnest.university.UniversityRepository;
 import com.insightnest.user.RefreshToken;
 import com.insightnest.user.RefreshTokenRepository;
 import com.insightnest.user.Role;
 import com.insightnest.user.User;
+import com.insightnest.user.UserCleanupService;
 import com.insightnest.user.UserRepository;
 import com.insightnest.user.UserService;
 import com.insightnest.user.dto.PublicUserResponse;
@@ -70,14 +72,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -303,6 +308,7 @@ class SecurityAssuranceAuditTest {
             assertFalse(userNode.has("enabledFlag"), "enabledFlag getter must never serialize");
             assertFalse(userNode.has("suspended"), "suspended flag must never serialize");
             assertFalse(userNode.has("representedUniversity"), "representedUniversity entity must never serialize");
+            assertFalse(userNode.has("representedUniversityId"), "representedUniversityId helper must never serialize");
             assertFalse(userNode.has("accountNonExpired"), "UserDetails accountNonExpired must never serialize");
             assertFalse(userNode.has("accountNonLocked"), "UserDetails accountNonLocked must never serialize");
             assertFalse(userNode.has("credentialsNonExpired"), "UserDetails credentialsNonExpired must never serialize");
@@ -772,6 +778,66 @@ class SecurityAssuranceAuditTest {
                 () -> authService.personaLogin(new PersonaLoginRequest("nusrat.jahan@insightnest.com"))
         );
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
+    }
+
+    @Test
+    void boundUniversityRepCannotSilentlyReassignInstitutionWhileUnboundRepCanBindOnceAndAdminCanReassign() {
+        UniversityRepository uniRepo = mock(UniversityRepository.class);
+        UserService realUserService = new UserService(
+                userRepository, refreshTokenRepository, passwordEncoder, eventPublisher, uniRepo, null);
+
+        University buet = new University();
+        ReflectionTestUtils.setField(buet, "id", 10L);
+        buet.setName("BUET");
+
+        University tum = new University();
+        ReflectionTestUtils.setField(tum, "id", 20L);
+        tum.setName("TUM");
+
+        User rep = makeUser(31L, "Tanvir Ahmed", "rep.demo@insightnest.com", Set.of(Role.UNIVERSITY_REP));
+        when(userRepository.findById(31L)).thenReturn(Optional.of(rep));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(uniRepo.findById(10L)).thenReturn(Optional.of(buet));
+        when(uniRepo.findById(20L)).thenReturn(Optional.of(tum));
+
+        try {
+            // 1. Unbound rep can bind once to BUET
+            SecurityContextHolder.getContext().setAuthentication(
+                    new UsernamePasswordAuthenticationToken(rep, null, rep.getAuthorities()));
+            User bound = realUserService.updateMyInstitution(10L);
+            assertEquals(10L, bound.getRepresentedUniversityId());
+
+            // 2. Re-submitting same institution is idempotent
+            assertEquals(10L, realUserService.updateMyInstitution(10L).getRepresentedUniversityId());
+
+            // 3. Reassigning to another institution or unbinding is rejected with 403
+            assertEquals(HttpStatus.FORBIDDEN,
+                    assertThrows(ApiException.class, () -> realUserService.updateMyInstitution(20L)).getStatus());
+            assertEquals(HttpStatus.FORBIDDEN,
+                    assertThrows(ApiException.class, () -> realUserService.updateMyInstitution(null)).getStatus());
+
+            // 4. Admin can freely assign and reassign
+            when(userRepository.findById(1L)).thenReturn(Optional.of(adminKamal));
+            SecurityContextHolder.getContext().setAuthentication(
+                    new UsernamePasswordAuthenticationToken(adminKamal, null, adminKamal.getAuthorities()));
+            assertEquals(10L, realUserService.updateMyInstitution(10L).getRepresentedUniversityId());
+            assertEquals(20L, realUserService.updateMyInstitution(20L).getRepresentedUniversityId());
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    void userCleanupDeletesUserSubscriptionsBeforeDeletingUserRow() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        when(jdbcTemplate.update(eq("DELETE FROM users WHERE id = ?"), eq(99L))).thenReturn(1);
+
+        UserCleanupService cleanupService = new UserCleanupService(jdbcTemplate);
+        assertTrue(cleanupService.deleteUserCascade(99L));
+
+        InOrder order = inOrder(jdbcTemplate);
+        order.verify(jdbcTemplate).update("DELETE FROM user_subscriptions WHERE user_id = ?", 99L);
+        order.verify(jdbcTemplate).update("DELETE FROM users WHERE id = ?", 99L);
     }
 
     private User makeUser(Long id, String fullName, String email, Set<Role> roles) {

@@ -244,6 +244,7 @@ public class UserController {
     }
 
     @PostMapping("/me/password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
     public void changePassword(@Valid @RequestBody PasswordChangeRequest request) {
         userService.changePassword(request.getCurrentPassword(), request.getNewPassword());
     }

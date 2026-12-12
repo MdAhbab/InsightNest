@@ -6,6 +6,7 @@ import com.insightnest.exception.ApiException;
 import com.insightnest.scholarship.dto.ScholarshipApplicationRequest;
 import com.insightnest.scholarship.dto.ScholarshipRequest;
 import com.insightnest.scholarship.dto.ScholarshipStatusRequest;
+import com.insightnest.university.University;
 import com.insightnest.user.Role;
 import com.insightnest.user.User;
 import com.insightnest.user.UserService;
@@ -19,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 public class ScholarshipService {
@@ -38,31 +40,46 @@ public class ScholarshipService {
     }
 
     public Scholarship createScholarship(ScholarshipRequest request) {
+        User actor = userService.getCurrentUser();
         Scholarship scholarship = new Scholarship();
         applyScholarship(scholarship, request, false);
+        if (isScopedUniversityRep(actor)) {
+            University represented = actor.getRepresentedUniversity();
+            scholarship.setUniversityId(represented.getId());
+            if (scholarship.getFunder() == null || scholarship.getFunder().isBlank()) {
+                scholarship.setFunder(represented.getName());
+            }
+        }
         Scholarship saved = scholarshipRepository.save(scholarship);
-        eventPublisher.publishEvent(new AuditEvent(userService.getCurrentUser(), "SCHOLARSHIP_CREATED",
+        eventPublisher.publishEvent(new AuditEvent(actor, "SCHOLARSHIP_CREATED",
                 "Scholarship", saved.getId(), saved.getTitle()));
         return saved;
     }
 
     public Scholarship updateScholarship(Long id, ScholarshipRequest request) {
+        User actor = userService.getCurrentUser();
         Scholarship scholarship = scholarshipRepository.findById(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Scholarship not found"));
+        enforceUniversityRepScope(actor, scholarship);
         applyScholarship(scholarship, request, true);
+        if (isScopedUniversityRep(actor) && scholarship.getUniversityId() == null) {
+            scholarship.setUniversityId(actor.getRepresentedUniversityId());
+        }
         Scholarship saved = scholarshipRepository.save(scholarship);
-        eventPublisher.publishEvent(new AuditEvent(userService.getCurrentUser(), "SCHOLARSHIP_UPDATED",
+        eventPublisher.publishEvent(new AuditEvent(actor, "SCHOLARSHIP_UPDATED",
                 "Scholarship", saved.getId(), saved.getTitle()));
         return saved;
     }
 
     @Transactional
     public Scholarship setArchived(Long id, boolean archived) {
+        User actor = userService.getCurrentUser();
         Scholarship scholarship = scholarshipRepository.findById(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Scholarship not found"));
+        enforceUniversityRepScope(actor, scholarship);
         scholarship.setArchived(archived);
         Scholarship saved = scholarshipRepository.save(scholarship);
-        eventPublisher.publishEvent(new AuditEvent(userService.getCurrentUser(),
+        eventPublisher.publishEvent(new AuditEvent(actor,
                 archived ? "SCHOLARSHIP_ARCHIVED" : "SCHOLARSHIP_PUBLISHED",
                 "Scholarship", saved.getId(), saved.getTitle()));
         return saved;
@@ -163,8 +180,10 @@ public class ScholarshipService {
     }
 
     public ScholarshipApplication updateStatus(Long id, ScholarshipStatusRequest request) {
+        User actor = userService.getCurrentUser();
         ScholarshipApplication application = scholarshipApplicationRepository.findById(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Application not found"));
+        enforceUniversityRepScope(actor, application.getScholarship());
         application.setStatus(request.getStatus());
         if (request.getNotes() != null) {
             application.setNotes(request.getNotes());
@@ -172,9 +191,47 @@ public class ScholarshipService {
         ScholarshipApplication saved = scholarshipApplicationRepository.save(application);
         eventPublisher.publishEvent(new ApplicationStatusChangedEvent(saved.getLearner(),
                 "Scholarship application", saved.getScholarship().getTitle(), saved.getStatus().name()));
-        eventPublisher.publishEvent(new AuditEvent(userService.getCurrentUser(), "SCHOLARSHIP_APPLICATION_REVIEWED",
+        eventPublisher.publishEvent(new AuditEvent(actor, "SCHOLARSHIP_APPLICATION_REVIEWED",
                 "ScholarshipApplication", saved.getId(), saved.getStatus().name()));
         return saved;
+    }
+
+    private boolean isScopedUniversityRep(User actor) {
+        return actor != null
+                && actor.getRoles() != null
+                && !actor.getRoles().contains(Role.ADMIN)
+                && actor.getRoles().contains(Role.UNIVERSITY_REP)
+                && actor.getRepresentedUniversityId() != null;
+    }
+
+    private void enforceUniversityRepScope(User actor, Scholarship scholarship) {
+        if (!isScopedUniversityRep(actor) || scholarship == null) {
+            return;
+        }
+        Long repUniversityId = actor.getRepresentedUniversityId();
+        if (scholarship.getUniversityId() != null) {
+            if (!repUniversityId.equals(scholarship.getUniversityId())) {
+                throw new ApiException(HttpStatus.FORBIDDEN,
+                        "University representatives can only manage scholarships for their bound institution");
+            }
+            return;
+        }
+        University represented = actor.getRepresentedUniversity();
+        String uniName = represented != null ? represented.getName() : null;
+        if (!matchesInstitutionName(scholarship, uniName)) {
+            throw new ApiException(HttpStatus.FORBIDDEN,
+                    "University representatives can only manage scholarships for their bound institution");
+        }
+    }
+
+    private static boolean matchesInstitutionName(Scholarship scholarship, String universityName) {
+        if (universityName == null || universityName.isBlank()) {
+            return false;
+        }
+        String normUni = universityName.trim().toLowerCase(Locale.ROOT);
+        String funder = scholarship.getFunder() != null ? scholarship.getFunder().trim().toLowerCase(Locale.ROOT) : "";
+        String title = scholarship.getTitle() != null ? scholarship.getTitle().trim().toLowerCase(Locale.ROOT) : "";
+        return funder.contains(normUni) || title.contains(normUni);
     }
 
     private void applyScholarship(Scholarship scholarship, ScholarshipRequest request, boolean preserveImageIfNull) {

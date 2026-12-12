@@ -50,7 +50,7 @@ public class SecurityConfig {
     public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter,
                           ApiAbuseGuardFilter apiAbuseGuardFilter,
                           UserDetailsServiceImpl userDetailsService,
-                          @Value("${app.cors.allowed-origins:http://localhost:5173}") List<String> allowedOrigins) {
+                          @Value("${app.cors.allowed-origins:http://localhost:5173,http://127.0.0.1:5173,https://insightnest-app.vercel.app}") List<String> allowedOrigins) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.apiAbuseGuardFilter = apiAbuseGuardFilter != null ? apiAbuseGuardFilter : new ApiAbuseGuardFilter();
         this.userDetailsService = userDetailsService;
@@ -156,7 +156,7 @@ public class SecurityConfig {
                 .distinct()
                 .toList();
         if (originPatterns.isEmpty()) {
-            originPatterns = List.of("http://localhost:5173", "http://127.0.0.1:5173");
+            originPatterns = List.of("http://localhost:5173", "http://127.0.0.1:5173", "https://insightnest-app.vercel.app");
         }
         configuration.setAllowedOriginPatterns(originPatterns);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));

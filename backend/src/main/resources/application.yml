@@ -2,6 +2,8 @@ server:
   port: 8080
 
 spring:
+  config:
+    import: optional:file:.env[.properties]
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/insightnest?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
     username: ${DB_USERNAME:root}
@@ -28,15 +30,19 @@ app:
     secret: ${BOOTSTRAP_SECRET:}
   storage:
     path: ${STORAGE_PATH:storage}
+  showcase-auth:
+    enabled: ${SHOWCASE_AUTH_ENABLED:true}
   cors:
-    # localhost and 127.0.0.1 are different origins to the browser; allow both in dev.
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+    # localhost and 127.0.0.1 are different origins to the browser; allow both in dev plus Vercel frontend.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,https://insightnest-app.vercel.app}
 
 # AI advisory agents & multi-provider cascade (Gemini 2.5-3.8 Flash/Flash-Lite + Groq free-quota + OpenAI + Ollama).
 # Runtime keys and model cascade order can also be configured dynamically in Admin AI Studio (#/admin/ai),
 # encrypted at rest with AES-256-GCM. When unconfigured or on HTTP failure, all endpoints seamlessly fall back
 # to deterministic scholarly heuristics and synthesis.
 agent:
+  embeddings:
+    live-api: ${AGENT_EMBEDDINGS_LIVE_API:false}
   llm:
     enabled: ${AGENT_LLM_ENABLED:false}
     providers: ${AGENT_LLM_PROVIDERS:gemini,groq,openai,ollama}

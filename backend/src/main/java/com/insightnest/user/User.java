@@ -1,5 +1,6 @@
 package com.insightnest.user;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.insightnest.common.BaseEntity;
 import com.insightnest.university.University;
@@ -26,7 +27,7 @@ import java.util.stream.Collectors;
 // Entities are serialized when embedded in API responses (authors, hosts, applicants);
 // only id, fullName and roles may ever reach a client.
 @JsonIgnoreProperties({"password", "email", "username", "authorities", "enabled", "enabledFlag",
-        "suspended", "representedUniversity", "accountNonExpired", "accountNonLocked", "credentialsNonExpired"})
+        "suspended", "representedUniversity", "representedUniversityId", "accountNonExpired", "accountNonLocked", "credentialsNonExpired"})
 public class User extends BaseEntity implements UserDetails {
     @Column(nullable = false)
     private String fullName;
@@ -103,6 +104,11 @@ public class User extends BaseEntity implements UserDetails {
 
     public void setRepresentedUniversity(University representedUniversity) {
         this.representedUniversity = representedUniversity;
+    }
+
+    @JsonIgnore
+    public Long getRepresentedUniversityId() {
+        return representedUniversity != null ? representedUniversity.getId() : null;
     }
 
     @Override

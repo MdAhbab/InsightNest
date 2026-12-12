@@ -66,7 +66,7 @@ import java.util.regex.Pattern;
  * and persists new entities via batched {@code saveAll(...)} calls.
  */
 @Component
-@Order(25)
+@Order(20)
 public class GlobalAcademicAtlasSeeder implements CommandLineRunner {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalAcademicAtlasSeeder.class);

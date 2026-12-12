@@ -6,6 +6,7 @@ import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -49,9 +50,12 @@ public class JwtService {
         return extractAllClaims(token).getExpiration().toInstant();
     }
 
-    public boolean isTokenValid(String token, User user) {
+    public boolean isTokenValid(String token, UserDetails user) {
+        if (user == null || isRefreshToken(token)) {
+            return false;
+        }
         String username = extractUsername(token);
-        return username.equals(user.getUsername()) && !isTokenExpired(token);
+        return username != null && username.equals(user.getUsername()) && !isTokenExpired(token);
     }
 
     public boolean isRefreshToken(String token) {
@@ -86,12 +90,26 @@ public class JwtService {
     }
 
     private Key buildSigningKey() {
-        byte[] keyBytes;
         String secret = jwtProperties.getSecret();
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalArgumentException("JWT secret must not be blank");
+        }
+        byte[] keyBytes = null;
         if (secret.matches("^[A-Za-z0-9+/=]+$") && secret.length() % 4 == 0) {
-            keyBytes = Decoders.BASE64.decode(secret);
-        } else {
+            try {
+                byte[] decoded = Decoders.BASE64.decode(secret);
+                if (decoded.length >= 32) {
+                    keyBytes = decoded;
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back to raw UTF-8 bytes below
+            }
+        }
+        if (keyBytes == null) {
             keyBytes = secret.getBytes(StandardCharsets.UTF_8);
+        }
+        if (keyBytes.length < 32) {
+            throw new IllegalArgumentException("JWT secret must be at least 32 bytes (256 bits) for HS256");
         }
         return Keys.hmacShaKeyFor(keyBytes);
     }

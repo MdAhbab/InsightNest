@@ -17,7 +17,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Ensures a seeded demo FUNDER account exists before FundingDataSeeder (@Order(20)) runs
+ * Ensures a seeded demo FUNDER account exists before FundingDataSeeder (@Order(35)) runs
  * so the demo funder portfolio, NDA vault, and bookmarks are populated cleanly.
  */
 @Component

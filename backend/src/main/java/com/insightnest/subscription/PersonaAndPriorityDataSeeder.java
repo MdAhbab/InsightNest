@@ -62,7 +62,7 @@ import java.util.Set;
  * cross-faculty privacy verification inbox.
  */
 @Component
-@Order(45)
+@Order(25)
 public class PersonaAndPriorityDataSeeder implements CommandLineRunner {
 
     private static final Logger log = LoggerFactory.getLogger(PersonaAndPriorityDataSeeder.class);

@@ -7,6 +7,7 @@ import com.insightnest.auth.dto.RefreshRequest;
 import com.insightnest.auth.dto.RegisterRequest;
 import com.insightnest.auth.dto.ShowcasePersonaDto;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -46,6 +47,7 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
     public void logout(@Valid @RequestBody RefreshRequest request) {
         authService.logout(request);
     }

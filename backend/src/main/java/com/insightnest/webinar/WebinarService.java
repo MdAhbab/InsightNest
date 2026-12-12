@@ -61,9 +61,14 @@ public class WebinarService {
         boolean isHost = webinar.getHost() != null
                 && webinar.getHost().getId() != null
                 && webinar.getHost().getId().equals(user.getId());
-        boolean isPrivileged = roles.contains(Role.ADMIN) || roles.contains(Role.UNIVERSITY_REP);
-        if (!isHost && !isPrivileged) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "Only the webinar host, university rep, or admin can update this webinar");
+        boolean isAdmin = roles.contains(Role.ADMIN);
+        boolean isSameInstitutionRep = roles.contains(Role.UNIVERSITY_REP)
+                && user.getRepresentedUniversityId() != null
+                && webinar.getHost() != null
+                && user.getRepresentedUniversityId().equals(webinar.getHost().getRepresentedUniversityId());
+        if (!isHost && !isAdmin && !isSameInstitutionRep) {
+            throw new ApiException(HttpStatus.FORBIDDEN,
+                    "Only the webinar host, their institution representative, or an admin can update this webinar");
         }
         validateDuration(request.getDurationMinutes());
         webinar.setTitle(request.getTitle().trim());

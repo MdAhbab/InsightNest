@@ -33,6 +33,6 @@ USER insightnest
 EXPOSE 8080
 
 HEALTHCHECK --interval=20s --timeout=5s --start-period=60s --retries=5 \
-    CMD curl -fsS http://localhost:8080/api/v1/ml/vector-status > /dev/null || exit 1
+    CMD curl -fsS http://localhost:${SERVER_PORT:-8080}/api/v1/ml/vector-status > /dev/null || exit 1
 
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

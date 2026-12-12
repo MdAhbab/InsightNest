@@ -2,6 +2,8 @@ package com.insightnest.program;
 
 import com.insightnest.exception.ApiException;
 import com.insightnest.program.dto.ProgramApplicationRequest;
+import com.insightnest.program.dto.ProgramRequest;
+import com.insightnest.university.University;
 import com.insightnest.university.UniversityRepository;
 import com.insightnest.user.Role;
 import com.insightnest.user.User;
@@ -13,6 +15,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.util.Optional;
@@ -111,5 +114,61 @@ class ProgramServiceTest {
         assertEquals(ProgramApplicationStatus.PENDING, application.getStatus());
         assertEquals(program, application.getProgram());
         assertEquals(user, application.getLearner());
+    }
+
+    @Test
+    void universityRepCanOnlyMutateProgramsForBoundInstitutionWhileAdminIsUnrestricted() {
+        University buet = new University();
+        ReflectionTestUtils.setField(buet, "id", 10L);
+        buet.setName("Bangladesh University of Engineering and Technology");
+
+        University tum = new University();
+        ReflectionTestUtils.setField(tum, "id", 20L);
+        tum.setName("Technical University of Munich");
+
+        User buetRep = new User();
+        ReflectionTestUtils.setField(buetRep, "id", 31L);
+        buetRep.setRoles(Set.of(Role.UNIVERSITY_REP));
+        buetRep.setRepresentedUniversity(buet);
+
+        User admin = new User();
+        ReflectionTestUtils.setField(admin, "id", 1L);
+        admin.setRoles(Set.of(Role.ADMIN));
+
+        Program tumProgram = new Program();
+        ReflectionTestUtils.setField(tumProgram, "id", 200L);
+        tumProgram.setName("MSc Informatics");
+        tumProgram.setUniversity(tum);
+
+        ProgramRequest tumReq = new ProgramRequest();
+        tumReq.setName("MSc Robotics");
+        tumReq.setUniversityId(20L);
+
+        when(userService.getCurrentUser()).thenReturn(buetRep);
+        when(universityRepository.findById(20L)).thenReturn(Optional.of(tum));
+        when(programRepository.findById(200L)).thenReturn(Optional.of(tumProgram));
+
+        assertEquals(HttpStatus.FORBIDDEN,
+                assertThrows(ApiException.class, () -> programService.createProgram(tumReq)).getStatus());
+        assertEquals(HttpStatus.FORBIDDEN,
+                assertThrows(ApiException.class, () -> programService.updateProgram(200L, tumReq)).getStatus());
+        assertEquals(HttpStatus.FORBIDDEN,
+                assertThrows(ApiException.class, () -> programService.setArchived(200L, true)).getStatus());
+
+        // Own institution succeeds for BUET rep
+        ProgramRequest buetReq = new ProgramRequest();
+        buetReq.setName("MSc Hydrological Systems");
+        buetReq.setUniversityId(10L);
+        when(universityRepository.findById(10L)).thenReturn(Optional.of(buet));
+        when(programRepository.save(any(Program.class))).thenAnswer(inv -> inv.getArgument(0));
+        Program createdByRep = programService.createProgram(buetReq);
+        assertEquals("MSc Hydrological Systems", createdByRep.getName());
+        assertEquals(buet, createdByRep.getUniversity());
+
+        // Admin remains unrestricted for any university
+        when(userService.getCurrentUser()).thenReturn(admin);
+        Program createdByAdmin = programService.createProgram(tumReq);
+        assertEquals("MSc Robotics", createdByAdmin.getName());
+        assertEquals(tum, createdByAdmin.getUniversity());
     }
 }

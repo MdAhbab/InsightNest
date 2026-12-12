@@ -177,10 +177,22 @@ public class ApiAbuseGuardFilter extends OncePerRequestFilter {
         if (isTrustedProxyOrLocalAddress(remoteAddr)) {
             String xff = request.getHeader("X-Forwarded-For");
             if (xff != null && !xff.isBlank()) {
-                int commaIdx = xff.indexOf(',');
-                String firstHop = (commaIdx >= 0 ? xff.substring(0, commaIdx) : xff).trim();
-                if (!firstHop.isEmpty()) {
-                    return firstHop;
+                String[] hops = xff.split(",");
+                String rightmostHop = null;
+                for (int i = hops.length - 1; i >= 0; i--) {
+                    String hop = hops[i].trim();
+                    if (hop.isEmpty()) {
+                        continue;
+                    }
+                    if (rightmostHop == null) {
+                        rightmostHop = hop;
+                    }
+                    if (!isTrustedProxyOrLocalAddress(hop)) {
+                        return hop;
+                    }
+                }
+                if (rightmostHop != null) {
+                    return rightmostHop;
                 }
             }
             String realIp = request.getHeader("X-Real-IP");
@@ -197,6 +209,7 @@ public class ApiAbuseGuardFilter extends OncePerRequestFilter {
         }
         String trimmed = ip.trim();
         if ("127.0.0.1".equals(trimmed)
+                || trimmed.startsWith("127.")
                 || "::1".equals(trimmed)
                 || "0:0:0:0:0:0:0:1".equals(trimmed)
                 || trimmed.startsWith("10.")

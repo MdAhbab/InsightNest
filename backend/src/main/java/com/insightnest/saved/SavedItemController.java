@@ -3,6 +3,7 @@ package com.insightnest.saved;
 import com.insightnest.saved.dto.SavedItemRequest;
 import com.insightnest.saved.dto.SavedItemResponse;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -29,6 +30,7 @@ public class SavedItemController {
     }
 
     @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable Long id) {
         savedItemService.delete(id);
     }

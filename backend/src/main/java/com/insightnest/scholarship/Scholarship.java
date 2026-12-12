@@ -42,6 +42,9 @@ public class Scholarship extends BaseEntity {
     private String level;
     private boolean archived = false;
 
+    @Column(name = "university_id")
+    private Long universityId;
+
     public String getTitle() {
         return title;
     }
@@ -144,5 +147,13 @@ public class Scholarship extends BaseEntity {
 
     public void setImageUrl(String imageUrl) {
         this.imageUrl = imageUrl;
+    }
+
+    public Long getUniversityId() {
+        return universityId;
+    }
+
+    public void setUniversityId(Long universityId) {
+        this.universityId = universityId;
     }
 }

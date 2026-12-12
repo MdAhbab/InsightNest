@@ -26,7 +26,7 @@ import java.util.Locale;
 import java.util.Optional;
 
 @Component
-@Order(20)
+@Order(35)
 public class FundingDataSeeder implements CommandLineRunner {
 
     private static final Logger log = LoggerFactory.getLogger(FundingDataSeeder.class);
@@ -63,7 +63,12 @@ public class FundingDataSeeder implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
-        if (campaignRepository.count() > 0) {
+        boolean flagshipSeeded = campaignRepository.findAll().stream()
+                .map(FundingCampaign::getTitle)
+                .filter(title -> title != null)
+                .anyMatch(title -> title.equalsIgnoreCase("Jamuna Basin Open Flood-Warning Sensor Array")
+                        || title.equalsIgnoreCase("Iron-Modified Ceramic Core for Rural Arsenic Filtration"));
+        if (flagshipSeeded) {
             backfillNdaDisclosureTiers();
             ensureDemoFunderPortfolio();
             return;
